@@ -27,7 +27,9 @@
       "darwin-arm64": "b908080270df6d2eb5712637cb833ebd4fc99a6ee15771d38a555084961332e8",
       "darwin-x64": "c1e6f60ddcee243dece33d8888f49c3daf3401429e89f16b9d1b0cdd2bf403a3"
     },
-    "model_cache_dir": "${SUPERMEMORY_MODEL_CACHE_DIR:-~/.supermemory/models}"
+    "model_cache_dir": "${SUPERMEMORY_MODEL_CACHE_DIR:-~/.supermemory/models}",
+    "ingest_concurrency": 12,
+    "embedding_ram_limit": "2gb"
   },
   "llm": {
     "model": null,
@@ -43,9 +45,10 @@
     "max_rounds_per_probe": 240,
     "max_rounds_per_run": 4000,
     "hook_timeout_s": 60,
+    "user_prompt_hook_timeout_s": 75,
     "stop_timeout_s": 60,
-    "stop_attempts": 2,
     "barrier_timeout_s": 3600,
+    "stage_deadline_s": 1800,
     "poll_interval_s": 5.0,
     "settle_s": 10,
     "status_timeout_s": 30,

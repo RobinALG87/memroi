@@ -103,11 +103,13 @@ External memory systems (live only; each has a sidecar template in
 - `supermemory` — Supermemory Local (`supermemory-server` 0.0.9, pinned
   by version and sha256) with the official `codex-supermemory` plugin
   (1.2.1, pinned hook digests) talking to it over local REST v5: the
-  plugin's own Stop hook saves each turn, the barrier waits for the
-  server's own processing and dreaming, and each probe reads the plugin's
-  SessionStart profile and UserPromptSubmit recall in a fresh session
-  (`configs/supermemory.json`). The server's memory model is the run's
-  model through the metering proxy, with `memory_reasoning_effort`;
+  plugin's own Stop hook saves each turn, the stage barrier waits until
+  the family's session document is processed and has linked memories
+  (at most 1800 s after the stage's last Stop; a document still in
+  progress then is counted, not failed), and each probe reads the
+  plugin's SessionStart profile and UserPromptSubmit recall in a fresh
+  session (`configs/supermemory.json`). The server's memory model is the
+  run's model through the metering proxy, with `memory_reasoning_effort`;
   embeddings are the server's built-in local model. No cloud service is
   used.
 - `graphiti` — Graphiti (graphiti-core 0.32.0) set up as its MCP server
@@ -348,6 +350,40 @@ whenever the plugin is pointed at any non-local or shared server.
 The server prints its own API key when it starts; memroi reads it from
 that banner, keeps it in memory only and redacts it from the server
 log.
+
+One server serves every family of the arm, and the families run in
+parallel. Two of the server's own knobs are set for that case:
+`server.ingest_concurrency` = 12 (`SUPERMEMORY_INGEST_CONCURRENCY`,
+vendor default 2) and `server.embedding_ram_limit` = `"2gb"`
+(`SUPERMEMORY_EMBEDDING_RAM_LIMIT`, vendor default `1gb`). The vendor
+defaults are sized for one user; 12 independent families share this
+server, and a server per family does not fit the machine's RAM. The
+server's own startup log names `SUPERMEMORY_EMBEDDING_RAM_LIMIT` as the
+setting to change. A key that is absent from the config sets nothing,
+so the vendor default applies. The ingest slot timeout
+(`SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS`, 45 min), the embedding pool and
+the embedding model keep their vendor defaults. The run manifest
+records the set values, the vendor defaults and the reason.
+
+Stage rules. Each Codex turn fires one Stop, a single POST with the
+plugin's own 25 s timeout and no retry inside the plugin. The plugin
+moves its cursor only when the server accepts the POST, so an unsaved
+delta is resent by the next Stop. At the end of a stage one extra Stop
+of the same turn is sent only when the last Stop left its delta unsaved;
+it stands in for the user's next Stop. An empty delta (everything was
+`<private>`) is normal. The probe's UserPromptSubmit has a 75 s harness
+timeout, above the plugin's own 60 s recall timeout. The recall block
+ends with a hint to call the plugin's `search_memory` MCP tool; the
+agent has no MCP tools, so that hint cannot be followed (the same rule
+as for every MCP-backed hint in this harness).
+
+Each stage row and the arm totals count `documents_done`,
+`documents_failed` and `documents_unfinished_at_deadline`, and the stage
+row carries `ready_after_last_stop_s` (seconds from the last Stop to
+readiness). A failed or unfinished document is a product result: the
+probe reads whatever memory exists. A family fails only on a harness
+error: a status that cannot be read, a failed hook, a lost server, or a
+POST that stays unsaved after the extra Stop.
 
 ## Hooks
 

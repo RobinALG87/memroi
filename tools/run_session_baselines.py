@@ -1026,6 +1026,10 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "binary_sha256": dict(resolved_supermemory.server_binary_sha256),
                 "host": "127.0.0.1",
                 "api_version": resolved_supermemory.api_version,
+                # Vendor knobs of the one shared server; None = vendor default
+                # (ingest 2, embedding RAM 1gb, see the deviations below).
+                "ingest_concurrency": resolved_supermemory.server_ingest_concurrency,
+                "embedding_ram_limit": resolved_supermemory.server_embedding_ram_limit,
             },
             "plugin": {
                 "package": resolved_supermemory.plugin_package,
@@ -1038,6 +1042,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "root": resolved_supermemory.plugin_root,
             },
             "plugin_config": dict(resolved_supermemory.plugin_config),
+            "limits": resolved_supermemory.redacted_dict()["limits"],
             "probe_read_path": "plugin_hook_fork_recall_only",
             "part2_format": "clean_split",
             "topology": "local_server",
@@ -1060,9 +1065,12 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "embeddings = the server's built-in local model (developer default); weights cached outside the per-run data dir and shared across runs",
                 "official Codex plugin hooks run as a Codex host would (SessionStart, UserPromptSubmit recall, Stop flush); the MCP server the plugin also registers is not used because the benchmark agent has no MCP tools (same as every other arm)",
                 "plugin config = installer defaults (recallMode=direct, captureEveryNTurns=0) plus the plugin README's local REST settings (baseUrl=local server, apiVersion=v5, key in SUPERMEMORY_CODEX_API_KEY) and projectContainerTag=memroi_sm_{run_token}_{scenario_id} (the plugin's documented override) so each scenario family is its own container",
-                "Stop (flush.js) runs synchronously and is retried once when it does not report the save (the plugin keeps the unsent delta until a save succeeds); the installer registers it async — the stage barrier waits either way",
+                "Stop (flush.js) fires once per answered Codex turn (the plugin's own 25 s POST, no retry inside the plugin); the plugin moves its cursor only on an accepted POST, so a delta it did not save is resent by the next Stop; at the end of a stage one extra Stop of the same turn is sent only when the last Stop left its delta unsaved (it stands in for the user's next Stop); an empty delta after the plugin's <private> filter is normal; the installer registers Stop async — the stage barrier waits either way",
                 "seed turns fire no UserPromptSubmit: recall only reads and its output would be discarded",
-                "reflection stage = Supermemory's own dreaming: the barrier polls GET /ns/{containerTag}/document/{session id} until status=done and dreamingStatus=done on two consecutive polls, at least settle_s after the last saved Stop",
+                "stage barrier = the family's session document (GET /ns/{containerTag}/document/{session id}?include=memories): ready when status=done with at least one linked memory on two polls 30 s apart; the local server 0.0.9 reports no dreamingStatus, so none is awaited; the wait ends stage_deadline_s (1800 s) after the stage's last Stop: a document still queued or processing then is counted in documents_unfinished_at_deadline, a failed one in documents_failed; both are product results and the probe reads whatever memory exists; only an unreadable status is a harness error (ready_after_last_stop_s = seconds from the last Stop to ready)",
+                "UserPromptSubmit (recall.js) runs with a 75 s harness timeout, above the plugin's own 60 s self-hosted recall timeout, so its graceful 'recall unavailable' exit arrives first; the installer's hooks.json registration keeps its 60 s installer default",
+                "the recall block ends with a hint to call the plugin's search_memory MCP tool (formatRecall); the benchmark agent has no MCP tools, so that hint cannot be followed: the same general rule as for every MCP-backed hint in this harness",
+                "one shared server per arm serves all families in parallel with SUPERMEMORY_INGEST_CONCURRENCY=12 (vendor default 2) and SUPERMEMORY_EMBEDDING_RAM_LIMIT=2gb (vendor default 1gb): the vendor defaults are sized for one user while 12 independent families share this server, and a server per family does not fit the machine's RAM; the server's own startup log names SUPERMEMORY_EMBEDDING_RAM_LIMIT as the setting to change; the ingest slot timeout (SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS, 45 min), the embedding pool and the embedding model stay at vendor defaults",
                 "probe = a fresh Codex session (unique session_id) in the family's shared fork home (home_fork reused across probes, not a per-probe copy; plugin state inside the home is keyed by session_id): SessionStart profile block + UserPromptSubmit recall block, both verbatim as the plugin emits them (two whole chunks, no benchmark injection cap); no Stop is ever fired from a probe",
                 "write goes only to the canonical family container (projectContainerTag); reads additionally consult the plugin's legacy user/project tags derived from the git-root cwd path (getAllReadTags) — hooks run with a unique per-family cwd and GIT_CEILING_DIRECTORIES ceiled at the run workdir, so git discovery finds no repository and those legacy tags resolve to empty containers; a dedicated Supermemory account/key is still recommended whenever the plugin is pointed at any non-local or shared server",
                 "top_k is not applied by the plugin: it caps itself (profile up to 5 static + 5 dynamic items, recall 5; up to 15 items can reach the harness at the canonical top_k=8), and there is no benchmark injection cap: the blocks are injected whole as the plugin delivers them (its own 300-character result cut and item counts are the only limits)",
@@ -3401,6 +3409,7 @@ _ROUTE_FAILURE_KEYS = {
     "llm_length_truncated": "extraction_length_truncated",
     "llm_upstream_failures": "extraction_upstream_failures",
     "llm_rate_limited_retries": "extraction_rate_limited_retries",
+    "upstream_overload_retries": "extraction_upstream_overload_retries",
     "embedding_upstream_failures": "embedding_upstream_failures",
 }
 
@@ -4291,6 +4300,19 @@ def _aggregate_supermemory_stats(
         "barrier_wait_s": round(
             sum(float(row.get("barrier_wait_s") or 0.0) for row in arm_memory_stats),
             3,
+        ),
+        "documents_done": total("documents_done"),
+        "documents_failed": total("documents_failed"),
+        "documents_unfinished_at_deadline": total(
+            "documents_unfinished_at_deadline"
+        ),
+        "ready_after_last_stop_max_s": max(
+            (
+                float(row["ready_after_last_stop_s"])
+                for row in arm_memory_stats
+                if row.get("ready_after_last_stop_s") is not None
+            ),
+            default=None,
         ),
         "extraction_calls": total("extraction_calls"),
         "extraction_prompt_tokens": total("extraction_prompt_tokens"),
@@ -9836,7 +9858,7 @@ def _run_supermemory_family_parallel(
     family; the official plugin hooks talk to it over loopback REST v5.
     One backend per family seeds cumulatively (Stop per
     answered segment, stage barrier on the session document's
-    processing + dreaming inside ``ingest_rounds``); probes read through
+    processing and linked memories inside ``ingest_rounds``); probes read through
     a fresh hook session that never fires Stop. Failure semantics
     mirror the other hook arms: ingest/barrier failures poison the rest
     of the family, a recall failure marks only that probe
@@ -10068,7 +10090,7 @@ def _run_supermemory_family_parallel(
                 results.update(future.result())
         # Arm-end final settle (same scheme as hindsight): book any
         # memory LLM tail that landed after a family's last per-probe
-        # settle (late dreaming) into that family's last stage row.
+        # settle (late memory work) into that family's last stage row.
         arm_end_errors: dict[str, str] = {}
         for family_id, fam_backend in family_backends.items():
             settle_after = getattr(fam_backend, "settle_after_probes", None)

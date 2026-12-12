@@ -129,6 +129,12 @@ def _embedding_input_texts(value: Any) -> list[str]:
 
 _RATE_LIMIT_MAX_RETRIES = 6
 _RATE_LIMIT_MAX_DELAY_S = 60.0
+# Upstream overload (502/503/504 from the provider or its gateway) rides on
+# the same ``retry_rate_limited`` opt-in: three retries on fixed pauses, each
+# inside the route's request timeout. Overload is the benchmark's shared-
+# upstream problem, not the product's (same reasoning as the 429 quota).
+_OVERLOAD_STATUSES = frozenset({502, 503, 504})
+_OVERLOAD_RETRY_PAUSES_S = (2.0, 5.0, 15.0)
 
 
 def _retry_after_delay(raw: str | None, attempt: int) -> float:
@@ -308,7 +314,9 @@ class MeteringProxy:
         # backoff) and tries again, re-acquiring the shared limiter
         # each time, within this proxy's request timeout. The runner
         # route keeps it off: the agent and judge clients count and
-        # retry their own 429s.
+        # retry their own 429s. The same opt-in absorbs 502/503/504 from
+        # the upstream (overload of the shared upstream, the benchmark's
+        # problem too): three retries on fixed pauses (2, 5, 15 s).
         self._retry_rate_limited = bool(retry_rate_limited)
         self._sleep = sleep
         self._route_name: str | None = None
@@ -332,6 +340,9 @@ class MeteringProxy:
             # (``retry_rate_limited`` routes only). A call that still
             # fails after the last retry counts in llm_upstream_failures.
             "llm_rate_limited_retries": 0,
+            # 502/503/504 answers absorbed the same way (three retries on
+            # fixed pauses, ``retry_rate_limited`` routes only).
+            "upstream_overload_retries": 0,
             "embedding_calls": 0,
             "embedding_tokens": 0,
             "embedding_cost_usd": 0.0,
@@ -457,6 +468,8 @@ class MeteringProxy:
                     self._counters["llm_length_truncated"] += 1
             elif row.get("kind") == "llm" and row.get("rate_limited_retry"):
                 self._counters["llm_rate_limited_retries"] += 1
+            elif row.get("kind") == "llm" and row.get("upstream_overload_retry"):
+                self._counters["upstream_overload_retries"] += 1
             elif (
                 row.get("kind") == "llm"
                 and not row.get("rejected_auth")
@@ -575,29 +588,37 @@ class MeteringProxy:
             response_body = b'{"error":{"message":"upstream connection failed"}}'
         return status, content_type, response_body, retry_after, True
 
-    def _rate_limit_delay(
+    def _retry_delay(
         self,
         kind: str,
         status: int,
         retry_after: str | None,
-        attempt: int,
+        rate_retries: int,
+        overload_retries: int,
         started: float,
     ) -> float | None:
-        """Seconds to wait before retrying a 429, or ``None`` to stop.
+        """Seconds to wait before retrying a 429 or an overload answer, or ``None``.
 
-        Only LLM calls on ``retry_rate_limited`` routes retry, at most
-        ``_RATE_LIMIT_MAX_RETRIES`` times, and never past this proxy's
-        own request timeout counted from the first attempt.
+        Only LLM calls on ``retry_rate_limited`` routes retry. A 429 is
+        retried at most ``_RATE_LIMIT_MAX_RETRIES`` times (Retry-After,
+        else exponential backoff). A 502/503/504 is retried at most
+        ``len(_OVERLOAD_RETRY_PAUSES_S)`` times on the fixed pauses. Either
+        retry must start within this proxy's own request timeout, counted
+        from the first attempt.
         """
 
-        if (
-            kind != "llm"
-            or status != 429
-            or not self._retry_rate_limited
-            or attempt >= _RATE_LIMIT_MAX_RETRIES
-        ):
+        if kind != "llm" or not self._retry_rate_limited:
             return None
-        delay = _retry_after_delay(retry_after, attempt)
+        if status in _OVERLOAD_STATUSES:
+            if overload_retries >= len(_OVERLOAD_RETRY_PAUSES_S):
+                return None
+            delay = _OVERLOAD_RETRY_PAUSES_S[overload_retries]
+        elif status == 429:
+            if rate_retries >= _RATE_LIMIT_MAX_RETRIES:
+                return None
+            delay = _retry_after_delay(retry_after, rate_retries)
+        else:
+            return None
         remaining = self._request_timeout_s - (self._monotonic_clock() - started)
         if delay >= remaining:
             return None
@@ -796,9 +817,12 @@ class MeteringProxy:
             if kind == "llm" and self._retry_rate_limited
             else None
         )
-        attempt = 0
+        rate_retries = 0  # 429 retries so far (also the Retry-After backoff step)
+        overload_retries = 0  # 502/503/504 retries so far
         retries_forwarded = 0
+        overload_forwarded = 0
         pending_retry_row: dict[str, Any] | None = None
+        pending_is_overload = False
         last_status = 0
         last_content_type = "application/json"
         last_response_body = b'{"error":{"message":"upstream connection failed"}}'
@@ -819,13 +843,19 @@ class MeteringProxy:
                 break
             if pending_retry_row is not None:
                 # Only now is it certain another attempt really followed
-                # the absorbed 429, so only now is it ledgered/counted.
+                # the absorbed answer, so only now is it ledgered/counted.
                 self._record(pending_retry_row)
-                retries_forwarded += 1
+                if pending_is_overload:
+                    overload_forwarded += 1
+                else:
+                    retries_forwarded += 1
                 pending_retry_row = None
-            delay = self._rate_limit_delay(kind, status, retry_after, attempt, started)
+            delay = self._retry_delay(
+                kind, status, retry_after, rate_retries, overload_retries, started
+            )
             if delay is None:
                 break
+            pending_is_overload = status in _OVERLOAD_STATUSES
             pending_retry_row = {
                 "ts": self._clock(),
                 "kind": kind,
@@ -837,17 +867,22 @@ class MeteringProxy:
                 "upstream_status": status,
                 "latency_ms": round((self._monotonic_clock() - started) * 1000),
                 "tokens_source": "none",
-                "rate_limited_retry": True,
-                "retry_attempt": attempt + 1,
+                "retry_attempt": rate_retries + overload_retries + 1,
                 "retry_delay_s": round(delay, 3),
             }
+            pending_retry_row[
+                "upstream_overload_retry" if pending_is_overload else "rate_limited_retry"
+            ] = True
             last_status, last_content_type, last_response_body = (
                 status,
                 content_type,
                 response_body,
             )
             self._sleep(delay)
-            attempt += 1
+            if pending_is_overload:
+                overload_retries += 1
+            else:
+                rate_retries += 1
 
         latency_ms = round((self._monotonic_clock() - started) * 1000)
         row: dict[str, Any] = {
@@ -870,6 +905,8 @@ class MeteringProxy:
         }
         if retries_forwarded:
             row["rate_limited_retries"] = retries_forwarded
+        if overload_forwarded:
+            row["upstream_overload_retries"] = overload_forwarded
         if encoding_format_rewritten:
             row["encoding_format_rewritten"] = True
         if kind == "llm" and self._reasoning_effort is not None:

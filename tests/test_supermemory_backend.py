@@ -90,6 +90,16 @@ _PROXY_KEYS = (
 )
 
 
+# Stand-in for the plugin's ``sha256(destination)[:16]`` cursor key.
+_CURSOR_KEY = "0123456789abcdef"
+
+
+def _cursor_offset(path: Path) -> int:
+    if not path.exists():
+        return 0
+    return int(json.loads(path.read_text(encoding="utf-8"))["offset"])
+
+
 class FakeProxy:
     def __init__(self) -> None:
         self.counters = {key: 0 for key in _PROXY_KEYS}
@@ -132,10 +142,14 @@ class FakePlugin:
     def __init__(self, server: FakeServer | None = None) -> None:
         self.server = server or FakeServer()
         self.store: dict[str, list[str]] = {}
-        self.cursors: dict[str, int] = {}
         self.calls: list[dict[str, Any]] = []
-        self.stop_failures = 0
-        self.status_script: list[tuple[str, str]] = []
+        # One entry per Stop call, in order: "saved" (cursor commits, marker
+        # printed), "empty" (cursor commits, no marker, nothing stored),
+        # "missed" (POST not accepted, cursor stays), "crash" (hook exits 1).
+        # Default "saved".
+        self.stop_script: list[str] = []
+        # (document status, linked memory count) per status poll.
+        self.status_script: list[tuple[str, int]] = []
         self.status_calls: list[dict[str, Any]] = []
         self.profile_unavailable = False
         self.not_active = False
@@ -152,25 +166,51 @@ class FakePlugin:
     def hook_runner(self, argv, payload_text, *, timeout, cwd, env):
         payload = json.loads(payload_text)
         entry = Path(argv[-1]).name
-        self.calls.append({"entry": entry, "payload": payload, "env": dict(env)})
+        self.calls.append(
+            {
+                "entry": entry,
+                "payload": payload,
+                "env": dict(env),
+                "timeout": timeout,
+            }
+        )
         container = self._container(env)
         facts = self.store.setdefault(container, [])
         if entry == "flush.js":
-            if self.stop_failures > 0:
-                self.stop_failures -= 1
+            action = self.stop_script.pop(0) if self.stop_script else "saved"
+            if action == "crash":
+                return 1, "", "boom"
+            if action == "missed":
                 return 0, "", ""
-            path = Path(payload["transcript_path"])
-            lines = path.read_text(encoding="utf-8").splitlines()
-            start = self.cursors.get(container, 0)
-            for line in lines[start:]:
-                row = json.loads(line)
-                item = row.get("payload") or {}
-                if row.get("type") == "response_item" and item.get("role") == "user":
-                    text = " ".join(
-                        part.get("text", "") for part in item.get("content", [])
-                    )
-                    facts.append(f"user said: {text}")
-            self.cursors[container] = len(lines)
+            # Like flush.js: the cursor file is per session and destination,
+            # and it moves to the end of the complete lines it has read.
+            cursor = (
+                Path(env["HOME"])
+                / ".codex-supermemory"
+                / "session"
+                / f"{payload['session_id']}.{_CURSOR_KEY}.json"
+            )
+            cursor.parent.mkdir(parents=True, exist_ok=True)
+            start = _cursor_offset(cursor)
+            data = Path(payload["transcript_path"]).read_bytes()
+            end = data.rfind(b"\n") + 1
+            if action != "empty":
+                for line in data[start:end].decode("utf-8").splitlines():
+                    row = json.loads(line)
+                    item = row.get("payload") or {}
+                    if row.get("type") == "response_item" and item.get("role") == "user":
+                        text = " ".join(
+                            part.get("text", "") for part in item.get("content", [])
+                        )
+                        facts.append(f"user said: {text}")
+            cursor.write_text(
+                json.dumps(
+                    {"offset": end, "generation": 0, "headHash": "", "hidden": False}
+                ),
+                encoding="utf-8",
+            )
+            if action == "empty":
+                return 0, "", ""
             # The local server's memory LLM runs on the saved document.
             self.server.proxy.bump()
             return (
@@ -236,19 +276,37 @@ class FakePlugin:
         raise AssertionError(f"unexpected entry {entry}")
 
     def status_fetcher(self, url, *, headers, timeout):
-        self.status_calls.append({"url": url, "headers": dict(headers)})
+        self.status_calls.append(
+            {"url": url, "headers": dict(headers), "timeout": timeout}
+        )
         if self.status_script:
-            status, dreaming = self.status_script.pop(0)
+            status, memories = self.status_script.pop(0)
         else:
-            status, dreaming = "done", "done"
+            status, memories = "done", 1
+        if status == "boom":
+            raise OSError("connection reset")
         if status == "404":
             return 404, {}
         if status == "500":
             return 500, {}
         return 200, {
             "id": "x",
-            "system": {"status": status, "dreamingStatus": dreaming},
+            "system": {"status": status},
+            "memories": [{"id": f"m{index}"} for index in range(memories)],
         }
+
+
+class FakeClock:
+    """Virtual time: sleeps advance it, so barrier deadlines cost nothing."""
+
+    def __init__(self) -> None:
+        self.now_s = 1_000.0
+
+    def now(self) -> float:
+        return self.now_s
+
+    def sleep(self, seconds: float) -> None:
+        self.now_s += max(0.0, float(seconds))
 
 
 def _segments(count: int = 7) -> list[dict[str, Any]]:
@@ -279,6 +337,7 @@ def _backend(
     tmp_path: Path, plugin: FakePlugin, **kwargs: Any
 ) -> smb.SupermemoryBackend:
     resolved = kwargs.pop("resolved", None) or _resolved(tmp_path)
+    clock = kwargs.pop("clock", None) or FakeClock()
     return smb.SupermemoryBackend(
         resolved,
         scenario_id="S1",
@@ -289,7 +348,8 @@ def _backend(
         status_fetcher=plugin.status_fetcher,
         run_token="tok12345",
         server=kwargs.pop("server", None) or plugin.server,
-        sleep_fn=lambda _s: None,
+        sleep_fn=clock.sleep,
+        clock=clock.now,
         **kwargs,
     )
 
@@ -336,6 +396,8 @@ def test_template_has_no_cloud_service() -> None:
         ("server", "version", "0.0.8", "0.0.9 or newer"),
         ("server", "version", "latest", "release version"),
         ("limits", "stop_attempts", 0, "stop_attempts"),
+        ("limits", "stage_deadline_s", 0, "stage_deadline_s"),
+        ("limits", "user_prompt_hook_timeout_s", 0, "user_prompt_hook_timeout_s"),
     ],
 )
 def test_template_rejects_non_product_settings(section, key, value, match) -> None:
@@ -456,30 +518,51 @@ def test_hook_env_ceils_git_discovery_at_workdir(tmp_path: Path) -> None:
 # -- ingest / barrier -------------------------------------------------------------
 
 
-def test_ingest_fires_stop_per_answered_segment_and_waits_for_dreaming(
+def _resolved_barrier(tmp_path: Path, **limits: Any) -> smb.ResolvedSupermemoryConfig:
+    """Resolved config with the barrier limits, not the 0.01 s test pace."""
+
+    resolved = _resolved(tmp_path)
+    return dataclasses.replace(
+        resolved, limits=dataclasses.replace(resolved.limits, **limits)
+    )
+
+
+def test_ingest_fires_one_stop_per_answered_segment_and_waits_for_ready(
     tmp_path: Path,
 ) -> None:
     plugin = FakePlugin()
     plugin.status_script = [
-        ("404", ""),
-        ("queued", ""),
-        ("done", "dreaming"),
-        ("done", "done"),
-        ("done", "done"),
+        ("404", 0),
+        ("queued", 0),
+        ("done", 0),
+        ("done", 1),
+        ("done", 1),
     ]
-    backend = _backend(tmp_path, plugin)
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
     stats = backend.ingest_rounds(_segments(3))
     stops = [call for call in plugin.calls if call["entry"] == "flush.js"]
     assert len(stops) == 3
+    assert {call["timeout"] for call in stops} == {60.0}
     assert all(
         call["payload"]["session_id"] == "memroi-sm-S1-tok12345-seed" for call in stops
     )
     assert stats["captures"] == 3
+    assert stats["capture_missing"] == 0
     assert stats["barrier_waits"] == 1
     assert stats["barrier_polls"] == 5
+    assert stats["documents_done"] == 1
+    assert stats["documents_unfinished_at_deadline"] == 0
+    # Polls 5 s apart until the first ready poll, then the 30 s confirmation.
+    assert stats["ready_after_last_stop_s"] == 45.0
     assert plugin.status_calls[-1]["url"] == (
         "http://127.0.0.1:6767/ns/memroi_sm_tok12345_S1/document/"
-        "memroi-sm-S1-tok12345-seed"
+        "memroi-sm-S1-tok12345-seed?include=memories"
     )
     assert plugin.status_calls[-1]["headers"]["Authorization"] == "Bearer sm-local-key"
     # No seed UserPromptSubmit: recall only reads, its output is discarded.
@@ -522,81 +605,177 @@ def test_segment_without_answer_rides_on_next_stop(tmp_path: Path) -> None:
     assert plugin.store["memroi_sm_tok12345_S1"] == ["user said: first half"]
 
 
-def test_stop_retry_resends_unsaved_delta(tmp_path: Path) -> None:
+def test_stop_missed_is_resent_by_one_extra_stop_without_loss(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    plugin.stop_failures = 1
+    plugin.stop_script = ["missed"]
     backend = _backend(tmp_path, plugin)
     stats = backend.ingest_rounds(_segments(1))
+    flushes = [call for call in plugin.calls if call["entry"] == "flush.js"]
+    assert len(flushes) == 2
     assert stats["stop_retries"] == 1
     assert stats["captures"] == 1
+    assert stats["capture_missing"] == 1
+    assert plugin.store["memroi_sm_tok12345_S1"] == ["user said: fact number 0"]
+
+
+def test_mid_stage_miss_is_recovered_by_the_next_stop(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.stop_script = ["saved", "missed", "saved"]
+    backend = _backend(tmp_path, plugin)
+    stats = backend.ingest_rounds(_segments(3))
+    assert stats["captures"] == 2
+    assert stats["capture_missing"] == 1
+    assert stats["stop_retries"] == 0
+    assert plugin.store["memroi_sm_tok12345_S1"] == [
+        "user said: fact number 0",
+        "user said: fact number 1",
+        "user said: fact number 2",
+    ]
+
+
+def test_empty_delta_is_normal_and_fails_nothing(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.stop_script = ["empty"]
+    backend = _backend(tmp_path, plugin)
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["captures"] == 0
     assert stats["capture_missing"] == 0
+    assert stats["stop_retries"] == 0
+    assert plugin.status_calls == []
+    assert not stats.get("error")
+
+
+def test_tail_stop_fires_once_and_only_when_the_last_delta_missed(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    plugin.stop_script = ["saved", "missed"]
+    backend = _backend(tmp_path, plugin)
+    stats = backend.ingest_rounds(_segments(2))
+    flushes = [call for call in plugin.calls if call["entry"] == "flush.js"]
+    assert len(flushes) == 3
+    assert stats["stop_retries"] == 1
+    assert stats["captures"] == 2
+    assert stats["capture_missing"] == 1
+    assert plugin.store["memroi_sm_tok12345_S1"] == [
+        "user said: fact number 0",
+        "user said: fact number 1",
+    ]
 
 
 def test_no_saved_stop_fails_the_family(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    plugin.stop_failures = 99
+    plugin.stop_script = ["missed"] * 3
     backend = _backend(tmp_path, plugin)
     with pytest.raises(MemoryBackendError, match="no capture saved"):
         backend.ingest_rounds(_segments(2))
     assert backend.stats()["error"]
 
 
+def test_hook_crash_counts_as_a_missed_stop(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.stop_script = ["crash", "crash"]
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="hook_failures=2"):
+        backend.ingest_rounds(_segments(1))
+    assert backend.stats()["hook_failures"] == 2
+
+
 def test_partial_capture_fails_the_stage_loud(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    # Both Stop attempts (stop_attempts=2) for the first segment fail;
-    # the second segment saves, leaving captures>0 with capture_missing>0.
-    plugin.stop_failures = 2
+    # Segment 1 saves; segment 2 misses, and so does the one extra Stop.
+    plugin.stop_script = ["saved", "missed", "missed"]
     backend = _backend(tmp_path, plugin)
     with pytest.raises(MemoryBackendError, match="partial capture"):
         backend.ingest_rounds(_segments(2))
     stats = backend.stats()
     assert stats["captures"] == 1
-    assert stats["capture_missing"] == 1
+    assert stats["capture_missing"] == 2
     assert stats["error"] and "partial capture" in stats["error"]
 
 
-def test_failed_document_status_fails_the_family(tmp_path: Path) -> None:
+def test_failed_document_is_a_product_result_not_an_error(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    plugin.status_script = [("failed", "")]
+    plugin.status_script = [("failed", 0)]
     backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="processing failed"):
-        backend.ingest_rounds(_segments(1))
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_failed"] == 1
+    assert stats["documents_done"] == 0
+    assert stats["barrier_polls"] == 1
+    assert not stats.get("error")
 
 
-def test_dreaming_failed_fails_barrier_without_timeout(tmp_path: Path) -> None:
+@pytest.mark.parametrize("status", [("queued", 0), ("done", 0)])
+def test_document_not_ready_at_deadline_is_unfinished_not_an_error(
+    tmp_path: Path, status: tuple[str, int]
+) -> None:
     plugin = FakePlugin()
-    plugin.status_script = [("done", "failed")]
+    plugin.status_script = [status] * 10_000
     backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="dreaming failed"):
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_unfinished_at_deadline"] == 1
+    assert stats["documents_done"] == 0
+    # The test limits cap the barrier at barrier_timeout_s (5 s).
+    assert stats["barrier_wait_s"] == pytest.approx(5.0)
+    assert not stats.get("error")
+
+
+def test_barrier_stage_deadline_counts_from_the_last_stop(tmp_path: Path) -> None:
+    resolved = _resolved(tmp_path)
+    limits = dataclasses.replace(
+        resolved.limits,
+        stage_deadline_s=60.0,
+        barrier_timeout_s=3600.0,
+        poll_interval_s=10.0,
+    )
+    resolved = dataclasses.replace(resolved, limits=limits)
+    plugin = FakePlugin()
+    plugin.status_script = [("queued", 0)] * 100
+    backend = _backend(tmp_path, plugin, resolved=resolved)
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_unfinished_at_deadline"] == 1
+    assert stats["barrier_wait_s"] == pytest.approx(60.0)
+
+
+def test_barrier_status_unreadable_all_along_is_memory_error(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("boom", 0)] * 10_000
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="could not be read"):
         backend.ingest_rounds(_segments(1))
-    # First poll already fails: no polling until the barrier timeout.
-    assert backend.stats()["barrier_polls"] == 1
-    assert backend.stats()["error"] and "dreaming failed" in backend.stats()["error"]
+    assert backend.stats()["barrier_polls"] > 1
+
+
+def test_barrier_transport_error_after_one_read_is_unfinished(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("queued", 0)] + [("boom", 0)] * 10_000
+    backend = _backend(tmp_path, plugin)
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_unfinished_at_deadline"] == 1
+    assert not stats.get("error")
 
 
 def test_barrier_done_streak_resets_on_failed_poll(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    # done, then a 5xx poll (fetcher returns None state), then done/done:
-    # the error poll breaks the streak, so arming takes four polls.
+    # Ready poll, then a 5xx poll (no state), then two ready polls: the error
+    # poll breaks the streak, so readiness takes four polls.
     plugin.status_script = [
-        ("done", "done"),
-        ("500", ""),
-        ("done", "done"),
-        ("done", "done"),
+        ("done", 1),
+        ("500", 0),
+        ("done", 1),
+        ("done", 1),
     ]
-    backend = _backend(tmp_path, plugin)
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
     stats = backend.ingest_rounds(_segments(1))
     assert stats["captures"] == 1
     assert stats["barrier_polls"] == 4
-
-
-def test_barrier_times_out_when_dreaming_never_finishes(tmp_path: Path) -> None:
-    plugin = FakePlugin()
-    plugin.status_script = [("done", "dreaming")] * 10_000
-    ticks = iter(float(i) for i in range(100_000))
-    backend = _backend(tmp_path, plugin, clock=lambda: next(ticks))
-    with pytest.raises(MemoryBackendError, match="barrier timeout"):
-        backend.ingest_rounds(_segments(1))
+    assert stats["documents_done"] == 1
 
 
 def test_round_cap_per_run(tmp_path: Path) -> None:
@@ -628,13 +807,16 @@ def test_recall_returns_profile_and_recall_blocks_verbatim(tmp_path: Path) -> No
     assert diag["recall_items"] == 2
     assert diag["container_tag"] == "memroi_sm_tok12345_S1"
     assert diag["document_status"] == "done"
-    assert diag["dreaming_status"] == "done"
+    assert diag["document_memories"] == 1
+    assert diag["barrier_outcome"] == "ready"
     fork_calls = [
         call
         for call in plugin.calls
         if call["payload"].get("session_id") == "P1-tok12345-fork"
     ]
     assert [call["entry"] for call in fork_calls] == ["session-start.js", "recall.js"]
+    # UserPromptSubmit waits longer than the plugin's own 60 s recall timeout.
+    assert fork_calls[1]["timeout"] == 75.0
     assert all(call["env"]["HOME"].endswith("home_fork") for call in fork_calls)
     assert fork_calls[1]["payload"]["prompt"] == "what is fact number 6"
     # A probe never writes memory.
@@ -790,7 +972,15 @@ def test_shipped_scenario_loads_supermemory_block() -> None:
     assert block["topology"] == "local_server"
     assert block["server"]["version"] == "0.0.9"
     assert block["metering"]["memory_reasoning_effort"] == "minimal"
-    assert any("dreaming" in item for item in block["deviations"])
+    assert block["server"]["ingest_concurrency"] == 12
+    assert block["server"]["embedding_ram_limit"] == "2gb"
+    assert block["limits"]["stage_deadline_s"] == 1800
+    assert block["limits"]["user_prompt_hook_timeout_s"] == 75
+    assert any("stage barrier" in item for item in block["deviations"])
+    assert any(
+        "SUPERMEMORY_INGEST_CONCURRENCY=12" in item for item in block["deviations"]
+    )
+    assert not any("dreamingStatus=done" in item for item in block["deviations"])
     assert len(shipped["supermemory_file_sha256"]) == 64
 
 
@@ -1033,6 +1223,66 @@ def test_local_server_exit_before_ready_fails(tmp_path: Path, monkeypatch) -> No
     with pytest.raises(SessionActionError, match="exited with code 1"):
         server.start()
     assert server.closed
+
+
+class _EnvProxy:
+    host_base_url = "http://127.0.0.1:9999/v1"
+    client_api_key = "client-key"
+
+
+def test_server_env_sets_the_vendor_knobs_from_config(tmp_path: Path) -> None:
+    resolved = _resolved(tmp_path)
+    server = sms.SupermemoryLocalServer(
+        resolved, workdir=tmp_path / "srv", run_token="tok12345"
+    )
+    server.port = 6767
+    env = server._server_env(_EnvProxy())
+    assert env["SUPERMEMORY_INGEST_CONCURRENCY"] == "12"
+    assert env["SUPERMEMORY_EMBEDDING_RAM_LIMIT"] == "2gb"
+    knobs = server.manifest()["vendor_knobs"]
+    assert knobs["SUPERMEMORY_INGEST_CONCURRENCY"]["set"] == 12
+    assert knobs["SUPERMEMORY_INGEST_CONCURRENCY"]["vendor_default"] == 2
+    assert knobs["SUPERMEMORY_EMBEDDING_RAM_LIMIT"]["set"] == "2gb"
+    assert knobs["SUPERMEMORY_EMBEDDING_RAM_LIMIT"]["vendor_default"] == "1gb"
+    assert knobs["SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS"]["set"] is None
+
+
+def test_server_env_keeps_vendor_defaults_when_keys_are_absent(
+    tmp_path: Path,
+) -> None:
+    raw = _raw_template()
+    del raw["server"]["ingest_concurrency"]
+    del raw["server"]["embedding_ram_limit"]
+    resolved = smb.validate_supermemory_config(
+        raw, run_model="muse-ember-1.1", run_base_url="https://api.meta.ai/v1"
+    )
+    assert resolved.server_ingest_concurrency is None
+    assert resolved.server_embedding_ram_limit is None
+    server = sms.SupermemoryLocalServer(
+        resolved, workdir=tmp_path / "srv", run_token="tok12345"
+    )
+    server.port = 6767
+    env = server._server_env(_EnvProxy())
+    assert "SUPERMEMORY_INGEST_CONCURRENCY" not in env
+    assert "SUPERMEMORY_EMBEDDING_RAM_LIMIT" not in env
+    knobs = server.manifest()["vendor_knobs"]
+    assert knobs["SUPERMEMORY_INGEST_CONCURRENCY"]["set"] is None
+    assert knobs["SUPERMEMORY_EMBEDDING_RAM_LIMIT"]["set"] is None
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "match"),
+    [
+        ("ingest_concurrency", 0, "server.ingest_concurrency"),
+        ("ingest_concurrency", "12", "server.ingest_concurrency"),
+        ("embedding_ram_limit", 2, "server.embedding_ram_limit"),
+    ],
+)
+def test_server_vendor_knobs_are_validated(key: str, value: Any, match: str) -> None:
+    raw = _raw_template()
+    raw["server"][key] = value
+    with pytest.raises(SessionActionError, match=match):
+        smb.validate_supermemory_config(raw, run_model="m", run_base_url="https://x/v1")
 
 
 def test_over_budget_blocks_lose_items_not_whole_blocks() -> None:

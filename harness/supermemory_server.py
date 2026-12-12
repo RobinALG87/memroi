@@ -56,7 +56,7 @@ _DEFAULT_RATES: dict[str, float] = {
 
 # Finite upstream timeout for the memory proxy (same bound as the
 # hindsight/reme routes): a hung upstream fails a call instead of
-# stalling the dreaming barrier.
+# stalling the stage barrier.
 SUPERMEMORY_PROXY_REQUEST_TIMEOUT_S = 180.0
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -265,6 +265,14 @@ class SupermemoryLocalServer:
             "SUPERMEMORY_NO_COLOR": "1",
             "NO_COLOR": "1",
         }
+        # Vendor knobs for the one shared server. An absent config key sets
+        # no variable, so the vendor default applies.
+        ingest = self.config.server_ingest_concurrency
+        if ingest is not None:
+            env["SUPERMEMORY_INGEST_CONCURRENCY"] = str(ingest)
+        ram_limit = self.config.server_embedding_ram_limit
+        if ram_limit is not None:
+            env["SUPERMEMORY_EMBEDDING_RAM_LIMIT"] = ram_limit
         for key in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"):
             if os.environ.get(key):
                 env[key] = os.environ[key]
@@ -406,6 +414,32 @@ class SupermemoryLocalServer:
             "llm_model": self.config.llm_model,
             "memory_reasoning_effort": self._memory_reasoning_effort,
             "embeddings": "server built-in local model (developer default)",
+            # Vendor knobs: value set by this arm (None = vendor default
+            # applies) and the vendor default from the 0.0.9 binary.
+            "vendor_knobs": {
+                "SUPERMEMORY_INGEST_CONCURRENCY": {
+                    "set": self.config.server_ingest_concurrency,
+                    "vendor_default": 2,
+                    "reason": (
+                        "12 independent families share one server; the default "
+                        "is sized for one user"
+                    ),
+                },
+                "SUPERMEMORY_EMBEDDING_RAM_LIMIT": {
+                    "set": self.config.server_embedding_ram_limit,
+                    "vendor_default": "1gb",
+                    "reason": (
+                        "one server holds all families; a server per family "
+                        "does not fit the machine's RAM; the server's startup "
+                        "log names this setting"
+                    ),
+                },
+                "SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS": {
+                    "set": None,
+                    "vendor_default": 2700000,
+                    "reason": "not changed by this arm",
+                },
+            },
         }
 
     def close(self) -> None:

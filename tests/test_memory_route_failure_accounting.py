@@ -56,6 +56,8 @@ class RateLimitedUpstream(BaseHTTPRequestHandler):
 
     limited = 0
     limited_status = 429
+    # Per-call answers (1-based call index); overrides limited/limited_status.
+    statuses: list[int] | None = None
     retry_after: str | None = "3"
     calls = 0
     # Deadline-test hooks: advance a fake monotonic clock by this much
@@ -75,9 +77,14 @@ class RateLimitedUpstream(BaseHTTPRequestHandler):
         cls.calls += 1
         if cls.clock is not None and cls.advance_per_call_s:
             cls.clock.advance(cls.advance_per_call_s)
-        if cls.calls <= cls.limited:
+        if cls.statuses is not None:
+            answer = cls.statuses[cls.calls - 1] if cls.calls <= len(cls.statuses) else 200
+            failing, failing_status = answer != 200, answer
+        else:
+            failing, failing_status = cls.calls <= cls.limited, cls.limited_status
+        if failing:
             body = b'{"error":{"message":"rate limited"}}'
-            self.send_response(cls.limited_status)
+            self.send_response(failing_status)
             if cls.retry_after is not None:
                 self.send_header("Retry-After", cls.retry_after)
         else:
@@ -106,6 +113,7 @@ class RateLimitedUpstream(BaseHTTPRequestHandler):
 def upstream():
     RateLimitedUpstream.limited = 0
     RateLimitedUpstream.limited_status = 429
+    RateLimitedUpstream.statuses = None
     RateLimitedUpstream.retry_after = "3"
     RateLimitedUpstream.calls = 0
     RateLimitedUpstream.clock = None
@@ -450,6 +458,123 @@ def test_llm_500_is_never_retried(tmp_path, upstream):
     assert snap["llm_upstream_failures"] == 1
 
 
+def test_overload_answers_retry_on_fixed_pauses_then_count_once(tmp_path, upstream):
+    # 502/503/504 ride the same opt-in as 429: three retries on the fixed
+    # pauses 2, 5, 15 s (Retry-After is not used for overload). The last
+    # answer then stands and counts once as an upstream failure.
+    RateLimitedUpstream.limited = 100
+    RateLimitedUpstream.limited_status = 503
+    RateLimitedUpstream.retry_after = "1"
+    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
+    try:
+        assert _post(proxy) == 503
+    finally:
+        proxy.stop()
+    assert RateLimitedUpstream.calls == 4
+    assert sleeps == [2.0, 5.0, 15.0]
+    snap = proxy.snapshot()
+    assert snap["upstream_overload_retries"] == 3
+    assert snap["llm_rate_limited_retries"] == 0
+    assert snap["llm_upstream_failures"] == 1
+    rows = _rows(proxy)
+    assert [row["upstream_status"] for row in rows] == [503, 503, 503, 503]
+    assert [bool(row.get("upstream_overload_retry", False)) for row in rows] == [
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert not any(row.get("rate_limited_retry", False) for row in rows)
+    assert rows[-1]["upstream_overload_retries"] == 3
+
+
+@pytest.mark.parametrize("status", [502, 504])
+def test_overload_then_success_is_absorbed_and_counted_apart(
+    tmp_path, upstream, status
+):
+    RateLimitedUpstream.limited = 2
+    RateLimitedUpstream.limited_status = status
+    RateLimitedUpstream.retry_after = None
+    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
+    try:
+        assert _post(proxy) == 200
+    finally:
+        proxy.stop()
+    snap = proxy.snapshot()
+    assert snap["llm_calls"] == 1
+    assert snap["upstream_overload_retries"] == 2
+    assert snap["llm_upstream_failures"] == 0
+    assert sleeps == [2.0, 5.0]
+    rows = _rows(proxy)
+    assert [row["upstream_status"] for row in rows] == [status, status, 200]
+    assert rows[-1]["upstream_overload_retries"] == 2
+
+
+def test_overload_retry_must_start_inside_the_route_deadline(tmp_path, upstream):
+    # Each attempt lasts 0.5 s on the fake clock. The pauses 2 s and 5 s
+    # fit the 20 s route timeout; the third pause (15 s) would start at
+    # 8.5 s elapsed and end past the deadline, so it is not taken and the
+    # last 503 stands.
+    clock = FakeMonotonicClock()
+    sleeps: list[float] = []
+    RateLimitedUpstream.limited = 100
+    RateLimitedUpstream.limited_status = 503
+    RateLimitedUpstream.retry_after = None
+    RateLimitedUpstream.clock = clock
+    RateLimitedUpstream.advance_per_call_s = 0.5
+    proxy, _unused = _make_proxy(
+        tmp_path,
+        upstream,
+        retry_rate_limited=True,
+        request_timeout_s=20.0,
+        monotonic_clock=clock,
+        sleep=_fake_sleep(clock, sleeps),
+    )
+    try:
+        assert _post(proxy) == 503
+    finally:
+        proxy.stop()
+    assert RateLimitedUpstream.calls == 3
+    assert sleeps == [2.0, 5.0]
+    assert clock.now == 8.5
+    snap = proxy.snapshot()
+    assert snap["upstream_overload_retries"] == 2
+    assert snap["llm_upstream_failures"] == 1
+
+
+def test_runner_route_passes_overload_through(tmp_path, upstream):
+    RateLimitedUpstream.limited = 1
+    RateLimitedUpstream.limited_status = 502
+    proxy, sleeps = _make_proxy(tmp_path, upstream)
+    try:
+        assert _post(proxy) == 502
+    finally:
+        proxy.stop()
+    snap = proxy.snapshot()
+    assert snap["upstream_overload_retries"] == 0
+    assert snap["llm_upstream_failures"] == 1
+    assert sleeps == []
+    assert RateLimitedUpstream.calls == 1
+
+
+def test_overload_and_429_keep_separate_budgets(tmp_path, upstream):
+    # 429, 503, 429, then 200. Each absorbed answer lands in its own
+    # counter; the 429 waits stay on Retry-After and the overload retry
+    # does not shift them.
+    RateLimitedUpstream.statuses = [429, 503, 429]
+    RateLimitedUpstream.retry_after = "3"
+    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
+    try:
+        assert _post(proxy) == 200
+    finally:
+        proxy.stop()
+    assert sleeps == [3.0, 2.0, 3.0]
+    snap = proxy.snapshot()
+    assert snap["llm_rate_limited_retries"] == 2
+    assert snap["upstream_overload_retries"] == 1
+    assert snap["llm_upstream_failures"] == 0
+
+
 def test_retry_after_delay_parsing():
     assert _retry_after_delay("2.5", 0) == 2.5
     assert _retry_after_delay("600", 0) == 60.0
@@ -519,6 +644,7 @@ def test_route_failure_counts_reach_rows_and_metrics():
         "llm_length_truncated": 1,
         "llm_upstream_failures": 2,
         "llm_rate_limited_retries": 0,
+        "upstream_overload_retries": 1,
         "embedding_upstream_failures": 1,
     }
     proxy = FakeSnapshotProxy(
@@ -526,6 +652,7 @@ def test_route_failure_counts_reach_rows_and_metrics():
             "llm_length_truncated": 4,
             "llm_upstream_failures": 2,
             "llm_rate_limited_retries": 9,
+            "upstream_overload_retries": 4,
             "embedding_upstream_failures": 3,
         }
     )
@@ -534,6 +661,7 @@ def test_route_failure_counts_reach_rows_and_metrics():
         "extraction_length_truncated": 3,
         "extraction_upstream_failures": 0,
         "extraction_rate_limited_retries": 9,
+        "extraction_upstream_overload_retries": 3,
         "embedding_upstream_failures": 2,
     }
     results = {
@@ -603,6 +731,7 @@ def test_aggregates_report_route_failure_counts(aggregate, config_key):
         "route_extraction_length_truncated": 2,
         "route_extraction_upstream_failures": 5,
         "route_extraction_rate_limited_retries": 7,
+        "route_extraction_upstream_overload_retries": 2,
         "route_embedding_upstream_failures": 3,
     }
     # Two rows of one family: its count is booked once, not per row.
@@ -610,6 +739,7 @@ def test_aggregates_report_route_failure_counts(aggregate, config_key):
     assert metrics["extraction_length_truncated"] == 2
     assert metrics["extraction_upstream_failures"] == 5
     assert metrics["extraction_rate_limited_retries"] == 7
+    assert metrics["extraction_upstream_overload_retries"] == 2
     assert metrics["embedding_upstream_failures"] == 3
 
 

@@ -15,7 +15,7 @@ write or search API itself: memory is written only by the plugin's
 Stop hook (``flush.js``) and read only by the plugin's SessionStart
 (profile) and UserPromptSubmit (recall) hooks. The one direct HTTP
 call made here is the stage barrier's read-only document status
-lookup (``GET /ns/{containerTag}/document/{id}``).
+lookup (``GET /ns/{containerTag}/document/{id}?include=memories``).
 
 How the developer ships it (read from the plugin README "Configure
 local REST", the Supermemory Local docs and the 0.0.9 release,
@@ -32,25 +32,49 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   session end / Stop), plus one ``projectContainerTag`` per family
   (the plugin's documented override), so each scenario family is its
   own memory space on the shared server.
-- write path: every Codex Stop runs ``flush.js``, which reads the raw
-  rollout delta since its own cursor from ``transcript_path`` and
-  POSTs it to ``/ns/{containerTag}/document`` with ``id`` = the Codex
-  session id and ``dreaming: "dynamic"``. The rollout rows carry the
-  corpus' real recorded times; the plugin's own ``metadata.timestamp``
-  is its wall clock (product behaviour, kept).
-- consolidation: the server's deferred memory inference ("dreaming",
-  ``system.dreamingStatus``) runs after ingestion, so the stage barrier
-  waits for ``system.status == done`` and ``dreamingStatus == done``
-  before the probe reads.
+- write path: every Codex Stop fires ``flush.js`` once. The plugin reads
+  the delta since its own cursor from ``transcript_path``, drops
+  ``<private>`` content and re-serializes the records (so it is not the
+  raw rollout) and POSTs the result to ``/ns/{containerTag}/document``
+  with ``id`` = the Codex session id. The Stop POST carries ``content``,
+  ``id`` and ``metadata`` only: no ``dreaming`` field. The POST has a
+  25 s timeout and no retry; the plugin's cursor moves only when the
+  server accepts it, so the next Stop resends what was not accepted. The
+  rollout rows carry the corpus' real recorded times; the plugin's own
+  ``metadata.timestamp`` is its wall clock (product behaviour, kept).
+- consolidation: the server's memory agent runs by itself once a document
+  is processed. A document is ready when ``system.status`` is ``done`` and
+  at least one memory is linked to it (``memories`` in
+  ``GET .../document/{id}?include=memories``), seen on two polls 30 s
+  apart. The local server 0.0.9 reports no ``dreamingStatus``, so none is
+  awaited. The stage barrier waits until ``stage_deadline_s`` after the
+  stage's last Stop; a document still queued or processing then, or
+  ``failed``, is a product result (``documents_unfinished_at_deadline`` /
+  ``documents_failed``), and the probe reads whatever memory exists.
 - memory model: the server's own OpenAI-compatible LLM slot
   (``OPENAI_BASE_URL``/``OPENAI_MODEL``) points at the run's metering
   proxy, which forwards to the run's provider model and sets the run's
   single ``memory_reasoning_effort``; every memory LLM call is metered
   and charged to the budget. Embeddings are the server's built-in
   local model (``Xenova/bge-base-en-v1.5``, the default).
+- server knobs: ``SUPERMEMORY_INGEST_CONCURRENCY`` (vendor default 2;
+  here ``server.ingest_concurrency`` = 12) and ``SUPERMEMORY_EMBEDDING_RAM_LIMIT``
+  (vendor default 1gb; here ``server.embedding_ram_limit`` = "2gb") are
+  set from the template. Every family of the arm shares this one server
+  (families run in parallel) and the vendor defaults are sized for one
+  user; a server per family does not fit the machine's RAM. An absent key
+  leaves the vendor default. The server's startup log names
+  ``SUPERMEMORY_EMBEDDING_RAM_LIMIT`` as the setting to change. The slot
+  timeout (``SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS``, 45 min), the local
+  embedding pool and the embedding model stay at their vendor defaults.
 - read path: SessionStart injects the profile and UserPromptSubmit
   injects up to 5 fresh search results (``maxMemories``), each cut to
   300 characters by the plugin; both blocks reach the agent verbatim.
+  The recall block ends with an instruction that names the plugin's
+  ``search_memory`` tool (MCP; recall.js ``formatRecall``, lines
+  5400-5412). The benchmark agent has no MCP tools, so that hint cannot
+  be followed. Declared: a general rule of this harness for every
+  MCP-backed hint.
 """
 
 from __future__ import annotations
@@ -95,15 +119,16 @@ SUPERMEMORY_RENDER_DEVIATION = (
     "texts, intermediate assistant texts, tool calls, tool results and the "
     "final assistant text, with the corpus' real recorded times) are appended "
     "verbatim to one transcript per family; the pinned plugin's Stop hook "
-    "(flush.js) reads the raw delta since its own cursor and uploads it as the "
-    "session document, so what Supermemory keeps is decided by the plugin and "
-    "the local server. part2 of a mid-round checkpoint is the clean continuation "
-    "(no row is written twice)"
+    "(flush.js) reads the delta since its own cursor, drops <private> content "
+    "and re-serializes the records (it is not the raw delta) before it uploads "
+    "the result as the session document, so what Supermemory keeps is decided "
+    "by the plugin and the local server. part2 of a mid-round checkpoint is the "
+    "clean continuation (no row is written twice)"
 )
 
 SUPERMEMORY_INGEST_FORMAT = (
-    "raw Codex rollout delta per Stop via the official plugin "
-    "(POST /ns/{projectContainerTag}/document, id = Codex session id)"
+    "Codex rollout delta per Stop, <private> stripped and re-serialized by the "
+    "official plugin (POST /ns/{projectContainerTag}/document, id = Codex session id)"
 )
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -111,6 +136,8 @@ _PLACEHOLDER_RE = re.compile(r"<[^>]+>")
 _SAVED_MARKER = "saved this turn"
 _DONE = "done"
 _FAILED = "failed"
+# Gap between the two polls that confirm a ready document (stage barrier).
+_CONFIRM_INTERVAL_S = 30.0
 
 _TOP_KEYS = frozenset(
     {"schema_version", "plugin", "server", "llm", "plugin_config", "limits"}
@@ -128,7 +155,16 @@ _PLUGIN_KEYS = frozenset(
     }
 )
 _ENTRYPOINT_KEYS = frozenset({"session_start", "user_prompt_submit", "stop"})
-_SERVER_KEYS = frozenset({"binary", "version", "binary_sha256", "model_cache_dir"})
+_SERVER_KEYS = frozenset(
+    {
+        "binary",
+        "version",
+        "binary_sha256",
+        "model_cache_dir",
+        "ingest_concurrency",
+        "embedding_ram_limit",
+    }
+)
 _SERVER_PLATFORMS = frozenset(
     {"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"}
 )
@@ -140,9 +176,10 @@ _LIMITS_KEYS = frozenset(
         "max_rounds_per_probe",
         "max_rounds_per_run",
         "hook_timeout_s",
+        "user_prompt_hook_timeout_s",
         "stop_timeout_s",
-        "stop_attempts",
         "barrier_timeout_s",
+        "stage_deadline_s",
         "poll_interval_s",
         "settle_s",
         "status_timeout_s",
@@ -272,9 +309,10 @@ class SupermemoryLimits:
     max_rounds_per_probe: int
     max_rounds_per_run: int
     hook_timeout_s: float
+    user_prompt_hook_timeout_s: float
     stop_timeout_s: float
-    stop_attempts: int
     barrier_timeout_s: float
+    stage_deadline_s: float
     poll_interval_s: float
     settle_s: float
     status_timeout_s: float
@@ -295,6 +333,8 @@ class ResolvedSupermemoryConfig:
     server_version: str
     server_binary_sha256: dict[str, str]
     server_model_cache_dir: str
+    server_ingest_concurrency: int | None
+    server_embedding_ram_limit: str | None
     llm_model: str
     llm_base_url: str
     llm_api_key_env: str | None
@@ -338,6 +378,8 @@ class ResolvedSupermemoryConfig:
                 "version": self.server_version,
                 "binary_sha256": dict(self.server_binary_sha256),
                 "model_cache_dir": self.server_model_cache_dir,
+                "ingest_concurrency": self.server_ingest_concurrency,
+                "embedding_ram_limit": self.server_embedding_ram_limit,
             },
             "llm": {
                 "model": self.llm_model,
@@ -350,9 +392,10 @@ class ResolvedSupermemoryConfig:
                 "max_rounds_per_probe": self.limits.max_rounds_per_probe,
                 "max_rounds_per_run": self.limits.max_rounds_per_run,
                 "hook_timeout_s": self.limits.hook_timeout_s,
+                "user_prompt_hook_timeout_s": self.limits.user_prompt_hook_timeout_s,
                 "stop_timeout_s": self.limits.stop_timeout_s,
-                "stop_attempts": self.limits.stop_attempts,
                 "barrier_timeout_s": self.limits.barrier_timeout_s,
+                "stage_deadline_s": self.limits.stage_deadline_s,
                 "poll_interval_s": self.limits.poll_interval_s,
                 "settle_s": self.limits.settle_s,
                 "status_timeout_s": self.limits.status_timeout_s,
@@ -440,6 +483,15 @@ def validate_supermemory_config(
         _required_string(server.get("model_cache_dir"), "server.model_cache_dir"),
         "server.model_cache_dir",
     )
+    # Optional vendor knobs: an absent (or null) key leaves the vendor default.
+    server_ingest_concurrency = (
+        None
+        if server.get("ingest_concurrency") is None
+        else _positive_int(server.get("ingest_concurrency"), "server.ingest_concurrency")
+    )
+    server_embedding_ram_limit = _optional_string(
+        server.get("embedding_ram_limit"), "server.embedding_ram_limit"
+    )
 
     llm = _section(raw, "llm")
     _check_keys(llm, _LLM_KEYS, "llm")
@@ -494,14 +546,18 @@ def validate_supermemory_config(
         hook_timeout_s=_positive_float(
             limits_raw.get("hook_timeout_s"), "limits.hook_timeout_s"
         ),
+        user_prompt_hook_timeout_s=_positive_float(
+            limits_raw.get("user_prompt_hook_timeout_s"),
+            "limits.user_prompt_hook_timeout_s",
+        ),
         stop_timeout_s=_positive_float(
             limits_raw.get("stop_timeout_s"), "limits.stop_timeout_s"
         ),
-        stop_attempts=_positive_int(
-            limits_raw.get("stop_attempts"), "limits.stop_attempts"
-        ),
         barrier_timeout_s=_positive_float(
             limits_raw.get("barrier_timeout_s"), "limits.barrier_timeout_s"
+        ),
+        stage_deadline_s=_positive_float(
+            limits_raw.get("stage_deadline_s"), "limits.stage_deadline_s"
         ),
         poll_interval_s=_positive_float(
             limits_raw.get("poll_interval_s"), "limits.poll_interval_s"
@@ -527,6 +583,8 @@ def validate_supermemory_config(
         server_version=server_version,
         server_binary_sha256=server_binary_sha256,
         server_model_cache_dir=server_model_cache_dir,
+        server_ingest_concurrency=server_ingest_concurrency,
+        server_embedding_ram_limit=server_embedding_ram_limit,
         llm_model=llm_model,
         llm_base_url=llm_base_url,
         llm_api_key_env=llm_key_env,
@@ -619,18 +677,19 @@ def count_tool_fed(records: Sequence[Mapping[str, Any]]) -> int:
     return count
 
 
-def _document_state(payload: Mapping[str, Any]) -> tuple[str, str]:
-    """``(status, dreamingStatus)`` from a v5 document GET body."""
+def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
+    """``(status, linked memory count)`` from a v5 document GET body.
+
+    The body comes from ``?include=memories``: the server adds a
+    ``memories`` array (possibly empty) to it, and reports the status under
+    ``system``.
+    """
 
     system = payload.get("system")
     source: Mapping[str, Any] = system if isinstance(system, Mapping) else payload
     status = str(source.get("status") or "").strip().lower()
-    dreaming = (
-        str(source.get("dreamingStatus") or source.get("dreaming_status") or "")
-        .strip()
-        .lower()
-    )
-    return status, dreaming
+    memories = payload.get("memories")
+    return status, len(memories) if isinstance(memories, list) else 0
 
 
 # ---------------------------------------------------------------------------
@@ -707,6 +766,9 @@ class _Counters:
     barrier_polls: int = 0
     barrier_waits: int = 0
     barrier_wait_s: float = 0.0
+    documents_done: int = 0
+    documents_failed: int = 0
+    documents_unfinished_at_deadline: int = 0
     cap_exceeded: bool = False
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
@@ -734,6 +796,9 @@ _STATS_INT_KEYS = (
     "recall_unavailable",
     "barrier_polls",
     "barrier_waits",
+    "documents_done",
+    "documents_failed",
+    "documents_unfinished_at_deadline",
     "extraction_calls",
     "extraction_prompt_tokens",
     "extraction_completion_tokens",
@@ -834,7 +899,10 @@ class SupermemoryBackend:
         self._fork_errors: list[str] = []
         self._last_flush_at: float | None = None
         self._unflushed_rows = 0
-        self._document_state: tuple[str, str] = ("", "")
+        self._document_state: tuple[str, int] = ("", 0)
+        self._last_stop_at: float | None = None
+        self._last_ready_after_s: float | None = None
+        self._barrier_outcome = ""
 
     # -- paths / ids --------------------------------------------------------
 
@@ -1190,35 +1258,66 @@ class SupermemoryBackend:
                 )
         return records
 
-    def _stop(self, turn_id: str, final_text: str) -> bool:
-        """Fire the plugin Stop (flush.js); True when it reports the save.
+    def _cursor_state(self) -> dict[str, int]:
+        """Byte offsets of this family's Stop cursors (read-only).
 
-        The plugin keeps the unsent delta when a save fails (its cursor
-        only advances on success), so a retry resends the same rows.
+        flush.js keeps one cursor per destination under
+        ``$HOME/.codex-supermemory/session/<sessionId>.<key>.json`` (the seed
+        home here) and moves it only when it commits a delta: an accepted POST,
+        or an empty delta after the plugin's ``<private>`` filter.
         """
 
-        attempts = self.config.limits.stop_attempts
-        for attempt in range(attempts):
-            if attempt:
-                self._stats.stop_retries += 1
-            result, ok = self._call_hook(
-                "Stop",
-                {
-                    "hook_event_name": "Stop",
-                    "session_id": self._seed_session_id(),
-                    "turn_id": turn_id,
-                    "transcript_path": str(self._transcript_path),
-                    "last_assistant_message": final_text,
-                    "cwd": str(self._cwd),
-                },
-                home=self._seed_home,
-                timeout=self.config.limits.stop_timeout_s,
-            )
-            if ok and _SAVED_MARKER in _system_message(result):
-                self._last_flush_at = self._clock()
-                self._unflushed_rows = 0
-                return True
-        return False
+        state: dict[str, int] = {}
+        directory = self._seed_home / ".codex-supermemory" / "session"
+        if not directory.is_dir():
+            return state
+        prefix = f"{self._seed_session_id()}."
+        for path in sorted(directory.iterdir()):
+            if not (path.name.startswith(prefix) and path.name.endswith(".json")):
+                continue
+            try:
+                cursor = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            offset = cursor.get("offset") if isinstance(cursor, Mapping) else None
+            if isinstance(offset, int) and not isinstance(offset, bool):
+                state[path.name] = offset
+        return state
+
+    def _stop(self, turn_id: str, final_text: str) -> str:
+        """Fire the plugin Stop (flush.js) once for one Codex Stop event.
+
+        The plugin makes one POST for the event (25 s, no retry inside the
+        plugin) and moves its cursor only when the server accepts it. Returns
+        ``"saved"`` when a cursor moved and the plugin reported the save;
+        ``"empty"`` when a cursor moved without the marker (the delta had
+        nothing left after the ``<private>`` filter: normal); ``"missed"``
+        when no cursor moved: the POST did not go through, and the next Stop
+        resends the same rows.
+        """
+
+        before = self._cursor_state()
+        result, ok = self._call_hook(
+            "Stop",
+            {
+                "hook_event_name": "Stop",
+                "session_id": self._seed_session_id(),
+                "turn_id": turn_id,
+                "transcript_path": str(self._transcript_path),
+                "last_assistant_message": final_text,
+                "cwd": str(self._cwd),
+            },
+            home=self._seed_home,
+            timeout=self.config.limits.stop_timeout_s,
+        )
+        self._last_stop_at = self._clock()
+        if self._cursor_state() == before:
+            return "missed"
+        self._unflushed_rows = 0
+        if ok and _SAVED_MARKER in _system_message(result):
+            self._last_flush_at = self._last_stop_at
+            return "saved"
+        return "empty"
 
     def ingest_rounds(self, segments: Sequence[Any]) -> dict[str, Any]:
         """Seed planner segments through the plugin Stop hook + barrier."""
@@ -1229,10 +1328,20 @@ class SupermemoryBackend:
         self.prepare()
         records = self._normalize_records(segments)
         captures_before = self._stats.captures
-        missing_before = self._stats.capture_missing
         attempted = 0
+        delivered = 0
         last_turn: tuple[str, str] | None = None
-        last_saved = True
+        last_outcome = ""
+
+        def count(outcome: str) -> None:
+            nonlocal delivered
+            if outcome == "missed":
+                self._stats.capture_missing += 1
+                return
+            delivered += 1
+            if outcome == "saved":
+                self._stats.captures += 1
+
         for record in records:
             turn_id = str(record["round_id"])
             rendered = render_codex_rollout(
@@ -1268,44 +1377,43 @@ class SupermemoryBackend:
                 continue
             attempted += 1
             last_turn = (turn_id, rendered.final_text)
-            last_saved = self._stop(turn_id, rendered.final_text)
-            if last_saved:
-                self._stats.captures += 1
-            else:
-                self._stats.capture_missing += 1
-        if last_turn is not None and not last_saved:
-            # The plugin left the delta in place; one more Stop of the
-            # same turn sends it before the barrier.
-            if self._stop(*last_turn):
-                self._stats.captures += 1
-                self._stats.capture_missing = max(0, self._stats.capture_missing - 1)
+            last_outcome = self._stop(turn_id, rendered.final_text)
+            count(last_outcome)
+        if last_turn is not None and last_outcome == "missed":
+            # The last delta did not reach the server. One more Stop of the
+            # same turn stands in for the user's next Stop: the plugin still
+            # holds the unsent rows (its cursor did not move) and resends them.
+            self._stats.stop_retries += 1
+            last_outcome = self._stop(*last_turn)
+            count(last_outcome)
         stage_captures = self._stats.captures - captures_before
-        stage_missing = self._stats.capture_missing - missing_before
-        if attempted > 0 and stage_captures == 0:
+        if attempted > 0 and delivered == 0:
             self._fail(
                 f"supermemory: no capture saved for scenario {self.scenario_id} "
                 f"(attempted={attempted}, hook_failures={self._stats.hook_failures})"
             )
-        if stage_captures > 0 and stage_missing > 0:
+        if last_outcome == "missed":
             self._fail(
                 f"supermemory: partial capture for scenario {self.scenario_id} "
-                f"(captures={stage_captures}, capture_missing={stage_missing}, "
+                f"(captures={stage_captures}, capture_missing={self._stats.capture_missing}, "
                 f"attempted={attempted}, hook_failures={self._stats.hook_failures}); "
-                "refusing to continue on a truncated memory"
+                "the last delta is still unsaved after the extra Stop, refusing to "
+                "continue on a truncated memory"
             )
         if stage_captures > 0:
             self._wait_barrier()
         self._settle_proxy(stage_captures=stage_captures)
         return self.stats()
 
+
     # -- barrier ---------------------------------------------------------------------
 
     def _document_url(self) -> str:
         namespace = urllib.parse.quote(self.container_tag, safe="")
         doc_id = urllib.parse.quote(self._seed_session_id(), safe="")
-        return f"{self.base_url}/ns/{namespace}/document/{doc_id}"
+        return f"{self.base_url}/ns/{namespace}/document/{doc_id}?include=memories"
 
-    def _fetch_state(self) -> tuple[str, str] | None:
+    def _fetch_state(self) -> tuple[str, int] | None:
         try:
             http_status, body = self._status_fetcher(
                 self._document_url(),
@@ -1319,7 +1427,7 @@ class SupermemoryBackend:
         except Exception:
             return None
         if int(http_status) == 404:
-            return ("", "")
+            return ("", 0)
         if int(http_status) in (401, 403):
             self._fail(
                 f"supermemory: document status refused ({http_status}) for "
@@ -1329,66 +1437,83 @@ class SupermemoryBackend:
             return None
         return _document_state(body)
 
-    def _wait_barrier(self) -> None:
-        """Wait until the session document is processed and dreamed.
+    def _wait_barrier(self) -> str:
+        """Wait for the stage's session document; return its outcome.
 
-        Supermemory's own consolidation ("dreaming") is the reflection
-        stage of this arm: the probe reads only after
-        ``system.status == done`` and ``system.dreamingStatus == done``,
-        seen on two consecutive polls at least ``settle_s`` after the
-        last successful Stop (an append can take a moment to move the
-        document out of ``done``).
+        ``GET .../document/{id}?include=memories`` reports ``system.status``
+        and the memories the server's memory agent linked to the document.
+        The document is ``ready`` when its status is ``done`` and at least
+        one memory is linked, seen on two consecutive polls
+        ``_CONFIRM_INTERVAL_S`` apart. The wait ends at the earlier of
+        ``stage_deadline_s`` after the stage's last Stop and
+        ``barrier_timeout_s`` after the barrier starts. A document that ends
+        ``failed`` ends the wait at once; one still queued or processing at
+        the deadline is ``unfinished``. Both are product results: they are
+        counted, and the probe reads whatever memory exists. Only a status
+        that could not be read at all is a harness error.
         """
 
         limits = self.config.limits
         started = self._clock()
-        deadline = started + limits.barrier_timeout_s
+        last_stop = self._last_stop_at if self._last_stop_at is not None else started
+        deadline = min(
+            last_stop + limits.stage_deadline_s, started + limits.barrier_timeout_s
+        )
         self._stats.barrier_waits += 1
         if self._last_flush_at is not None and limits.settle_s > 0:
             remaining = self._last_flush_at + limits.settle_s - self._clock()
             if remaining > 0:
                 self._sleep(remaining)
-        consecutive = 0
-        last_state: tuple[str, str] = ("", "")
-        while True:
-            self._stats.barrier_polls += 1
-            state = self._fetch_state()
-            if state is None:
-                # A failed poll (error / 5xx between polls) breaks the
-                # consecutive-done streak: the two done polls that arm
-                # the barrier must be back to back.
-                consecutive = 0
-            else:
-                last_state = state
-                status, dreaming = state
-                if status == _FAILED:
-                    self._fail(
-                        f"supermemory: document processing failed for scenario "
-                        f"{self.scenario_id}"
-                    )
-                if dreaming == _FAILED:
-                    self._fail(
-                        f"supermemory: dreaming failed for scenario "
-                        f"{self.scenario_id} (status={status!r}, "
-                        f"dreamingStatus={dreaming!r})"
-                    )
-                if status == _DONE and dreaming == _DONE:
-                    consecutive += 1
-                    if consecutive >= 2:
-                        break
+        confirmed = 0
+        polls_ok = 0
+        last_state: tuple[str, int] = ("", 0)
+        outcome = "unfinished"
+        try:
+            while True:
+                self._stats.barrier_polls += 1
+                state = self._fetch_state()
+                pause = limits.poll_interval_s
+                if state is None:
+                    # A failed poll breaks the streak: the two ready polls
+                    # must be back to back.
+                    confirmed = 0
                 else:
-                    consecutive = 0
-            if self._clock() >= deadline:
-                self._document_state = last_state
-                self._stats.barrier_wait_s += self._clock() - started
+                    polls_ok += 1
+                    last_state = state
+                    status, memories = state
+                    if status == _FAILED:
+                        outcome = "failed"
+                        break
+                    if status == _DONE and memories > 0:
+                        confirmed += 1
+                        if confirmed >= 2:
+                            outcome = "ready"
+                            break
+                        pause = _CONFIRM_INTERVAL_S
+                    else:
+                        confirmed = 0
+                now = self._clock()
+                if now >= deadline:
+                    break
+                self._sleep(min(pause, deadline - now))
+        finally:
+            self._document_state = last_state
+            self._stats.barrier_wait_s += self._clock() - started
+        self._barrier_outcome = outcome
+        if outcome == "ready":
+            self._stats.documents_done += 1
+            self._last_ready_after_s = round(self._clock() - last_stop, 3)
+        elif outcome == "failed":
+            self._stats.documents_failed += 1
+        else:
+            if polls_ok == 0:
                 self._fail(
-                    f"supermemory: barrier timeout after {limits.barrier_timeout_s}s "
-                    f"for scenario {self.scenario_id} (last status={last_state[0]!r}, "
-                    f"dreamingStatus={last_state[1]!r})"
+                    f"supermemory: document status could not be read for scenario "
+                    f"{self.scenario_id} (no successful poll before the stage deadline)"
                 )
-            self._sleep(limits.poll_interval_s)
-        self._document_state = last_state
-        self._stats.barrier_wait_s += self._clock() - started
+            self._stats.documents_unfinished_at_deadline += 1
+        return outcome
+
 
     # -- metering settle -------------------------------------------------------------
 
@@ -1504,7 +1629,7 @@ class SupermemoryBackend:
         )
 
     def settle_after_probes(self) -> None:
-        """Final settle after probe reads (search-time LLM calls, late dreaming)."""
+        """Final settle after probe reads (search-time LLM calls, late memory work)."""
 
         self._settle_proxy(stage_captures=0)
 
@@ -1565,7 +1690,10 @@ class SupermemoryBackend:
                 "cwd": str(self._cwd),
             },
             home=self._fork_home,
-            timeout=self.config.limits.hook_timeout_s,
+            # Above the plugin's own 60 s recall timeout: the plugin's
+            # "recall unavailable" exit (its graceful path) then arrives
+            # instead of the harness killing the hook first.
+            timeout=self.config.limits.user_prompt_hook_timeout_s,
         )
         if not prompt_ok:
             self._settle_after_probes_quiet(
@@ -1629,7 +1757,8 @@ class SupermemoryBackend:
             "hook_failures": self._stats.hook_failures,
             "container_tag": self.container_tag,
             "document_status": self._document_state[0],
-            "dreaming_status": self._document_state[1],
+            "document_memories": self._document_state[1],
+            "barrier_outcome": self._barrier_outcome,
             "unflushed_rows": int(self._unflushed_rows),
             "plugin_messages": [m for m in (start_message, recall_message) if m],
             "fork_errors": list(self._fork_errors),
@@ -1666,6 +1795,11 @@ class SupermemoryBackend:
             "barrier_polls": s.barrier_polls,
             "barrier_waits": s.barrier_waits,
             "barrier_wait_s": round(s.barrier_wait_s, 3),
+            "documents_done": s.documents_done,
+            "documents_failed": s.documents_failed,
+            "documents_unfinished_at_deadline": s.documents_unfinished_at_deadline,
+            # Seconds from the stage's last Stop to ready (the last ready stage).
+            "ready_after_last_stop_s": self._last_ready_after_s,
             # The local server's memory model goes through the run's
             # metering proxy; settled per family by the telescope.
             "extraction_calls": s.extraction_calls,
@@ -1700,6 +1834,14 @@ class SupermemoryBackend:
             float(after.get("barrier_wait_s") or 0.0)
             - float(before.get("barrier_wait_s") or 0.0),
             3,
+        )
+        # The readiness time belongs to this stage only when its barrier made
+        # the document ready; otherwise the stage row carries no value.
+        stage_ready = int(after.get("documents_done") or 0) > int(
+            before.get("documents_done") or 0
+        )
+        row["ready_after_last_stop_s"] = (
+            after.get("ready_after_last_stop_s") if stage_ready else None
         )
         row["rounds_submitted"] = row["captures"]
         row["extraction_cost_usd"] = float(
