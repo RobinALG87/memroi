@@ -7,20 +7,23 @@
   and expires unclaimed ones after five minutes, but the replay fired them
   back to back. Before each `PostToolUse` and `Stop` the adapter now waits
   until `queueDepth` is at most `observer_backlog_max` (4;
-  `observer_backlog_timeout_s` 600 s), and the family metrics carry
-  `backpressure_wait_s` and `backlog_peak`. All five loss counters (discarded,
-  expired, evicted parked, skipped on a full buffer, abandoned stall) fail a
-  stage on growth; an unreadable status or database is an error, not a
-  skipped check. The probe checks `/api/health` before and after its hook.
+  `observer_backlog_timeout_s` 600 s, outside `barrier_timeout_s`). The family
+  metrics carry `backpressure_wait_s` and `backlog_peak` (the highest polled
+  `queueDepth`). Four loss counters (discarded, expired, evicted parked,
+  skipped on a full buffer) fail a stage on growth, and a non-empty
+  `abandonedStallSessions` list fails it at the barrier. An unreadable status
+  or database, a missing database, or a field in another shape is an error, not
+  a skipped check. The probe checks `/api/health` before and after its hook.
   The route no longer rewrites claude-mem's requests to the run's effort, so
   its retry with reasoning disabled is not turned back into `minimal`; the
-  run's effort reaches the first call through claude-mem's own settings.
-  `CLAUDE_MEM_AUTO_UPDATE=false` pins the version for the run. The manifest
-  declares the pacing, the auto-update setting and the two hooks that are not
-  replayed (`PostCompact`, `SubagentStart`: the corpus has one recorded
-  compaction and one subagent launch). The docs now say that claude-mem
-  replaces an over-budget SessionStart body with its notice (budget 10,000
-  characters) instead of cutting it.
+  run's effort reaches the first call through claude-mem's own settings, and
+  the egress ledger does not record it yet. `CLAUDE_MEM_AUTO_UPDATE=false` pins
+  the version for the run. The manifest declares the pacing, the auto-update
+  setting and the two hooks that are not replayed (`PostCompact`,
+  `SubagentStart`: the corpus has one recorded compaction and one subagent
+  launch). The docs now say that claude-mem replaces an over-budget
+  SessionStart body with its notice (budget 10,000 characters) instead of
+  cutting it.
 
 - **Agent and judge calls retry no-response failures; protocol v6:** the
   memobase v5 live runs lost probes to a single hung provider request

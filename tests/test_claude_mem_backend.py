@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -124,6 +125,34 @@ def _resolved(**limits: Any) -> cm.ResolvedClaudeMemConfig:
         poll_interval_s=0.01,
         cache_dir=tempfile.mkdtemp(prefix="memroi-cm-cache-"),
     )
+
+
+def _processing_status(**fields: Any) -> dict[str, Any]:
+    """/api/processing-status in the shape claude-mem 17.3.5 returns it."""
+
+    status: dict[str, Any] = {
+        "isProcessing": False,
+        "queueDepth": 0,
+        "parkedSessions": 0,
+        "discardedObserverInputs": 0,
+        "expiredObserverInputs": 0,
+        "evictedParkedObserverInputs": 0,
+        "skippedFullBufferObserverInputs": 0,
+        "abandonedStallSessions": [],
+    }
+    status.update(fields)
+    return status
+
+
+# The tables and columns the barrier and the Chroma lag read (the same
+# shape as _chroma_db in test_claude_mem_chroma.py); the fake creates only these.
+_EMPTY_FAMILY_DB = """
+CREATE TABLE IF NOT EXISTS observations (id INTEGER PRIMARY KEY, project TEXT);
+CREATE TABLE IF NOT EXISTS session_summaries (id INTEGER PRIMARY KEY, project TEXT);
+CREATE TABLE IF NOT EXISTS pending_messages (id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS sdk_sessions (id INTEGER PRIMARY KEY, project TEXT);
+CREATE TABLE IF NOT EXISTS user_prompts (id INTEGER PRIMARY KEY, session_db_id INTEGER);
+"""
 
 
 class FakeMeter:
@@ -242,14 +271,27 @@ class FakeWorker:
             return {"status": "ok", "version": cm.CLAUDE_MEM_VERSION}
         if self.busy_polls > 0:
             self.busy_polls -= 1
-            return {"isProcessing": True, "queueDepth": 1}
-        return {"isProcessing": False, "queueDepth": 0, "parkedSessions": 0}
+            return _processing_status(isProcessing=True, queueDepth=1)
+        return _processing_status()
 
     def launch(self, backend: cm.ClaudeMemBackend) -> None:
         self.started = True
+        # The worker creates the family database when it starts.
+        conn = sqlite3.connect(backend.data_dir / "claude-mem.db")
+        try:
+            conn.executescript(_EMPTY_FAMILY_DB)
+        finally:
+            conn.close()
 
     def stop(self, backend: cm.ClaudeMemBackend) -> None:
         self.stopped = True
+
+
+class NoDatabaseWorker(FakeWorker):
+    """A worker whose start creates no family database (a broken start)."""
+
+    def launch(self, backend: cm.ClaudeMemBackend) -> None:
+        self.started = True
 
 
 def _backend(
@@ -686,16 +728,7 @@ class _LossWorker(FakeWorker):
         if url.endswith("/api/processing-status"):
             index = min(self.polls, len(self.scripted) - 1)
             self.polls += 1
-            payload = {
-                "isProcessing": False,
-                "queueDepth": 0,
-                "parkedSessions": 0,
-                "discardedObserverInputs": 0,
-                "expiredObserverInputs": 0,
-                "abandonedStallSessions": 0,
-            }
-            payload.update(self.scripted[index])
-            return payload
+            return _processing_status(**self.scripted[index])
         return super().status(url, timeout=timeout)
 
 
@@ -710,9 +743,43 @@ def test_barrier_fails_when_observer_inputs_are_discarded(tmp_path) -> None:
 
 def test_barrier_fails_when_stall_sessions_are_abandoned(tmp_path) -> None:
     meter = FakeMeter()
-    worker = _LossWorker(meter, [{}, {"abandonedStallSessions": 1}])
+    stalled = [
+        {"sessionDbId": 7, "pendingCount": 2},
+        {"sessionDbId": 9, "pendingCount": 1},
+    ]
+    worker = _LossWorker(meter, [{}, {"abandonedStallSessions": stalled}])
     backend, _ = _backend(tmp_path, worker=worker, meter=meter)
-    with pytest.raises(MemoryBackendError, match="abandonedStallSessions \\+1"):
+    with pytest.raises(MemoryBackendError) as failure:
+        backend.ingest_rounds([_round("r1")])
+    message = str(failure.value)
+    assert "sessionDbId 7 pendingCount 2" in message
+    assert "sessionDbId 9 pendingCount 1" in message
+    assert backend.stats()["abandoned_stall_sessions"] == 2
+
+
+def test_empty_stall_list_is_not_a_loss(tmp_path) -> None:
+    meter = FakeMeter()
+    worker = _LossWorker(meter, [{"abandonedStallSessions": []}])
+    backend, _ = _backend(tmp_path, worker=worker, meter=meter)
+    backend.ingest_rounds([_round("r1")])
+    assert backend.stats()["abandoned_stall_sessions"] == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        3,
+        None,
+        {"sessionDbId": 7, "pendingCount": 2},
+        ["7"],
+        [{"sessionDbId": 7}],
+    ],
+)
+def test_stall_list_in_another_shape_is_an_error(tmp_path, value) -> None:
+    meter = FakeMeter()
+    worker = _LossWorker(meter, [{"abandonedStallSessions": value}])
+    backend, _ = _backend(tmp_path, worker=worker, meter=meter)
+    with pytest.raises(MemoryBackendError, match="unexpected shape"):
         backend.ingest_rounds([_round("r1")])
 
 
@@ -733,7 +800,6 @@ def test_barrier_accepts_unchanged_loss_counters(tmp_path) -> None:
         ("expiredObserverInputs", "expired_observer_inputs"),
         ("evictedParkedObserverInputs", "evicted_parked_observer_inputs"),
         ("skippedFullBufferObserverInputs", "skipped_full_buffer_observer_inputs"),
-        ("abandonedStallSessions", "abandoned_stall_sessions"),
     ],
 )
 def test_barrier_fails_on_each_observer_loss_kind(tmp_path, key, field) -> None:
@@ -771,14 +837,7 @@ class _QueueWorker(FakeWorker):
             index = min(self.polls, len(self.depths) - 1)
             self.polls += 1
             depth = self.depths[index]
-            return {
-                "isProcessing": depth > 0,
-                "queueDepth": depth,
-                "parkedSessions": 0,
-                "discardedObserverInputs": 0,
-                "expiredObserverInputs": 0,
-                "abandonedStallSessions": 0,
-            }
+            return _processing_status(isProcessing=depth > 0, queueDepth=depth)
         return super().status(url, timeout=timeout)
 
 
@@ -854,6 +913,18 @@ def test_unreadable_family_database_is_an_error_not_zero(tmp_path) -> None:
     (backend.data_dir / "claude-mem.db").write_bytes(b"not a sqlite database" * 64)
     with pytest.raises(MemoryBackendError, match="cannot count observations"):
         backend._db_counts()
+
+
+def test_missing_family_database_is_an_error_not_zero(tmp_path) -> None:
+    backend, _ = _backend(tmp_path)
+    with pytest.raises(MemoryBackendError, match="is missing"):
+        backend._db_counts()
+
+
+def test_barrier_fails_when_the_worker_never_creates_the_database(tmp_path) -> None:
+    backend, _ = _backend(tmp_path, worker=NoDatabaseWorker(FakeMeter()))
+    with pytest.raises(MemoryBackendError, match="is missing"):
+        backend.ingest_rounds([_round("r1")])
 
 
 def test_family_and_run_event_caps(tmp_path) -> None:
@@ -1159,6 +1230,8 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
         "reasoning_effort=None",
         "PostCompact",
         "/api/health",
+        "barrier_timeout_s",
+        "egress ledger",
     ):
         assert phrase in declared
     # Active memory only: the probe agent is offered the task's own

@@ -92,21 +92,27 @@ rows above the watermark in `chroma-sync-state.json` plus its pending ids.
 
 **Pacing.** Before each `PostToolUse` and `Stop` hook (the two that queue
 observer work) the replay waits until `queueDepth` in
-`/api/processing-status` (the observer inputs the worker holds, claimed or
-not) is at most `observer_backlog_max` (4), and gives up after
-`observer_backlog_timeout_s` (600 s). A live session's tool calls arrive
-seconds apart, so the observer keeps up with them; a replay fires them back
-to back. claude-mem drops observer inputs beyond 128 per session or 1024 in
-all, and expires unclaimed ones older than five minutes, so an unpaced replay
-loses input silently. The family metrics carry the total wait
-(`backpressure_wait_s`) and the peak queue depth (`backlog_peak`).
+`/api/processing-status` is at most `observer_backlog_max` (4), and gives up
+after `observer_backlog_timeout_s` (600 s). `queueDepth` counts the observer
+inputs the worker holds that are not parked, claimed or not. A live session's
+tool calls arrive seconds apart, so the observer keeps up with them; a replay
+fires them back to back. claude-mem drops observer inputs beyond 128 per
+session or 1024 in all, and expires unclaimed ones older than five minutes, so
+an unpaced replay loses input silently. The family metrics carry the total
+wait (`backpressure_wait_s`) and `backlog_peak`, the highest `queueDepth` among
+the status polls (not the true peak between them). Each wait is outside
+`barrier_timeout_s`: a stage's time is bounded by the barrier timeout plus one
+wait per paced hook.
 
-**Losses.** Growth of any of claude-mem's loss counters during a stage fails
-the family: `discardedObserverInputs`, `expiredObserverInputs`,
-`evictedParkedObserverInputs`, `skippedFullBufferObserverInputs` and
-`abandonedStallSessions`, the cumulative counters on
-`/api/processing-status`. An unreadable status or database is an error, not a
-zero, so no check is skipped.
+**Losses.** Growth of any of the four cumulative loss counters on
+`/api/processing-status` during a stage fails the family:
+`discardedObserverInputs`, `expiredObserverInputs`,
+`evictedParkedObserverInputs` and `skippedFullBufferObserverInputs`. The status
+also lists `abandonedStallSessions`, one `{sessionDbId, pendingCount}` entry per
+session whose queued inputs no generator or timer will process. Any entry at
+the barrier fails the family; the metric `abandoned_stall_sessions` is the
+longest list seen. An unreadable status or database, a missing database, or a
+field in another shape is an error, not a zero, so no check is skipped.
 
 **Reads.** A probe opens a fresh Codex session in the same project: only
 `SessionStart` fires, and its `additionalContext` (claude-mem's context
@@ -118,7 +124,9 @@ default applies, and the Codex `context` hook gets the same body. A body that
 does not fit is replaced by claude-mem's notice, `[claude-mem] Recent context
 omitted because it exceeds the session output limit. Use memory search to
 retrieve it.`, or dropped when that notice does not fit either. It is not cut
-to 10,000 characters. The probe checks `/api/health` before and after its
+to 10,000 characters: the only part claude-mem cuts is a TeamBrain brief (with
+an ellipsis), and TeamBrain is off here (`CLAUDE_MEM_TEAMBRAIN_URL` is empty).
+The probe checks `/api/health` before and after its
 hook: a down worker's hook answers with no context and exit 0, which would
 read as "no memory", so an unhealthy worker fails the probe. This hook only
 reads (row counts are recorded before and after each probe).
@@ -136,10 +144,13 @@ and cut at `finish_reason=length`. Its retry form is the preset's:
 (a preset declaring `effort-none` retries with `reasoning_effort: "none"`,
 and a product effort such as `low` does too). The route does not rewrite the
 retry back to the run's effort, so the retry really runs with reasoning off.
-That form was not probed live against the endpoint. The worker only sees the
-route's per-start client key. claude-mem asks for streaming first; the
-metering route refuses streaming and claude-mem's own fallback resends
-without it (one refused call per worker, counted as `rejected_stream_calls`).
+That form was not probed live against the endpoint. The route's egress ledger
+does not record the reasoning setting of these requests yet (`reasoning_effort`
+is None on this route); a ledger field is planned, not implemented. The worker
+only sees the route's per-start client key. claude-mem asks for streaming
+first; the metering route refuses streaming and claude-mem's own fallback
+resends without it (one refused call per worker, counted as
+`rejected_stream_calls`).
 
 ## Deviations (also in the manifest)
 
@@ -166,9 +177,12 @@ without it (one refused call per worker, counted as `rejected_stream_calls`).
   on), so the pinned version does not change during a run.
 - Replay pacing (see Pacing above) is the benchmark's choice, not a product
   setting: the product's own sessions are paced by the agent's tool calls.
-- `PostCompact` and `SubagentStart` are not replayed. The corpus does contain
-  events for them: one recorded context compaction (a handoff message opening
-  scenario E1, history boundary `recorded_context_compaction`) and one
+- `PostCompact` and `SubagentStart` are not replayed. `PostCompact` only sets
+  claude-mem's `codex-compaction-pending` flag, which the next `PostToolUse`
+  takes to re-inject the context; `SubagentStart` builds the context and clears
+  that flag on Codex. Neither writes observations or summaries. The corpus does
+  contain events for them: one recorded context compaction (a handoff message
+  opening scenario E1, history boundary `recorded_context_compaction`) and one
   subagent launch (a `delegate_task` call in E1). Both are replayed as their
   recorded messages and tool calls, and the two hooks are not fired.
 
@@ -177,7 +191,7 @@ without it (one refused call per worker, counted as `rejected_stream_calls`).
 Observer calls settle into the run's budget guard after every stage; one
 guard slot is reserved per stage, plus up to 8 agent calls per probe for
 searches. Caps: 600 hook events per family, 3000
-per run (the corpus plans about 2080), barrier timeout 2400 s, observer
-queue wait 600 s per hook (Pacing). The arm
+per run (the corpus plans about 2080), barrier timeout 2400 s; observer
+queue wait up to 600 s per paced hook on top of it (Pacing). The arm
 refuses to continue if tool uses were replayed but the metering route saw
 no observer call.

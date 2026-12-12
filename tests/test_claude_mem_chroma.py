@@ -32,6 +32,7 @@ from harness.session_action_baselines import SessionActionError  # noqa: E402
 from harness.session_action_providers import _structured_parameters  # noqa: E402
 from tests.test_claude_mem_backend import (  # noqa: E402
     FakeWorker,
+    NoDatabaseWorker,
     _backend,
     _resolved,
     _round,
@@ -173,10 +174,10 @@ def test_recall_read_only_audit_counts_sdk_sessions(tmp_path) -> None:
     assert memory.diagnostics["db_counts"]["sdk_sessions"] == 1
 
 
-def test_recall_without_a_db_is_not_reported_read_only(tmp_path) -> None:
-    backend, _ = _backend(tmp_path)
-    memory = backend.recall("q")
-    assert memory.diagnostics["read_only"] is False
+def test_recall_without_a_db_is_an_error_not_a_read_only_audit(tmp_path) -> None:
+    backend, _ = _backend(tmp_path, worker=NoDatabaseWorker(None))
+    with pytest.raises(MemoryBackendError, match="is missing"):
+        backend.recall("q")
 
 
 def test_barrier_waits_for_chroma_to_index_every_row(tmp_path) -> None:

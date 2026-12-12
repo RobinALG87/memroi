@@ -7313,10 +7313,19 @@ def _load_claude_mem_overlay(
         "pacing": {
             "gate": (
                 "queueDepth of /api/processing-status before each PostToolUse "
-                "and Stop hook (the two hooks that queue observer work)"
+                "and Stop hook (the two hooks that queue observer work); "
+                "queueDepth leaves out parked inputs"
             ),
             "observer_backlog_max": resolved.observer_backlog_max,
             "observer_backlog_timeout_s": resolved.observer_backlog_timeout_s,
+            "outside_barrier_timeout": (
+                "each wait is outside barrier_timeout_s: a stage is bounded by "
+                "barrier_timeout_s plus one wait per paced hook"
+            ),
+            "backlog_peak": (
+                "the highest queueDepth among the status polls, not the true peak "
+                "between them"
+            ),
         },
         "chroma_enabled": resolved.chroma_enabled,
         "part2_format": "clean_split",
@@ -7346,7 +7355,9 @@ def _load_claude_mem_overlay(
             "only when a budget is given; the canonical runner passes "
             "budget_tokens=None, so claude-mem's own SessionStart budget "
             "(10,000 characters; an over-budget body is replaced by its own "
-            "notice, not cut) is the only limit); no "
+            "notice, not cut) is the only limit while TeamBrain is off here "
+            "(CLAUDE_MEM_TEAMBRAIN_URL is empty; a TeamBrain brief is cut with "
+            "an ellipsis); no "
             "UserPromptSubmit for the probe (it would store the probe question)",
             "active memory only: the plugin's MCP server (plugin/.mcp.json, "
             "scripts/mcp-server.cjs) is not offered to the probe agent; like every "
@@ -7362,8 +7373,10 @@ def _load_claude_mem_overlay(
             "observer LLM = openai-compatible provider pointed at the family "
             "metering route (run model and endpoint); the route forwards "
             "claude-mem's requests as it builds them (reasoning_effort=None on "
-            "this route): the run's memory_reasoning_effort reaches the first "
-            "call only through claude-mem's own settings (its "
+            "this route, so its egress ledger does not record the reasoning "
+            "setting of these requests yet; a ledger field is planned): the "
+            "run's memory_reasoning_effort reaches the first call only through "
+            "claude-mem's own settings (its "
             "CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT, or EXTRA_BODY for an "
             "effort it does not list, such as minimal); claude-mem's own retry "
             "with reasoning disabled (after an empty reply cut at "
@@ -7378,11 +7391,15 @@ def _load_claude_mem_overlay(
             "most observer_backlog_max (see the pacing block), as a live session's "
             "tool calls would be; without it claude-mem drops observer inputs "
             "silently (queue full beyond 128 per session or 1024 in all, expiry "
-            "of unclaimed inputs after five minutes)",
+            "of unclaimed inputs after five minutes); the waits are outside "
+            "barrier_timeout_s",
             "probe health: /api/health must answer ok before and after each "
             "probe's SessionStart; an unhealthy worker fails that probe",
-            "PostCompact and SubagentStart hooks are not replayed; the corpus has "
-            "one recorded context compaction and one subagent launch (delegate_task), "
+            "PostCompact and SubagentStart hooks are not replayed. PostCompact only "
+            "marks codex-compaction-pending (the next PostToolUse re-injects the "
+            "context); SubagentStart builds the context and clears that mark on "
+            "Codex; neither writes observations or summaries. The corpus has one "
+            "recorded context compaction and one subagent launch (delegate_task), "
             "replayed as their recorded messages and tool calls",
             "one local claude-mem install (HOME, data dir, worker port) per family",
         ],
@@ -7502,7 +7519,11 @@ def _aggregate_claude_mem_stats(
         "skipped_full_buffer_observer_inputs": total(
             "skipped_full_buffer_observer_inputs"
         ),
-        "abandoned_stall_sessions": total("abandoned_stall_sessions"),
+        # A list size, not a count: the longest any family reported.
+        "abandoned_stall_sessions": max(
+            (int(row.get("abandoned_stall_sessions") or 0) for row in arm_memory_stats),
+            default=0,
+        ),
         # Replay pacing: the summed wait for the observer queue, and the
         # highest queueDepth the adapter saw in any family.
         "backpressure_wait_s": round(
