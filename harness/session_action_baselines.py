@@ -31,16 +31,22 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-AGENT_HISTORY_PROTOCOL = "append-only-messages-per-action-retrieval-v5"
-AGENT_PROTOCOL_VERSION = 5
+AGENT_HISTORY_PROTOCOL = "append-only-messages-per-action-retrieval-v6"
+AGENT_PROTOCOL_VERSION = 6
 ACTION_PROTOCOL = "action_task"
-ACTION_PROTOCOL_VERSION = 5
-# Legacy v4 bundles (corpus v1, rubric v2, pre-v5 manifests without a
-# ``rubric_version`` field) remain verifiable: the verifier accepts the
-# (4, 4) pair as legacy and the (5, 5) pair as current. Rubric v3 scoring
-# is only valid under protocol v5; rubric v2 legacy scoring is preserved.
+ACTION_PROTOCOL_VERSION = 6
+# Protocol v6 only changes the harness/provider contract (agent calls
+# retry no-response failures in-call); bundles, corpus and rubric v3
+# scoring are unchanged. Legacy v4 bundles (corpus v1, rubric v2,
+# pre-v5 manifests without a ``rubric_version`` field) and v5 bundles
+# (rubric v3, terminal no-response semantics) remain verifiable: the
+# verifier accepts the (4, 4) pair as legacy, the (5, 5) pair as
+# previous, and the (6, 6) pair as current. Rubric v3 scoring is only
+# valid under protocol v5+; rubric v2 legacy scoring is preserved.
 LEGACY_PROTOCOL_VERSION = 4
 LEGACY_AGENT_HISTORY_PROTOCOL = "append-only-messages-per-action-retrieval-v4"
+PROTOCOL_VERSION_V5 = 5
+AGENT_HISTORY_PROTOCOL_V5 = "append-only-messages-per-action-retrieval-v5"
 # Injection cap of the sqlite_fts5 baseline only. Memory arms get no
 # benchmark cap (budget None): each memory keeps its own developer limit,
 # and a memory without one has none. raw_history injects the whole history
@@ -2265,6 +2271,15 @@ def aggregate_metrics(
 
     rubric_version = int(evaluations[0].get("rubric_version", 2)) if evaluations else 2
     call_rows = list(calls or ())
+    # Absorbed no-response attempts: failed rows carrying the absorbed
+    # retry marker (a retry actually followed). The terminal exhausted
+    # attempt has no marker and is not counted, mirroring how the
+    # metering proxy books a final 429 as a failure, not a retry.
+    no_response_retries = sum(
+        1
+        for call in call_rows
+        if call.get("status") == "failed" and call.get("no_response_retry")
+    )
     agent_tokens = 0
     reasoning_values: list[int] = []
     for call in call_rows:
@@ -2309,6 +2324,7 @@ def aggregate_metrics(
             if item["forbidden_current_fields"]
         ],
         "action_count": total("action_count"),
+        "no_response_retries": no_response_retries,
         "invalid_action_count": total("invalid_action_count"),
         "repeat_count": total("repeat_count"),
         "termination_reasons": [row["termination_reason"] for row in traces],
@@ -2569,18 +2585,24 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     errors.extend(f"manifest missing {key}" for key in required if key not in manifest)
     if manifest.get("protocol") != ACTION_PROTOCOL:
         errors.append("unexpected action-task protocol label")
-    # Protocol v4 (legacy corpus v1 / rubric v2 bundles) and v5 (current:
-    # rubric v3, and new runs of the legacy corpus) are both verifiable;
-    # rubric v3 is only valid under protocol v5. Pre-v5 manifests carry no
-    # rubric_version and are read as legacy rubric v2.
+    # Protocol v4 (legacy corpus v1 / rubric v2 bundles), v5 (previous:
+    # rubric v3, terminal no-response semantics) and v6 (current:
+    # rubric v3, in-call no-response retries) are all verifiable;
+    # rubric v3 is only valid under protocol v5+. Pre-v5 manifests
+    # carry no rubric_version and are read as legacy rubric v2.
     protocol_version = manifest.get("protocol_version")
     agent_protocol_version = manifest.get("agent_protocol_version")
-    if protocol_version not in {LEGACY_PROTOCOL_VERSION, ACTION_PROTOCOL_VERSION}:
+    if protocol_version not in {
+        LEGACY_PROTOCOL_VERSION,
+        PROTOCOL_VERSION_V5,
+        ACTION_PROTOCOL_VERSION,
+    }:
         errors.append("unexpected action-task protocol version")
     if agent_protocol_version != protocol_version:
         errors.append("unexpected agent protocol version")
     expected_history = {
         LEGACY_PROTOCOL_VERSION: LEGACY_AGENT_HISTORY_PROTOCOL,
+        PROTOCOL_VERSION_V5: AGENT_HISTORY_PROTOCOL_V5,
         ACTION_PROTOCOL_VERSION: AGENT_HISTORY_PROTOCOL,
     }.get(protocol_version)  # type: ignore[arg-type]
     if (
@@ -2591,12 +2613,15 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     rubric_version = manifest.get("rubric_version")
     if rubric_version is None:
         rubric_version = 2
-        if protocol_version == ACTION_PROTOCOL_VERSION:
-            errors.append("v5 manifest missing rubric_version")
+        if protocol_version in {PROTOCOL_VERSION_V5, ACTION_PROTOCOL_VERSION}:
+            errors.append("manifest missing rubric_version")
     if rubric_version not in {2, 3}:
         errors.append("unexpected rubric version")
-    elif rubric_version == 3 and protocol_version != ACTION_PROTOCOL_VERSION:
-        errors.append("rubric v3 requires protocol v5")
+    elif rubric_version == 3 and protocol_version not in {
+        PROTOCOL_VERSION_V5,
+        ACTION_PROTOCOL_VERSION,
+    }:
+        errors.append("rubric v3 requires protocol v5+")
     elif rubric_version == 3:
         for row in probes:
             statuses = (row.get("evaluation") or {}).get("field_statuses") or {}
@@ -2613,8 +2638,9 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     if any("conversation" not in row for row in probes):
         errors.append("a probe row has no conversation")
 
-    # Additive hook checks (protocol stays v5): only branches on hook keys, so
-    # legacy v4/v5 bundles without hooks verify exactly as before.
+    # Additive hook checks (hooks do not change the protocol version):
+    # only branches on hook keys, so legacy v4/v5 bundles without hooks
+    # verify exactly as before.
     hook_events_allowed = {
         "session_start",
         "memory_recalled",
@@ -2665,8 +2691,9 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
                         errors.append(
                             "manifest hook script_sha256 is not a 64-hex digest"
                         )
-    # Additive mem0 checks (protocol stays v5): only branch on mem0 keys, so
-    # bundles without the mem0 arm verify exactly as before.
+    # Additive mem0 checks (mem0 does not change the protocol version):
+    # only branch on mem0 keys, so bundles without the mem0 arm verify
+    # exactly as before.
     if "mem0_file_sha256" in manifest:
         digest_value = manifest.get("mem0_file_sha256")
         if not (isinstance(digest_value, str) and hex_digest.match(digest_value)):
@@ -2838,7 +2865,8 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         memobase_block = manifest.get("memobase")
         if memobase_block is not None and not isinstance(memobase_block, Mapping):
             errors.append("manifest memobase is not an object")
-    # Additive semantic-judge checks (protocol stays v5, rubric stays v3):
+    # Additive semantic-judge checks (judge does not change the protocol
+    # version; rubric v3 scoring unchanged):
     # only branch on the manifest judge block / per-probe judge keys, so
     # literal bundles verify exactly as before.
     if "judge" in manifest:

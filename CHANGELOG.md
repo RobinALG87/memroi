@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- **Agent and judge calls retry no-response failures; protocol v6:** the
+  memobase v5 live runs lost probes to a single hung provider request
+  (`R2-P1` in v5, fields 105/110; `I2-P2` and `R1-P2` in v5r1, fields
+  101/110): the client timed out at 300 s, the probe died as
+  `provider_error`, and the abandoned attempt left no trace in the
+  proxy ledger. A hung provider request is the benchmark's problem, not
+  the memory arm's, so `OpenAICompatibleChatProvider` now retries a
+  no-response failure (`TimeoutError`, or a non-HTTP `URLError`) up to
+  2 times inside the same logical call (3 attempts total), on both the
+  agent path (`act`) and the judge path (`complete_json`), with the
+  existing exponential backoff (1 s, 2 s, …, capped at 60 s). Context-
+  length rejections stay terminal and win over the retry; an answered
+  but unparseable body (`ValueError`) is a usage error and is never
+  retried. The transient-HTTP policy is unchanged: 429/502/503/504 on
+  the runner route already retried (own counter, `Retry-After`
+  honoured), and the proxy still does not retry rate-limited runner
+  calls — no double retry. Each absorbed attempt is booked honestly: a
+  `failed` row in `calls.jsonl` with `no_response_retry`,
+  `retry_attempt`, `retry_delay_s` and `error_kind`
+  (`timeout`/`unavailable`), `no_response_retries` on the eventual `ok`
+  row, and `metrics.no_response_retries` counting absorbed attempts
+  only (the terminal exhausted attempt carries no marker). `attempts`/
+  `usage_attempts` still cover answered attempts only, the hung attempt
+  costs $0, and the budget guard still takes exactly one slot per
+  logical call. The judge exposes its absorbed retries as a diagnostic
+  counter on the provider and on `LiveSemanticJudge` (judge traffic
+  has no `calls.jsonl`). Because the harness contract changed, the
+  protocol is bumped 5 → 6 (`ACTION_PROTOCOL_VERSION`/
+  `AGENT_PROTOCOL_VERSION` 6, history `...-v6`): the verifier accepts
+  {4, 5, 6}, rubric v3 is valid under v5+, and canonical v4/v5 bundles
+  verify exactly as before. Arms are re-run on v6 separately; the
+  defective v5/v5r1 bundles stay as evidence.
 - **Memobase api starts with a reasoning model:** the vendor's startup LLM
   check asks for 16 tokens; the run's reasoning model spent them on reasoning
   and returned no text, so the api never started. The memory route now raises

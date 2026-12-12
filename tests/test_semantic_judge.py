@@ -1370,6 +1370,79 @@ def test_complete_json_non_transient_http_error_not_retried(monkeypatch):
     assert sleeps == []
 
 
+def test_complete_json_timeout_retries_then_succeeds(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(monkeypatch, guard, sleeps)
+    attempts = 0
+
+    def flaky_post(payload):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TimeoutError("timed out")
+        return {
+            "choices": [{"message": {"content": '{"verdicts": []}'}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+        }
+
+    provider._post = flaky_post  # type: ignore[method-assign]
+    parsed, usage, cost = provider.complete_json([{"role": "user", "content": "x"}])
+    assert parsed == {"verdicts": []}
+    assert attempts == 2
+    assert sleeps == [1.0]
+    assert guard.calls == 1
+    assert cost == pytest.approx(11 / 1_000_000)
+    assert provider.no_response_retries == 1
+    # Judge traffic never enters the agent call log.
+    assert provider.records == []
+
+
+def test_complete_json_urlerror_retries_then_succeeds(monkeypatch):
+    import urllib.error
+
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(monkeypatch, guard, sleeps)
+    attempts = 0
+
+    def flaky_post(payload):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise urllib.error.URLError("connection refused")
+        return {
+            "choices": [{"message": {"content": '{"verdicts": []}'}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+        }
+
+    provider._post = flaky_post  # type: ignore[method-assign]
+    parsed, usage, cost = provider.complete_json([{"role": "user", "content": "x"}])
+    assert parsed == {"verdicts": []}
+    assert attempts == 2
+    assert sleeps == [1.0]
+    assert guard.calls == 1
+    assert provider.no_response_retries == 1
+
+
+def test_complete_json_no_response_gives_up_after_retries(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(monkeypatch, guard, sleeps)
+
+    def always_timeout(payload):
+        raise TimeoutError("timed out")
+
+    provider._post = always_timeout  # type: ignore[method-assign]
+    with pytest.raises(ProviderError):
+        provider.complete_json([{"role": "user", "content": "x"}])
+    assert sleeps == [1.0, 2.0]
+    assert guard.calls == 1
+    assert guard.spent_usd == 0.0
+    assert provider.no_response_retries == 2
+    assert provider.records == []
+
+
 def test_failed_judge_call_books_no_stale_usage_or_cost():
     # A failed call must not book the previous probe's usage/cost.
     rubric = rubric_v3({"test_status": closed(["completed"])})
@@ -1401,6 +1474,33 @@ def test_live_judge_unparseable_reply_books_its_own_cost(monkeypatch):
     assert client.records[-1]["cost_usd"] == pytest.approx(11 / 1_000_000)
     # The failed attempt counts as a made call, like a successful one.
     assert client.calls_made == 1
+
+
+def test_live_judge_books_absorbed_no_response_retries(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    provider = _judge_provider(monkeypatch, guard, [])
+    attempts = 0
+
+    def flaky_post(payload):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TimeoutError("timed out")
+        return {
+            "choices": [
+                {"message": {"content": json.dumps(verdicts(test_status="correct"))}}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+        }
+
+    provider._post = flaky_post  # type: ignore[method-assign]
+    client = judge.LiveSemanticJudge(provider, max_output_tokens=64)
+    rubric = rubric_v3({"test_status": closed(["completed"])})
+    _, result = apply_judge(client, rubric, {"test_status": "COMPLETE"})
+    assert result["judge"]["fields"]["test_status"]["verdict"] == "correct"
+    assert client.no_response_retries == 1
+    assert client.records[-1]["status"] == "ok"
+    assert client.records[-1]["no_response_retries"] == 1
 
 
 class _SharedRaceJudge:

@@ -244,7 +244,7 @@ def test_offline_mini_produces_three_verified_bundles(
         assert all(call.get("tool_count", 0) > 0 for call in bundle["calls"])
         first_call = bundle["calls"][0]
         assert first_call["messages"] == bundle["probes"][0]["conversation"][:2]
-        assert all(item["agent_protocol_version"] == 5 for item in bundle["calls"])
+        assert all(item["agent_protocol_version"] == 6 for item in bundle["calls"])
 
 
 def test_budget_guard_checks_before_each_call(tmp_path: Path) -> None:
@@ -970,6 +970,203 @@ def test_transient_http_error_stops_after_two_retries(monkeypatch) -> None:
     assert provider.guard.calls == 1
 
 
+def _no_response_provider(monkeypatch, fake_urlopen, sleeps: list[float]):
+    from harness.session_action_providers import OpenAICompatibleChatProvider
+
+    monkeypatch.setenv("MEMROI_TRANSIENT_TEST_KEY", "dummy-key")
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    task, contract = _mini_task_and_contract()
+    provider = OpenAICompatibleChatProvider(
+        base_url="https://openrouter.ai/api/v1",
+        model="meta/muse-ember-1.1:free",
+        api_key_env="MEMROI_TRANSIENT_TEST_KEY",
+        guard=BudgetGuard(max_calls=1, budget_cap_usd=1.0),
+        sleep_fn=sleeps.append,
+    )
+    messages = [
+        {
+            "role": "user",
+            "content": sab.compact_json(
+                sab.first_user_payload(task, sab.NoMemoryBackend().recall(""), 12)
+            ),
+        }
+    ]
+    return provider, messages, contract
+
+
+def test_no_response_timeout_retries_then_succeeds(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        if len(calls) == 1:
+            raise TimeoutError("timed out")
+        return _FakeResponse(_fake_success_body())
+
+    sleeps: list[float] = []
+    provider, messages, contract = _no_response_provider(
+        monkeypatch, fake_urlopen, sleeps
+    )
+    decision = provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    assert decision["action"] == "finish"
+    assert len(calls) == 2
+    assert sleeps == [1.0]
+    assert [row["status"] for row in provider.records] == ["failed", "ok"]
+    failed = provider.records[0]
+    assert failed["no_response_retry"] is True
+    assert failed["retry_attempt"] == 1
+    assert failed["retry_delay_s"] == 1.0
+    assert failed["error_kind"] == "timeout"
+    assert "timed out" in failed["error"]
+    ok = provider.records[1]
+    assert ok["no_response_retries"] == 1
+    # The hung attempt had no usage and must not enter attempts pricing.
+    assert len(ok["attempts"]) == 1
+    assert len(ok["usage_attempts"]) == 1
+    # One logical call: one guard slot regardless of attempts.
+    assert provider.guard.calls == 1
+    assert provider.no_response_retries == 1
+
+
+def test_no_response_urlerror_retries_then_succeeds(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        if len(calls) == 1:
+            raise urllib.error.URLError("connection refused")
+        return _FakeResponse(_fake_success_body())
+
+    sleeps: list[float] = []
+    provider, messages, contract = _no_response_provider(
+        monkeypatch, fake_urlopen, sleeps
+    )
+    decision = provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    assert decision["action"] == "finish"
+    assert len(calls) == 2
+    assert sleeps == [1.0]
+    assert [row["status"] for row in provider.records] == ["failed", "ok"]
+    assert provider.records[0]["error_kind"] == "unavailable"
+    assert provider.records[0]["no_response_retry"] is True
+    assert provider.records[1]["no_response_retries"] == 1
+    assert provider.guard.calls == 1
+
+
+def test_no_response_exhaustion_is_terminal_provider_error(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        raise TimeoutError("timed out")
+
+    sleeps: list[float] = []
+    provider, messages, contract = _no_response_provider(
+        monkeypatch, fake_urlopen, sleeps
+    )
+    with pytest.raises(ProviderError, match="provider call failed"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # 1 initial attempt + 2 retries, then the terminal ProviderError.
+    assert len(calls) == 3
+    assert sleeps == [1.0, 2.0]
+    assert len(provider.records) == 3
+    assert all(row["status"] == "failed" for row in provider.records)
+    assert provider.records[0]["no_response_retry"] is True
+    assert provider.records[0]["retry_attempt"] == 1
+    assert provider.records[1]["no_response_retry"] is True
+    assert provider.records[1]["retry_attempt"] == 2
+    # The exhausted terminal attempt carries no absorbed-retry marker.
+    assert "no_response_retry" not in provider.records[2]
+    assert provider.guard.calls == 1
+    assert provider.guard.spent_usd == 0.0
+    assert provider.no_response_retries == 2
+
+
+def test_no_response_bad_json_body_is_not_retried(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    class _BadJsonResponse:
+        def __enter__(self) -> "_BadJsonResponse":
+            return self
+
+        def __exit__(self, *args: object) -> bool:
+            return False
+
+        def read(self) -> bytes:
+            return b"{not json"
+
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _BadJsonResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        return _BadJsonResponse()
+
+    sleeps: list[float] = []
+    provider, messages, contract = _no_response_provider(
+        monkeypatch, fake_urlopen, sleeps
+    )
+    with pytest.raises(ProviderError, match="provider call failed"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # An answered but unparseable body is a usage error: no retry.
+    assert len(calls) == 1
+    assert sleeps == []
+    assert len(provider.records) == 1
+    assert provider.records[0]["status"] == "failed"
+    assert "no_response_retry" not in provider.records[0]
+
+
+def test_no_response_http_400_is_not_retried(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        raise urllib.error.HTTPError(
+            "https://openrouter.ai/api/v1/chat/completions",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"error":"bad request"}'),
+        )
+
+    sleeps: list[float] = []
+    provider, messages, contract = _no_response_provider(
+        monkeypatch, fake_urlopen, sleeps
+    )
+    with pytest.raises(ProviderError, match="provider HTTP 400"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # Non-transient HTTP stays terminal; 429/503 retry behaviour is
+    # covered by the unchanged transient tests above.
+    assert len(calls) == 1
+    assert sleeps == []
+    assert len(provider.records) == 1
+    assert "429" not in provider.records[0]["error"]
+    assert "no_response_retry" not in provider.records[0]
+
+
+def test_no_response_context_length_stays_terminal(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        raise TimeoutError("maximum context length exceeded")
+
+    sleeps: list[float] = []
+    provider, messages, contract = _no_response_provider(
+        monkeypatch, fake_urlopen, sleeps
+    )
+    with pytest.raises(ProviderContextLengthError):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # Context-length wins over the no-response retry.
+    assert len(calls) == 1
+    assert sleeps == []
+    assert len(provider.records) == 1
+    assert provider.records[0]["status"] == "failed"
+    assert "no_response_retry" not in provider.records[0]
+
+
 def test_live_config_provides_live_constants_and_derived_max_calls(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -1175,6 +1372,50 @@ def test_aggregate_metrics_sums_tokens_and_cost_from_calls() -> None:
     assert metrics["costs"]["cost_scope"] == "agent_only"
     assert metrics["budget_guard"] == {"calls": 2}
     assert metrics["provider_calls"] == 2
+
+
+def test_aggregate_metrics_counts_absorbed_no_response_retries() -> None:
+    trace = {
+        "probe_id": "P1",
+        "evaluation": {
+            "success": True,
+            "correct_field_count": 1,
+            "field_statuses": {"f": "correct"},
+            "manual_review_fields": [],
+            "incorrect_fields": [],
+            "forbidden_current_fields": [],
+        },
+        "action_count": 1,
+        "invalid_action_count": 0,
+        "repeat_count": 0,
+        "termination_reason": "model_finish",
+        "steps": [{"payload_sha256": "x"}],
+        "memory_injection_tokens": 0,
+        "memory_injected_item_count": 0,
+        "memory_injection_omitted_count": 0,
+        "context_overflow_count": 0,
+    }
+    calls = [
+        # Two absorbed attempts (a retry followed each): counted.
+        {"status": "failed", "no_response_retry": True, "retry_attempt": 1},
+        {"status": "failed", "no_response_retry": True, "retry_attempt": 2},
+        # Terminal exhausted attempt: failed but no absorbed marker.
+        {"status": "failed", "error": "provider call failed: timed out"},
+        {"status": "ok", "no_response_retries": 2, "usage": {}},
+    ]
+    metrics = sab.aggregate_metrics(
+        arm="raw_history",
+        traces=[trace],
+        mode="live",
+        calls=calls,
+        budget_guard={"calls": 1},
+    )
+    assert metrics["no_response_retries"] == 2
+    assert metrics["provider_calls"] == 4
+    empty = sab.aggregate_metrics(
+        arm="raw_history", traces=[trace], mode="live", calls=[]
+    )
+    assert empty["no_response_retries"] == 0
 
 
 def test_aggregate_metrics_splits_agent_judge_and_metered_memory() -> None:

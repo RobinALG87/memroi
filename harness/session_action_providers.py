@@ -33,6 +33,13 @@ from .session_action_baselines import (
 
 _TRANSIENT_HTTP_CODES = frozenset({429, 502, 503, 504})
 _MAX_TRANSIENT_RETRIES = 2
+# No-response retries (timeout / transport failure without an HTTP
+# answer) get their own counter, separate from the transient-HTTP one
+# above: the failure causes differ and the accounting must stay honest.
+# 2 retries = 3 attempts total per logical call, mirroring
+# ``_MAX_TRANSIENT_RETRIES``. Setting this to 0 restores the pre-fix
+# ``first no-response = terminal ProviderError`` semantics.
+_MAX_NO_RESPONSE_RETRIES = 2
 _MAX_RETRY_DELAY_S = 60.0
 
 _REASONING_BLOCK = re.compile(
@@ -125,6 +132,30 @@ def is_context_length_error(exc: BaseException) -> bool:
     return any(
         marker in text or marker in code or marker in kind for marker in _LENGTH_MARKERS
     )
+
+
+def _no_response_kind(exc: BaseException) -> str | None:
+    """Classify a transport failure with no HTTP answer, if any.
+
+    ``TimeoutError`` is a ``timeout``; a non-HTTP ``URLError`` (DNS,
+    refused, reset before any answer) is ``unavailable``. Everything
+    else is not a no-response failure: ``HTTPError`` is an answered
+    HTTP error caught by its own handler earlier (excluded explicitly
+    although it subclasses ``URLError``), and ``ValueError`` from
+    parsing an answered body is a usage error, not ``no response``.
+    """
+
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, urllib.error.HTTPError):
+        return None
+    if isinstance(exc, urllib.error.URLError):
+        return "unavailable"
+    return None
+
+
+def _is_no_response_error(exc: BaseException) -> bool:
+    return _no_response_kind(exc) is not None
 
 
 def _structured_parameters(output_contract: Any, action: str) -> frozenset[str]:
@@ -699,6 +730,11 @@ class OpenAICompatibleChatProvider:
         else:
             self._cache_run_id = ""
         self.records: list[dict[str, Any]] = []
+        # Absorbed no-response retries across every logical call on this
+        # instance (agent and judge paths alike); diagnostic only -- the
+        # authoritative per-call accounting is the failed-row markers in
+        # ``records`` / ``calls.jsonl``.
+        self.no_response_retries = 0
 
     def _cache_key_for(self, task_id: str) -> str | None:
         if not self.prompt_cache_key:
@@ -891,6 +927,7 @@ class OpenAICompatibleChatProvider:
         record = self._base_record(messages, task_id, step, output_contract, cache_key)
         reasoning_retry = False
         transient_retries = 0
+        no_response_retries = 0
         length_retried = False
         max_tokens = self.max_output_tokens
         attempts: list[dict[str, Any]] = []
@@ -942,7 +979,41 @@ class OpenAICompatibleChatProvider:
                 raise ProviderError(
                     f"provider HTTP {exc.code}: {details[:400]}"
                 ) from exc
-            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            except (urllib.error.URLError, TimeoutError) as exc:
+                # No HTTP answer at all (timeout / transport failure).
+                # Check order is load-bearing: context-length stays
+                # terminal, then the no-response retry, then the
+                # terminal ProviderError. The retry runs inside the
+                # already-reserved logical call (semaphore slot and
+                # quota re-acquire per attempt, no second reserve());
+                # the quota limiter re-acquires on every loop iteration
+                # above, which is the desired per-attempt behaviour.
+                # Worst case per logical call stays bounded by the
+                # independent per-class limits (transient + length +
+                # no-response); no combined cap is imposed here.
+                if is_context_length_error(exc):
+                    self._fail(record, f"provider call failed: {exc}")
+                    raise ProviderContextLengthError(str(exc)) from exc
+                kind = _no_response_kind(exc)
+                if kind is not None and no_response_retries < _MAX_NO_RESPONSE_RETRIES:
+                    delay = _retry_after_seconds(None, no_response_retries)
+                    record["no_response_retry"] = True
+                    record["retry_attempt"] = no_response_retries + 1
+                    record["retry_delay_s"] = round(delay, 3)
+                    record["error_kind"] = kind
+                    self._fail(record, f"provider call failed: {exc}")
+                    self.sleep_fn(delay)
+                    no_response_retries += 1
+                    self.no_response_retries += 1
+                    record = self._base_record(
+                        messages, task_id, step, output_contract, cache_key
+                    )
+                    continue
+                self._fail(record, f"provider call failed: {exc}")
+                raise ProviderError(f"provider call failed: {exc}") from exc
+            except ValueError as exc:
+                # An answered body that did not parse (bad JSON from
+                # ``_post``): a usage error, never a no-response retry.
                 self._fail(record, f"provider call failed: {exc}")
                 if is_context_length_error(exc):
                     raise ProviderContextLengthError(str(exc)) from exc
@@ -1054,6 +1125,8 @@ class OpenAICompatibleChatProvider:
             record["reasoning_retry"] = "dropped_after_400"
         if length_retried:
             record["length_retry"] = "x4_once"
+        if no_response_retries:
+            record["no_response_retries"] = no_response_retries
         self.records.append(record)
         return decision
 
@@ -1123,7 +1196,13 @@ class OpenAICompatibleChatProvider:
         # Without it a single provider 429 turned every adjudicable field
         # of a probe into ``provider_error`` and the literal fallback
         # scored them incorrect.
+        # The no-response policy is symmetric with agent calls: same
+        # classifier, same limit, same backoff, its own counter. There
+        # is no ``records`` accounting here (judge traffic never enters
+        # the agent ``calls.jsonl``); absorbed retries are exposed on
+        # the instance counter ``self.no_response_retries`` instead.
         transient_retries = 0
+        no_response_retries = 0
         while True:
             if self.quota_limiter is not None:
                 self.quota_limiter.acquire(estimate_prompt_tokens(messages))
@@ -1143,7 +1222,20 @@ class OpenAICompatibleChatProvider:
                 raise ProviderError(
                     f"provider HTTP {exc.code}: {details[:400]}"
                 ) from exc
-            except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            except (urllib.error.URLError, TimeoutError) as exc:
+                if is_context_length_error(exc):
+                    raise ProviderContextLengthError(str(exc)) from exc
+                if (
+                    _is_no_response_error(exc)
+                    and no_response_retries < _MAX_NO_RESPONSE_RETRIES
+                ):
+                    self.sleep_fn(_retry_after_seconds(None, no_response_retries))
+                    no_response_retries += 1
+                    self.no_response_retries += 1
+                    continue
+                raise ProviderError(f"provider call failed: {exc}") from exc
+            except ValueError as exc:
+                # Answered but unparseable body: usage error, no retry.
                 if is_context_length_error(exc):
                     raise ProviderContextLengthError(str(exc)) from exc
                 raise ProviderError(f"provider call failed: {exc}") from exc

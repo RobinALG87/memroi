@@ -635,6 +635,11 @@ class LiveSemanticJudge:
         }
         self.last_cost_usd = 0.0
         self.total_cost_usd = 0.0
+        # Absorbed no-response retries on judge calls (provider-side
+        # counter delta per batch). Diagnostic only: judge traffic has
+        # no ``calls.jsonl`` of its own. With a provider shared across
+        # parallel batches the snapshot delta is approximate.
+        self.no_response_retries = 0
         self._lock = threading.Lock()
 
     def judge_batch(
@@ -642,6 +647,7 @@ class LiveSemanticJudge:
     ) -> tuple[Any, Mapping[str, Any], float]:
         messages = build_judge_messages(probe_id, fields)
         field_names = [context.field for context in fields]
+        no_response_before = int(getattr(self.provider, "no_response_retries", 0) or 0)
         try:
             raw, usage, cost = self.provider.complete_json(
                 messages,
@@ -661,11 +667,17 @@ class LiveSemanticJudge:
                 exc.cost_usd = failed_cost  # type: ignore[attr-defined]
             except AttributeError:  # pragma: no cover - slotted exceptions
                 pass
+            no_response_delta = max(
+                0,
+                int(getattr(self.provider, "no_response_retries", 0) or 0)
+                - no_response_before,
+            )
             with self._lock:
                 self.calls_made += 1
                 self.last_usage = dict(failed_usage)
                 self.last_cost_usd = failed_cost
                 self.total_cost_usd += failed_cost
+                self.no_response_retries += no_response_delta
                 self.records.append(
                     {
                         "probe_id": str(probe_id),
@@ -674,6 +686,7 @@ class LiveSemanticJudge:
                         "fields": field_names,
                         "usage": dict(failed_usage),
                         "cost_usd": failed_cost,
+                        "no_response_retries": no_response_delta,
                     }
                 )
             raise
@@ -685,11 +698,17 @@ class LiveSemanticJudge:
             "cached_tokens": int(usage_dict.get("cached_tokens") or 0),
             "reasoning_tokens": int(usage_dict.get("reasoning_tokens") or 0),
         }
+        no_response_delta = max(
+            0,
+            int(getattr(self.provider, "no_response_retries", 0) or 0)
+            - no_response_before,
+        )
         with self._lock:
             self.calls_made += 1
             self.last_usage = dict(batch_usage)
             self.last_cost_usd = cost_value
             self.total_cost_usd += cost_value
+            self.no_response_retries += no_response_delta
             self.records.append(
                 {
                     "probe_id": str(probe_id),
@@ -697,6 +716,7 @@ class LiveSemanticJudge:
                     "fields": field_names,
                     "usage": dict(batch_usage),
                     "cost_usd": cost_value,
+                    "no_response_retries": no_response_delta,
                 }
             )
         # This batch's own spend travels with its result so a parallel
