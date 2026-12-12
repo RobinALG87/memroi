@@ -37,6 +37,13 @@ the docker daemon while those containers exist. The redis container
 publishes no port (no ``-p``/``-P``), so nothing is bound on a host
 interface; other containers reach it on the run's private network, and
 it requires the password.
+
+A start that fails because the api does not become healthy, or because
+the api container stops during startup, fails at once: the api
+container is kept (no ``--rm``) until close(), and its last 150 log
+lines are saved to ``memobase-api-<run>.log`` in the work directory,
+with the generated secrets replaced by ``***``. The error text carries
+the last 20 of those lines.
 """
 
 from __future__ import annotations
@@ -77,6 +84,13 @@ _DEFAULT_RATES: dict[str, float] = {
 # A proxy stricter than the product would cut calls the product completes
 # (CHANGELOG: a proxy must not be stricter than the product it stands in for).
 MEMOBASE_PROXY_REQUEST_TIMEOUT_S = 600.0
+# Floor for max_tokens on the memory route's LLM requests. The vendor's
+# startup check (memobase 0.0.42, memobase_server/llms/__init__.py) asks
+# the model for "Test" with max_tokens=16; the run's reasoning model spends
+# those tokens on reasoning, returns no text, and the api never starts.
+# The proxy raises only explicit limits below this value, which in practice
+# is that one check: the memory calls (max_tokens=1024) pass unchanged.
+MEMOBASE_MAX_TOKENS_FLOOR = 256
 _DB_USER = "memobase"
 _DB_NAME = "memobase"
 # The redis password lives in this read-only mounted config file, not in
@@ -331,6 +345,8 @@ class MemobaseServer:
             # 429s here come from the benchmark's shared quota, not from
             # what a real user would see: the hop waits and retries.
             "retry_rate_limited": True,
+            # Only the vendor's startup check is below this (see above).
+            "max_tokens_floor": MEMOBASE_MAX_TOKENS_FLOOR,
         }
         # One memory_reasoning_effort for every memory LLM call: the
         # shared MeteringProxy accepts it as a constructor option.
@@ -343,6 +359,9 @@ class MemobaseServer:
         if self._started:
             return
         cfg = self.config
+        # Before the proxy, its ledger, the secret files and the network
+        # exist: the work directory must be ours and 0700.
+        self._private_workdir()
         self.proxy = self._make_proxy()
         self.proxy_baseline0 = dict(self.proxy.snapshot())
         if self._gateway is not None:
@@ -411,6 +430,9 @@ class MemobaseServer:
                     str(api_env),
                     cfg.image.ref,
                 ],
+                # Kept after it exits, so a failed start can read its log;
+                # close() removes it.
+                remove_on_exit=False,
             )
             self._wait_healthy()
             self.container_starts_ms.append(float((self._clock() - started) * 1000.0))
@@ -419,14 +441,16 @@ class MemobaseServer:
             self.close()
             raise
 
-    def _run_container(self, part: str, tail: Sequence[str]) -> None:
+    def _run_container(
+        self, part: str, tail: Sequence[str], *, remove_on_exit: bool = True
+    ) -> None:
         name = self._name(part)
         self._checked(
             [
                 "docker",
                 "run",
                 "-d",
-                "--rm",
+                *(["--rm"] if remove_on_exit else []),
                 "--name",
                 name,
                 "--network",
@@ -486,7 +510,13 @@ class MemobaseServer:
             return
         self.closed = True
         try:
-            for name in reversed(self._containers):
+            names = list(self._containers)
+            # The api container is removed by its own name even when its
+            # docker run did not report success: a run that timed out may
+            # still have created it.
+            if self._name("api") not in names:
+                names.append(self._name("api"))
+            for name in reversed(names):
                 try:
                     self._docker(["docker", "rm", "-f", name])
                 except Exception:
@@ -546,14 +576,83 @@ class MemobaseServer:
 
     # -- preflight -------------------------------------------------------------
 
+    def _api_state(self) -> tuple[str, str]:
+        """Status and exit code of the api container (``missing`` if gone)."""
+
+        code, out, _err = self._docker(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{.State.Status}} {{.State.ExitCode}}",
+                self._name("api"),
+            ]
+        )
+        if code != 0:
+            return "missing", ""
+        parts = (out or "").split()
+        if not parts:
+            return "unknown", ""
+        return parts[0], parts[1] if len(parts) > 1 else ""
+
+    def _redact(self, text: str) -> str:
+        """Replace every secret this harness generated with ``***``."""
+
+        values = [self._access_token, self._db_password, self._redis_password]
+        if self.proxy is not None:
+            values.append(str(getattr(self.proxy, "client_api_key", "") or ""))
+        # Longest first, so a secret that contains a shorter one is whole.
+        for value in sorted({item for item in values if item}, key=len, reverse=True):
+            text = text.replace(value, "***")
+        return text
+
+    def _startup_failure(self, reason: str) -> SessionActionError:
+        """Save the api's recent log, redacted, and build the start error.
+
+        The api container is kept after it exits, so its log is still
+        there: the file holds the last 150 lines, the error the last 20.
+        """
+
+        try:
+            _code, out, err = self._docker(
+                ["docker", "logs", "--tail", "150", self._name("api")]
+            )
+            raw = "\n".join(part for part in (out, err) if part)
+        except SessionActionError as exc:
+            raw = f"(docker logs unavailable: {exc})"
+        text = self._redact(raw)
+        path = self.workdir / f"memobase-api-{self._safe_token(self.run_token)}.log"
+        try:
+            # The text is redacted; 0600 anyway, the directory is private.
+            fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            where = f"full log: {path}"
+        except OSError as exc:
+            where = f"log could not be saved to {path}: {exc}"
+        tail = "\n".join(text.splitlines()[-20:]) or "(no log output)"
+        return SessionActionError(
+            f"memobase server: {reason}; {where}\nlast api log lines:\n{tail}"
+        )
+
     def _wait_healthy(self) -> None:
         deadline = self._clock() + float(self.config.startup_timeout_s)
         while True:
             if self.health():
                 return
+            status, exit_code = self._api_state()
+            if status != "running":
+                # A stopped api does not start again: fail now, not at the
+                # deadline.
+                detail = f"status {status}" + (
+                    f", exit code {exit_code}" if exit_code else ""
+                )
+                raise self._startup_failure(
+                    f"api container stopped during startup ({detail})"
+                )
             if self._clock() >= deadline:
-                raise SessionActionError(
-                    "memobase server: api did not become healthy within "
+                raise self._startup_failure(
+                    "api did not become healthy within "
                     f"{self.config.startup_timeout_s}s"
                 )
             self._sleep(0.5)

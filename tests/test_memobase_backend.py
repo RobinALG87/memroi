@@ -21,6 +21,7 @@ import stat
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -404,7 +405,7 @@ def test_insert_error_that_left_failed_entries_counts_them():
     backend, _ = make_backend(client)
     with pytest.raises(MemoryBackendError, match="llm timeout"):
         backend.ingest_rounds([record("r1", msg("user", "a"))])
-    assert backend.stats()["buffer_failed_batches"] == 2
+    assert backend.stats()["buffer_failed_entries"] == 2
 
 
 def test_flush_error_that_left_failed_entries_counts_them():
@@ -418,7 +419,7 @@ def test_flush_error_that_left_failed_entries_counts_them():
     backend, _ = make_backend(client)
     with pytest.raises(MemoryBackendError, match="extraction failed"):
         backend.ingest_rounds([record("r1", msg("user", "a"))])
-    assert backend.stats()["buffer_failed_batches"] == 1
+    assert backend.stats()["buffer_failed_entries"] == 1
 
 
 def test_failed_buffer_entry_after_an_insert_fails_the_family_and_is_counted():
@@ -433,7 +434,7 @@ def test_failed_buffer_entry_after_an_insert_fails_the_family_and_is_counted():
         backend.ingest_rounds(
             [record("r1", msg("user", "a")), record("r2", msg("user", "b"))]
         )
-    assert backend.stats()["buffer_failed_batches"] == 1
+    assert backend.stats()["buffer_failed_entries"] == 1
     assert client.insert_attempts == 1
     assert not [c for c in client.calls if c[0] == "flush"]
 
@@ -450,17 +451,59 @@ def test_processing_entries_left_by_the_stage_flush_fail_the_family():
         MemoryBackendError, match="2 buffer entries left in status processing"
     ):
         backend.ingest_rounds([record("r1", msg("user", "a"))])
-    assert backend.stats()["buffer_processing_left"] == 2
+    assert backend.stats()["buffer_processing_left_entries"] == 2
 
 
 def test_buffer_is_checked_after_every_insert_and_after_the_flush():
+    # Both failed and processing are read after each insert and after the
+    # stage flush: a synchronous insert must leave nothing in processing.
     backend, client = make_backend()
     backend.ingest_rounds(
         [record("r1", msg("user", "a")), record("r2", msg("user", "b"))]
     )
     statuses = [status for _uid, status in client.buffer_reads]
-    assert statuses == ["failed", "failed", "failed", "processing"]
-    assert backend.stats()["buffer_failed_batches"] == 0
+    assert statuses == ["failed", "processing"] * 3
+    assert backend.stats()["buffer_failed_entries"] == 0
+    assert backend.stats()["buffer_processing_left_entries"] == 0
+
+
+def test_processing_entry_left_by_an_insert_fails_the_family():
+    # A sync insert returns once its processing is done: an entry still in
+    # processing right after it is stuck, and the family stops there.
+    client = FakeClient()
+    insert = client.insert
+
+    def stuck_insert(user_id, messages):
+        client.buffer_status["processing"] = ["p1"]
+        return insert(user_id, messages)
+
+    client.insert = stuck_insert
+    backend, _ = make_backend(client)
+    with pytest.raises(
+        MemoryBackendError,
+        match="1 buffer entry left in status processing after record r1",
+    ):
+        backend.ingest_rounds(
+            [record("r1", msg("user", "a")), record("r2", msg("user", "b"))]
+        )
+    assert backend.stats()["buffer_processing_left_entries"] == 1
+    assert client.insert_attempts == 1
+
+
+def test_raised_requests_are_settled_into_the_arm_stats():
+    # The route counts the requests it raised to its max_tokens floor; each
+    # stage settles the new ones into extraction_max_tokens_floor_applied.
+    proxy = FakeProxy()
+    client = FakeClient()
+
+    def raised_two() -> None:
+        with proxy.lock:
+            proxy.counters["max_tokens_floor_applied"] += 2
+
+    client.on_flush = raised_two
+    backend, _ = make_backend(client, proxy_snapshot=proxy.snapshot)
+    backend.ingest_rounds([record("r1", msg("user", "a"))])
+    assert backend.stats()["extraction_max_tokens_floor_applied"] == 2
 
 
 def test_buffer_status_that_cannot_be_read_fails_without_a_retry():
@@ -581,17 +624,45 @@ class RecordingDocker:
         return 0, "", ""
 
 
-def make_server(tmp_path, monkeypatch, proxy_cls=FakeProxy, **kwargs):
+class FakeClock:
+    """Monotonic clock that only moves when the server sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps = 0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps += 1
+        self.now += seconds
+
+
+def make_server(
+    tmp_path,
+    monkeypatch,
+    proxy_cls=FakeProxy,
+    *,
+    docker=None,
+    clock=None,
+    **kwargs,
+):
     monkeypatch.setenv("MODEL_API_KEY", "real-upstream-key")
     monkeypatch.setenv("LEDGERMIND_INFERENCE_TOKEN", "real-embed-key")
-    docker = RecordingDocker()
+    docker = docker if docker is not None else RecordingDocker()
+    timing = (
+        {"clock": clock, "sleep_fn": clock.sleep}
+        if clock is not None
+        else {"sleep_fn": lambda _s: None}
+    )
     server = mbs.MemobaseServer(
         resolved(**kwargs),
         workdir=tmp_path / "work",
         run_token="t0k3n",
         docker_runner=docker,
-        sleep_fn=lambda _s: None,
         proxy_cls=proxy_cls,
+        **timing,
     )
     monkeypatch.setattr(server, "health", lambda: True)
     monkeypatch.setattr(server, "version", lambda: mbb.MEMOBASE_SERVER_VERSION)
@@ -634,6 +705,10 @@ def test_server_starts_the_upstream_stack_locally_and_cleans_up(tmp_path, monkey
         assert argv[argv.index("--network") + 1] == "memroi-mb-net-t0k3n"
     api = runs[2]
     assert any(a.startswith("127.0.0.1:") for a in api)  # loopback only
+    # db and redis are removed on exit; the api is kept, so a failed start
+    # can read its log (close() removes it by name).
+    assert "--rm" in runs[0] and "--rm" in runs[1] and "--rm" not in api
+    assert api[api.index("--name") + 1] == "memroi-mb-api-t0k3n"
     # redis password never in any docker argv (long-lived server or exec
     # health check): it rides only in the read-only mounted redis.conf.
     assert not any(server._redis_password in a for c in docker.calls for a in c)
@@ -679,6 +754,9 @@ def test_server_starts_the_upstream_stack_locally_and_cleans_up(tmp_path, monkey
     proxy = server.proxy
     assert proxy.kwargs["llm_api_key"] == "real-upstream-key"
     assert proxy.kwargs["upstream_llm_base_url"] == "http://upstream.test/v1"
+    # The vendor's startup check asks for 16 tokens; the memory route floors
+    # any explicit limit below 256 (the check only; memory calls use 1024).
+    assert proxy.kwargs["max_tokens_floor"] == mbs.MEMOBASE_MAX_TOKENS_FLOOR == 256
     # The vendor's embedding client waits 600 s; the route is not stricter.
     timeout = proxy.kwargs["request_timeout_s"]
     assert timeout == mbs.MEMOBASE_PROXY_REQUEST_TIMEOUT_S == 600.0
@@ -777,6 +855,187 @@ def test_server_refuses_wrong_embedding_dims(tmp_path, monkeypatch):
     server, _docker, _ = make_server(tmp_path, monkeypatch, embedding_dimensions=1024)
     with pytest.raises(sab.SessionActionError, match="dims"):
         server.start()
+
+
+class FailingApiDocker(RecordingDocker):
+    """Recording docker whose api container is in a given state.
+
+    ``api_logs`` is called when ``docker logs`` runs, so the text can name
+    the secrets the server generated during the start.
+    """
+
+    def __init__(self, *, api_state: str, api_logs) -> None:
+        super().__init__()
+        self.api_state = api_state
+        self.api_logs = api_logs
+
+    def __call__(self, argv):
+        argv = [str(a) for a in argv]
+        if argv[:2] == ["docker", "inspect"]:
+            self.calls.append(argv)
+            return 0, self.api_state, ""
+        if argv[:2] == ["docker", "logs"]:
+            self.calls.append(argv)
+            return 0, self.api_logs(), ""
+        return super().__call__(argv)
+
+
+def _api_log_text(server) -> str:
+    # Mirrors what the api prints: its env (the secrets) and a traceback.
+    lines = [
+        f"ACCESS_TOKEN={server._access_token}",
+        f"DATABASE_URL=postgresql://memobase:{server._db_password}"
+        "@memroi-mb-db-t0k3n:5432/memobase",
+        f"REDIS_URL=redis://:{server._redis_password}@memroi-mb-redis-t0k3n:6379/0",
+        f"MEMOBASE_LLM_API_KEY={server.proxy.client_api_key}",
+    ]
+    lines += [f"boot step {n}" for n in range(1, 31)]
+    lines.append("sqlalchemy.exc.OperationalError: last line of the api log")
+    return "\n".join(lines) + "\n"
+
+
+def _capture_api_logs(docker: FailingApiDocker, server) -> list[str]:
+    """Make the fake api print its secrets; the returned list keeps them.
+
+    The server clears its proxy on close, so the secrets are read while
+    ``docker logs`` runs, which is before the start's teardown.
+    """
+
+    captured: list[str] = []
+
+    def logs() -> str:
+        captured[:] = [
+            server._access_token,
+            server._db_password,
+            server._redis_password,
+            server.proxy.client_api_key,
+        ]
+        return _api_log_text(server)
+
+    docker.api_logs = logs
+    return captured
+
+
+def test_api_that_stops_during_startup_fails_at_once_with_a_redacted_log(
+    tmp_path, monkeypatch
+):
+    clock = FakeClock()
+    docker = FailingApiDocker(api_state="exited 1", api_logs=lambda: "")
+    server, docker, _ = make_server(
+        tmp_path, monkeypatch, docker=docker, clock=clock
+    )
+    health_checks = []
+
+    def unhealthy() -> bool:
+        health_checks.append(1)
+        return False
+
+    monkeypatch.setattr(server, "health", unhealthy)
+    secrets = _capture_api_logs(docker, server)
+    with pytest.raises(
+        sab.SessionActionError, match="stopped during startup"
+    ) as info:
+        server.start()
+    message = str(info.value)
+    # No waiting for the 180 s deadline: one health probe, no sleep.
+    assert len(health_checks) == 1 and clock.sleeps == 0
+    assert "exit code 1" in message
+    log_path = tmp_path / "work" / "memobase-api-t0k3n.log"
+    assert str(log_path) in message
+    saved = log_path.read_text(encoding="utf-8")
+    assert oct(stat.S_IMODE(os.stat(log_path).st_mode)) == "0o600"
+    assert "DATABASE_URL=postgresql://memobase:***@memroi-mb-db-t0k3n" in saved
+    assert "ACCESS_TOKEN=***" in saved and "MEMOBASE_LLM_API_KEY=***" in saved
+    assert len(secrets) == 4
+    for secret in secrets:
+        assert secret not in saved
+        assert secret not in message
+    # The error carries the last 20 lines of the log, and only those.
+    assert "last line of the api log" in message
+    assert "boot step 12\n" in message and "boot step 11\n" not in message
+    assert ["docker", "logs", "--tail", "150", "memroi-mb-api-t0k3n"] in docker.calls
+    assert server.closed is True
+    assert ["docker", "rm", "-f", "memroi-mb-api-t0k3n"] in docker.calls
+
+
+def test_api_that_never_becomes_healthy_fails_at_the_deadline_with_its_log(
+    tmp_path, monkeypatch
+):
+    clock = FakeClock()
+    docker = FailingApiDocker(api_state="running\n", api_logs=lambda: "")
+    server, docker, _ = make_server(
+        tmp_path,
+        monkeypatch,
+        docker=docker,
+        clock=clock,
+        startup_timeout_s=10,
+    )
+    monkeypatch.setattr(server, "health", lambda: False)
+    secrets = _capture_api_logs(docker, server)
+    with pytest.raises(
+        sab.SessionActionError,
+        match="api did not become healthy within 10s",
+    ) as info:
+        server.start()
+    # The container was still running at every poll, until the deadline.
+    assert clock.sleeps == 20
+    assert any(c[:2] == ["docker", "inspect"] for c in docker.calls)
+    log_path = tmp_path / "work" / "memobase-api-t0k3n.log"
+    saved = log_path.read_text(encoding="utf-8")
+    message = str(info.value)
+    assert len(secrets) == 4
+    for secret in secrets:
+        assert secret not in saved
+        assert secret not in message
+    assert "ACCESS_TOKEN=***" in saved
+    assert "last line of the api log" in message
+    assert server.closed is True
+    assert ["docker", "rm", "-f", "memroi-mb-api-t0k3n"] in docker.calls
+
+
+def test_redaction_replaces_each_generated_secret_only(tmp_path, monkeypatch):
+    server, _docker, _ = make_server(tmp_path, monkeypatch)
+    server.proxy = SimpleNamespace(client_api_key="dummy-client-key")
+    text = (
+        f"ACCESS_TOKEN={server._access_token} "
+        f"postgresql://memobase:{server._db_password}@db "
+        f"redis://:{server._redis_password}@redis "
+        "key=dummy-client-key keep=memobase"
+    )
+    assert server._redact(text) == (
+        "ACCESS_TOKEN=*** postgresql://memobase:***@db redis://:***@redis "
+        "key=*** keep=memobase"
+    )
+
+
+def test_api_run_failure_still_removes_the_api_container_on_close(
+    tmp_path, monkeypatch
+):
+    class ApiRunRefused(RecordingDocker):
+        def __call__(self, argv):
+            argv = [str(a) for a in argv]
+            if argv[:2] == ["docker", "run"] and "memroi-mb-api-t0k3n" in argv:
+                self.calls.append(argv)
+                return 125, "", "name conflict"
+            return super().__call__(argv)
+
+    server, docker, _ = make_server(
+        tmp_path, monkeypatch, docker=ApiRunRefused()
+    )
+    with pytest.raises(sab.SessionActionError, match="docker run api failed"):
+        server.start()
+    assert ["docker", "rm", "-f", "memroi-mb-api-t0k3n"] in docker.calls
+    assert ["docker", "network", "rm", "memroi-mb-net-t0k3n"] in docker.calls
+
+
+def test_work_directory_is_checked_before_proxy_and_network(tmp_path, monkeypatch):
+    server, docker, _ = make_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(mbs, "_current_uid", lambda: os.geteuid() + 1)
+    with pytest.raises(sab.SessionActionError, match="owned by uid"):
+        server.start()
+    assert server.proxy is None
+    assert docker.calls == []
+    assert not list((tmp_path / "work").iterdir())
 
 
 # ---------------------------------------------------------------------------
@@ -977,8 +1236,9 @@ def test_runner_family_path_ingests_once_and_probes_only_read(tmp_path):
     assert inserted and all("created_at" in m for m in inserted)
     extraction = bundle["metrics"]["memory_extraction"]
     assert extraction["inserts"] == expected
-    assert extraction["buffer_failed_batches"] == 0
-    assert extraction["buffer_processing_left"] == 0
+    assert extraction["buffer_failed_entries"] == 0
+    assert extraction["buffer_processing_left_entries"] == 0
+    assert extraction["extraction_max_tokens_floor_applied"] == 0
     assert "retried_inserts" not in extraction
     assert extraction["status"] == "metered_proxy"
     assert extraction["metering_complete"] is True
@@ -1037,7 +1297,15 @@ def test_scenario_config_loads_the_memobase_template():
     assert block["retry_policy"]["insert"].startswith("never")
     assert block["retry_policy"]["flush"] == "never"
     assert all(d["item"] and d["reason"] for d in block["deviations"])
-    assert {d["item"].split()[0] for d in block["deviations"]} == {"SDK", "context"}
+    assert {d["item"].split()[0] for d in block["deviations"]} == {
+        "SDK",
+        "context",
+        "max_tokens",
+    }
+    floor = next(d for d in block["deviations"] if d["item"].startswith("max_tokens"))
+    assert "max_tokens floor 256" in floor["item"]
+    assert "max_tokens=16" in floor["reason"] and "1024" in floor["vendor_default"]
+    assert "search_memories calls u.context(" in block["context_mode"]["reason"]
     # No unconditional timestamp claim at load time: the factual counts
     # are recorded when the family plan is frozen (_update_..._families).
     assert "timestamps_passed" not in block
@@ -1062,12 +1330,18 @@ def test_recall_without_benchmark_cap_asks_memobase_default_and_keeps_text():
 
 def test_aggregate_books_buffer_counters_and_no_insert_retry_counter():
     rows = [
-        {"buffer_failed_batches": 2, "buffer_processing_left": 1, "inserts": 4},
-        {"buffer_failed_batches": 1, "retried_context_calls": 3},
+        {"buffer_failed_entries": 2, "buffer_processing_left_entries": 1, "inserts": 4},
+        {
+            "buffer_failed_entries": 1,
+            "retried_context_calls": 3,
+            "extraction_max_tokens_floor_applied": 5,
+        },
+        {"extraction_max_tokens_floor_applied": 2},
     ]
     metrics = runner._aggregate_memobase_stats({"_memobase_config": resolved()}, rows)
-    assert metrics["buffer_failed_batches"] == 3
-    assert metrics["buffer_processing_left"] == 1
+    assert metrics["buffer_failed_entries"] == 3
+    assert metrics["buffer_processing_left_entries"] == 1
     assert metrics["retried_context_calls"] == 3
     assert metrics["inserts"] == 4
+    assert metrics["extraction_max_tokens_floor_applied"] == 7
     assert "retried_inserts" not in metrics

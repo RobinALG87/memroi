@@ -37,8 +37,9 @@ Run order per scenario family (one Memobase user per family):
    before the next record goes in (history order is kept). An insert is
    never retried: the server is not idempotent, so a repeated insert
    stores the blob twice. After each insert the buffer is checked for
-   ``failed`` entries: the server never reprocesses a failed entry, so
-   its messages would silently never reach the memory;
+   ``failed`` and ``processing`` entries: a synchronous insert leaves no
+   ``processing`` entry, and the server never reprocesses a ``failed``
+   entry, so its messages would silently never reach the memory;
 2. the memory's own processing: ``user.flush(sync=True)`` on the
    remaining buffer -- the product's explicit "process now" call. After
    it the buffer must hold no ``failed`` and no ``processing`` entry;
@@ -123,8 +124,9 @@ MEMOBASE_RENDER_DEVIATION = (
     "server's message. After each insert and after the stage's "
     "flush(sync=True) the buffer is checked: a failed entry is never "
     "reprocessed by the server, so any failed or still-processing entry "
-    "fails the family and is counted (buffer_failed_batches counts buffer "
-    "entries, one per ChatBlob). The probe injects user.context() with "
+    "fails the family and is counted (buffer_failed_entries and "
+    "buffer_processing_left_entries count buffer entries, one per ChatBlob). "
+    "The probe injects user.context() with "
     "max_token_size at the shipped default (1000, the SDK and server "
     "default, also the OpenAI patch's max_context_size) and one chats "
     "message holding the probe's retrieval query. That is the server's "
@@ -704,8 +706,8 @@ class _Counters:
     retried_context_calls: int = 0
     # Buffer entries (one per ChatBlob, not per processing pass) that the
     # server left ``failed`` or ``processing``; any of them fails the family.
-    buffer_failed_batches: int = 0
-    buffer_processing_left: int = 0
+    buffer_failed_entries: int = 0
+    buffer_processing_left_entries: int = 0
     records_submitted: int = 0
     empty_records: int = 0
     user_messages_fed: int = 0
@@ -722,6 +724,8 @@ class _Counters:
     extraction_completion_tokens: int = 0
     extraction_cached_tokens: int = 0
     extraction_cost_usd: float = 0.0
+    # Memory LLM requests the route raised to its max_tokens floor.
+    extraction_max_tokens_floor_applied: int = 0
     embedding_calls: int = 0
     embedding_tokens: int = 0
     insert_duration_ms_max: float = 0.0
@@ -737,6 +741,7 @@ _SETTLED_KEYS = (
     "llm_completion_tokens",
     "llm_cached_tokens",
     "llm_cost_usd",
+    "max_tokens_floor_applied",
     "embedding_calls",
     "embedding_tokens",
 )
@@ -882,9 +887,9 @@ class MemobaseBackend:
             return
         with self._stats_lock:
             if status == "failed":
-                self._stats.buffer_failed_batches += len(ids)
+                self._stats.buffer_failed_entries += len(ids)
             else:
-                self._stats.buffer_processing_left += len(ids)
+                self._stats.buffer_processing_left_entries += len(ids)
         exc = MemoryBackendError(
             f"memobase family {self.scenario_id}: {len(ids)} buffer entr"
             f"{'y' if len(ids) == 1 else 'ies'} left in status {status} {where}"
@@ -905,7 +910,7 @@ class MemobaseBackend:
             return
         if ids:
             with self._stats_lock:
-                self._stats.buffer_failed_batches += len(ids)
+                self._stats.buffer_failed_entries += len(ids)
 
     def ingest_rounds(self, segments: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """Insert the stage's records in order, then flush the buffer.
@@ -958,6 +963,7 @@ class MemobaseBackend:
                     self._stats.inserts += 1
                 submitted += 1
                 self._check_buffer(user_id, "failed", f"after record {round_id}")
+                self._check_buffer(user_id, "processing", f"after record {round_id}")
             # The memory's own processing pass before the probe.
             with self._stats_lock:
                 self._stats.flush_calls += 1
@@ -1002,6 +1008,9 @@ class MemobaseBackend:
             s.extraction_completion_tokens += int(deltas["llm_completion_tokens"])
             s.extraction_cached_tokens += int(deltas["llm_cached_tokens"])
             s.extraction_cost_usd += cost
+            s.extraction_max_tokens_floor_applied += int(
+                deltas["max_tokens_floor_applied"]
+            )
             s.embedding_calls += int(deltas["embedding_calls"])
             s.embedding_tokens += int(deltas["embedding_tokens"])
             # A stage that inserted text while the whole route has never

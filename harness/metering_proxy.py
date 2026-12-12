@@ -97,6 +97,18 @@ def _usage_int(usage: Mapping[str, Any], *names: str) -> int:
     return 0
 
 
+# Chat request keys that cap the reply length (``max_tokens`` first).
+_TOKEN_LIMIT_KEYS = ("max_tokens", "max_completion_tokens")
+
+
+def _numeric_limit(value: Any) -> int | float | None:
+    """A JSON number as a token limit; ``None`` for null, text or a bool."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
 def _embedding_input_texts(value: Any) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -170,6 +182,7 @@ class MeteringProxy:
         embedded: bool = False,
         normalize_embedding_encoding_format: bool = False,
         normalize_tool_choice: bool = False,
+        max_tokens_floor: int | None = None,
         reasoning_effort: str | None = None,
         reasoning_style: str = "flat",
         upstream_rerank_url: str | None = None,
@@ -246,6 +259,23 @@ class MeteringProxy:
         # rejects: only "auto" is supported for tool_choice); runner /
         # ledgermind / reme routes keep byte-for-byte bodies.
         self._normalize_tool_choice = bool(normalize_tool_choice)
+        # Opt-in max_tokens floor on the LLM leg (memobase route only). A
+        # chat request whose explicit max_tokens or max_completion_tokens is
+        # below the floor is raised to it; every other body is forwarded as
+        # sent. Each such request is ledgered (max_tokens_original and
+        # max_tokens_floor_applied) and counted in the snapshot.
+        if max_tokens_floor is not None and (
+            isinstance(max_tokens_floor, bool)
+            or not isinstance(max_tokens_floor, int)
+            or max_tokens_floor < 1
+        ):
+            raise ValueError(
+                "metering proxy: max_tokens_floor must be a positive int, "
+                f"got {max_tokens_floor!r}"
+            )
+        self._max_tokens_floor = (
+            None if max_tokens_floor is None else int(max_tokens_floor)
+        )
         # One memory reasoning effort for every arm (provider.json
         # ``memory_reasoning_effort``). When set, every LLM request on
         # this route carries exactly that effort in the provider's own
@@ -315,6 +345,9 @@ class MeteringProxy:
             "rejected_auth_calls": 0,
             "last_activity_ts": None,
         }
+        if self._max_tokens_floor is not None:
+            # Chat requests this route raised to the floor (floor routes only).
+            self._counters["max_tokens_floor_applied"] = 0
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int | None = None
@@ -443,6 +476,8 @@ class MeteringProxy:
                 and not (200 <= int(row.get("upstream_status") or 0) < 300)
             ):
                 self._counters["embedding_upstream_failures"] += 1
+            if row.get("max_tokens_floor_applied"):
+                self._counters["max_tokens_floor_applied"] += 1
             if row.get("rejected_stream"):
                 self._counters["rejected_stream_calls"] += 1
             if row.get("rejected_auth"):
@@ -728,6 +763,29 @@ class MeteringProxy:
                 request_body, ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
 
+        # Opt-in max_tokens floor (memobase route only, see __init__). An
+        # explicit numeric limit below the floor is raised to it; an absent
+        # or null limit is left to the upstream. max_tokens is read first,
+        # so it is the value ledgered as max_tokens_original.
+        max_tokens_original: int | float | None = None
+        max_tokens_floor_applied = False
+        floor = self._max_tokens_floor
+        if kind == "llm" and floor is not None:
+            limit_keys = [key for key in _TOKEN_LIMIT_KEYS if key in request_body]
+            if limit_keys:
+                max_tokens_original = _numeric_limit(request_body[limit_keys[0]])
+            raised: dict[str, int] = {}
+            for key in limit_keys:
+                limit = _numeric_limit(request_body[key])
+                if limit is not None and limit < floor:
+                    raised[key] = floor
+            if raised:
+                request_body = {**request_body, **raised}
+                raw = json.dumps(
+                    request_body, ensure_ascii=False, separators=(",", ":")
+                ).encode("utf-8")
+                max_tokens_floor_applied = True
+
         # Real deadline for retrying routes: every attempt — the first
         # included — must finish within this route's own request
         # timeout counted from the first attempt. Non-retry routes and
@@ -817,6 +875,9 @@ class MeteringProxy:
         if kind == "llm" and self._reasoning_effort is not None:
             row["reasoning_effort"] = self._reasoning_effort
             row["reasoning_effort_original"] = reasoning_effort_original
+        if kind == "llm" and floor is not None:
+            row["max_tokens_original"] = max_tokens_original
+            row["max_tokens_floor_applied"] = max_tokens_floor_applied
         try:
             parsed = json.loads(response_body) if response_body else {}
         except (ValueError, UnicodeDecodeError):

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Memobase api starts with a reasoning model:** the vendor's startup LLM
+  check asks for 16 tokens; the run's reasoning model spent them on reasoning
+  and returned no text, so the api never started. The memory route now raises
+  a request's `max_tokens` or `max_completion_tokens` below 256 to 256. In
+  practice only that check is below 256; memory calls (1024) pass unchanged,
+  and the raised count is in the arm's `extraction_max_tokens_floor_applied`.
+  A start whose api container stops or never becomes healthy fails at once,
+  with the api's last log lines in the error. The api container is kept until
+  `close()` (no `--rm`), and its last 150 log lines, secrets replaced by `***`,
+  are saved to `memobase-api-<run>.log` in the work directory.
 - **Memobase arm fixed before its live run: redis starts, a failed buffer
   fails the family, context is asked with the query:** the stack never
   started, because redis could not read its `redis.conf`: the harness wrote
@@ -22,19 +32,21 @@
   insert's LLM pass failed, and its transient-looking error was retried
   until a later insert succeeded, the failed batch stayed behind unseen and
   its messages were lost without an error. A `failed` or still-`processing`
-  entry now fails the family and is counted in `buffer_failed_batches` and
-  `buffer_processing_left` (per buffer entry, one per ChatBlob). The memory route's timeout rises from 180 s to 600 s,
-  the vendor's embedding timeout: a proxy must not be stricter than the
-  product it stands in for. The probe's `user.context()` now carries the
-  task's query as its one chat message. Without chats the server returns
-  the newest event gists by insertion time, cut to the 400-token event
-  budget, so the early events of a corpus never reached the probe; with
-  chats it searches events by similarity (the server's `chats_str`
-  parameter), with its default threshold of 0.2 and 180-day window. The
-  embedding of that query is metered and settled at the probe. Context
-  GET retries stay (reads change no data). The manifest records the context
-  mode, the retry policy and every deviation from a vendor default with its
-  reason, including the SDK's 900 s HTTP timeout (vendor 60 s).
+  entry now fails the family and is counted in `buffer_failed_entries` and
+  `buffer_processing_left_entries` (per buffer entry, one per ChatBlob). The
+  memory route's timeout rises from 180 s to 600 s, the vendor's embedding
+  timeout: a proxy must not be stricter than the product it stands in for. The
+  probe's `user.context()` now carries the task's query as its one chat message.
+  Without chats the server returns the newest event gists by insertion time, cut
+  to the 400-token event budget, so the early events of a corpus never reached
+  the probe; with chats it searches events by similarity (the server's
+  `chats_str` parameter), with its default threshold of 0.2 and 180-day window.
+  The upstream MCP search calls it the same way (memodb-io/memobase,
+  src/mcp/src/main.py, checked 2026-12-12). The embedding of that query is
+  metered and settled at the probe. Context GET retries stay (reads change no
+  data). The manifest records the context mode, the retry policy and every
+  deviation from a vendor default with its reason, including the SDK's 900 s
+  HTTP timeout (vendor 60 s).
 - **Six more memory arms show failed and cut memory calls; manifests record
   the launch:** Honcho, Supermemory, Memobase, Letta, Graphiti and claude-mem
   now report `extraction_length_truncated`, `extraction_upstream_failures`

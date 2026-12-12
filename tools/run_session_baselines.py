@@ -136,7 +136,10 @@ from harness.memobase_backend import (  # noqa: E402
     memobase_sdk_installed_version,
     validate_memobase_config,
 )
-from harness.memobase_server import MemobaseServer  # noqa: E402
+from harness.memobase_server import (  # noqa: E402
+    MEMOBASE_MAX_TOKENS_FLOOR,
+    MemobaseServer,
+)
 from harness.honcho_backend import (  # noqa: E402
     HONCHO_DEVIATIONS,
     HONCHO_INGEST_FORMAT,
@@ -1244,9 +1247,10 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "render_deviation": MEMOBASE_RENDER_DEVIATION,
             "integration": (
                 "self-hosted Memobase server + official Python SDK: "
-                "insert(ChatBlob, sync=True) -> buffer check (no failed entry) "
-                "-> flush(sync=True) -> buffer check (no failed or processing "
-                "entry) -> context(max_token_size, chats=[probe query])"
+                "insert(ChatBlob, sync=True) -> buffer check (no failed or "
+                "processing entry) -> flush(sync=True) -> buffer check (no "
+                "failed or processing entry) -> context(max_token_size, "
+                "chats=[probe query])"
             ),
             "server_version": MEMOBASE_SERVER_VERSION,
             "image": resolved_memobase.image.ref,
@@ -1273,7 +1277,12 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "by insertion time within the 400-token event budget, so the "
                 "earliest events of a corpus never reach the probe; the server's "
                 "own chats_str description: 'pass the recent chats to enable "
-                "context search'",
+                "context search'. Upstream reference: memodb-io/memobase, "
+                "src/mcp/src/main.py on main (checked 2026-12-12): "
+                "search_memories calls u.context(chats=[{\"role\": \"user\", "
+                "\"content\": query}], max_token_size=max_length) "
+                "(https://github.com/memodb-io/memobase/blob/main/src/mcp/"
+                "src/main.py)",
             },
             "retry_policy": {
                 "insert": "never: the server is not idempotent, a repeated insert "
@@ -1296,6 +1305,19 @@ def load_config(path: str | Path) -> dict[str, Any]:
                     "vendor_default": "not retried (SDK)",
                     "reason": "a read that fails for infrastructure reasons is not a "
                     "memory result; the retry changes no data",
+                },
+                {
+                    "item": f"max_tokens floor {MEMOBASE_MAX_TOKENS_FLOOR} on the "
+                    "memory route (requests below it are raised to it)",
+                    "vendor_default": "startup LLM check sends max_tokens=16; memory "
+                    "calls send max_tokens=1024 (memobase_server/llms/__init__.py)",
+                    "reason": "the vendor's startup check sends 'Test' with "
+                    "max_tokens=16; the reasoning model spends those tokens on "
+                    "reasoning and returns no text, so the api never starts. The "
+                    f"proxy raises max_tokens to {MEMOBASE_MAX_TOKENS_FLOOR} only "
+                    "for requests below it, which is that startup check: the memory "
+                    "calls (1024) pass unchanged. The raised count is in the arm's "
+                    "extraction_max_tokens_floor_applied.",
                 },
             ],
             "llm_model": resolved_memobase.llm_model,
@@ -8216,8 +8238,8 @@ def _aggregate_memobase_stats(
     return {
         "inserts": total("inserts"),
         "flush_calls": total("flush_calls"),
-        "buffer_failed_batches": total("buffer_failed_batches"),
-        "buffer_processing_left": total("buffer_processing_left"),
+        "buffer_failed_entries": total("buffer_failed_entries"),
+        "buffer_processing_left_entries": total("buffer_processing_left_entries"),
         "context_calls": total("context_calls"),
         "retried_context_calls": total("retried_context_calls"),
         "context_clipped": total("context_clipped"),
@@ -8237,6 +8259,9 @@ def _aggregate_memobase_stats(
         "extraction_cached_tokens": total("extraction_cached_tokens"),
         "extraction_cost_usd": sum(
             float(row.get("extraction_cost_usd") or 0.0) for row in arm_memory_stats
+        ),
+        "extraction_max_tokens_floor_applied": total(
+            "extraction_max_tokens_floor_applied"
         ),
         "embedding_calls": total("embedding_calls"),
         "embedding_tokens": total("embedding_tokens"),
