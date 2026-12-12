@@ -82,10 +82,12 @@ External memory systems (live only; each has a sidecar template in
   pinned `ghcr.io/memodb-io/memobase:0.0.42`, `pgvector/pgvector:pg17`,
   `redis:7.4`) driven by the official SDK (`pip install '.[memobase]'`,
   pinned `memobase==0.0.27`): each history record goes in as a
-  `ChatBlob` with its real message times, the stage ends with the
-  product's own `flush`, and the probe injects `user.context()` at its
-  shipped default of 1000 tokens (`configs/memobase.json`). Memobase Cloud is
-  never used.
+  `ChatBlob` with its real message times and is never retried, the stage
+  ends with the product's own `flush` and a check that the buffer holds
+  no failed entry, and the probe asks `user.context()` at its shipped
+  default of 1000 tokens with the task's query as its one chat message
+  (event search; `configs/memobase.json`, deviations listed in the
+  manifest). Memobase Cloud is never used.
 - `honcho` — Honcho's Codex plugin (`@honcho-ai/codex-honcho`) against a
   self-hosted Honcho server (API, deriver, Postgres with pgvector, Redis)
   in Docker, pinned images; no Honcho cloud (`configs/honcho.json`).

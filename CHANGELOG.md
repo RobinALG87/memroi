@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **Memobase arm fixed before its live run: redis starts, a failed buffer
+  fails the family, context is asked with the query:** the stack never
+  started, because redis could not read its `redis.conf`: the harness wrote
+  it `0600` as uid 1000, and the redis image's entrypoint drops root to uid
+  999 before redis reads it through a read-only mount. The file is now
+  `0644` inside the run's work directory, which is created `0700` and must
+  be owned by the harness user (any other owner is refused). Redis publishes
+  no port. The redis password is in no argv the harness runs, but
+  `--env-file` copies `DATABASE_URL`, `REDIS_URL`, `ACCESS_TOKEN` and
+  `POSTGRES_PASSWORD` into the `api` and `db` containers' configuration,
+  which `docker inspect` shows to anyone who can use the docker daemon.
+  Commit d4f742b said no docker env on the host carried the password; that
+  was wrong, and the module docstring now says so.
+  Inserts are never retried (`limits.insert_max_retries` must be 0): the
+  server is not idempotent, and a retried insert stored its blob twice.
+  The buffer is checked after each insert and after the stage's
+  `flush(sync=True)`. The server never reprocesses a `failed` entry: when an
+  insert's LLM pass failed, and its transient-looking error was retried
+  until a later insert succeeded, the failed batch stayed behind unseen and
+  its messages were lost without an error. A `failed` or still-`processing`
+  entry now fails the family and is counted in `buffer_failed_batches` and
+  `buffer_processing_left` (per buffer entry, one per ChatBlob). The memory route's timeout rises from 180 s to 600 s,
+  the vendor's embedding timeout: a proxy must not be stricter than the
+  product it stands in for. The probe's `user.context()` now carries the
+  task's query as its one chat message. Without chats the server returns
+  the newest event gists by insertion time, cut to the 400-token event
+  budget, so the early events of a corpus never reached the probe; with
+  chats it searches events by similarity (the server's `chats_str`
+  parameter), with its default threshold of 0.2 and 180-day window. The
+  embedding of that query is metered and settled at the probe. Context
+  GET retries stay (reads change no data). The manifest records the context
+  mode, the retry policy and every deviation from a vendor default with its
+  reason, including the SDK's 900 s HTTP timeout (vendor 60 s).
 - **Six more memory arms show failed and cut memory calls; manifests record
   the launch:** Honcho, Supermemory, Memobase, Letta, Graphiti and claude-mem
   now report `extraction_length_truncated`, `extraction_upstream_failures`

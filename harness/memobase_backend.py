@@ -17,7 +17,11 @@ insert / flush / context cycle of the official Python SDK
   application calls ``user.flush()``;
 * before a reply the application calls ``user.context(...)``, which
   returns one ready-to-inject memory prompt (profile + events); passing
-  recent ``chats`` is an optional extra the default path does not use.
+  ``chats`` turns on the server's context-aware event search (its
+  ``chats_str`` parameter: "pass the recent chats to enable context
+  search"). This arm passes the probe's retrieval query as its one chat
+  message; without chats the server returns the newest events by
+  insertion time, so older events of a long corpus never reach the probe.
 
 This arm runs exactly that, against a **self-hosted** Memobase server
 (the developer's own docker-compose stack: ``pgvector/pgvector:pg17``,
@@ -30,17 +34,25 @@ Run order per scenario family (one Memobase user per family):
 1. scenario ingestion: each planner record (a whole round, or a
    boundary fragment of one) becomes one ``ChatBlob`` inserted with
    ``sync=True``, so a buffer flush that the insert triggers finishes
-   before the next record goes in (history order is kept);
+   before the next record goes in (history order is kept). An insert is
+   never retried: the server is not idempotent, so a repeated insert
+   stores the blob twice. After each insert the buffer is checked for
+   ``failed`` entries: the server never reprocesses a failed entry, so
+   its messages would silently never reach the memory;
 2. the memory's own processing: ``user.flush(sync=True)`` on the
-   remaining buffer -- the product's explicit "process now" call;
+   remaining buffer -- the product's explicit "process now" call. After
+   it the buffer must hold no ``failed`` and no ``processing`` entry;
+   any such entry fails the family loudly and is counted;
 3. the probe: ``user.context()`` with every parameter at the shipped
-   default, as a user gets it from the developer's default path: the
-   SDK's and the server's ``max_token_size`` default is 1000 (the OpenAI
-   patch's ``max_context_size=1000`` too), and the README's
-   ``u.context(...)`` and the OpenAI patch both call ``context`` without
-   ``chats`` (the optional context-aware search of docs
-   ``features/context`` is not turned on). The benchmark adds no cap of
-   its own: Memobase's 1000-token limit is the only one.
+   default (the SDK's and the server's ``max_token_size`` default is
+   1000) and one ``chats`` message holding the probe's retrieval query,
+   which turns on the server's context-aware event search (profiles stay
+   whole, the server's default). The README's ``u.context(...)`` and the
+   OpenAI patch call ``context`` without ``chats``; this arm does not,
+   because that path returns the newest events by insertion time, not
+   the ones the probe asks for (see ``MEMOBASE_RENDER_DEVIATION``). The
+   benchmark adds no cap of its own: Memobase's 1000-token limit is the
+   only one.
 
 Server configuration is the shipped default (the upstream
 ``config.yaml.example`` sets nothing but the LLM key): the default
@@ -105,16 +117,25 @@ MEMOBASE_RENDER_DEVIATION = (
     "boundary fragment) is one ChatBlob of its user and assistant text "
     "messages with created_at = the real message time, inserted with "
     "sync=True in history order; tool calls, tool results and system "
-    "messages are not sent (ChatBlob has no field for them). After the "
-    "stage the remaining buffer is processed with flush(sync=True). The "
-    "probe injects user.context() with every context parameter at the "
-    "shipped default (max_token_size=1000, the SDK and server default and "
-    "the OpenAI patch's max_context_size) and no chats, as the README and "
-    "the developer's OpenAI patch call it; no benchmark cap is added. Server config is the shipped default except the LLM and "
-    "embedding endpoints, model names and embedding size. Inserts are "
-    "retried on transient failures and are not idempotent: a blob the "
-    "server committed before the reply was lost can be stored twice "
-    "(counted in retried_inserts)."
+    "messages are not sent (ChatBlob has no field for them). Inserts are "
+    "never retried: the server is not idempotent, so a repeated insert "
+    "stores its blob twice, and any insert error fails the family with the "
+    "server's message. After each insert and after the stage's "
+    "flush(sync=True) the buffer is checked: a failed entry is never "
+    "reprocessed by the server, so any failed or still-processing entry "
+    "fails the family and is counted (buffer_failed_batches counts buffer "
+    "entries, one per ChatBlob). The probe injects user.context() with "
+    "max_token_size at the shipped default (1000, the SDK and server "
+    "default, also the OpenAI patch's max_context_size) and one chats "
+    "message holding the probe's retrieval query. That is the server's "
+    "context-aware search: events are ranked by embedding similarity to the "
+    "query, not taken as the newest by insertion time (without chats the "
+    "event budget of 400 tokens holds the newest gists, so the earliest "
+    "events of a corpus never reach the probe). Profiles stay whole. No "
+    "benchmark cap is added. Server config is the shipped default except "
+    "the LLM and embedding endpoints, model names and embedding size. Context "
+    "reads are retried on transient infrastructure failures only; they "
+    "change no data (retried_context_calls)."
 )
 
 _TRANSIENT_MARKERS = (
@@ -386,6 +407,14 @@ def validate_memobase_config(
 
     limits = _section(raw, "limits")
     _check_keys(limits, _LIMITS_KEYS, "limits")
+    insert_max_retries = _non_negative_int(
+        limits.get("insert_max_retries", 0), "limits.insert_max_retries"
+    )
+    if insert_max_retries != 0:
+        raise _fail(
+            "limits.insert_max_retries must be 0: the Memobase server is not "
+            "idempotent, a retried insert stores its blob twice"
+        )
     return ResolvedMemobaseConfig(
         image=image,
         database=database,
@@ -420,9 +449,7 @@ def validate_memobase_config(
         request_timeout_s=_positive_float(
             limits.get("request_timeout_s", 900), "limits.request_timeout_s"
         ),
-        insert_max_retries=_non_negative_int(
-            limits.get("insert_max_retries", 2), "limits.insert_max_retries"
-        ),
+        insert_max_retries=insert_max_retries,
         context_max_retries=_non_negative_int(
             limits.get("context_max_retries", 2), "limits.context_max_retries"
         ),
@@ -571,6 +598,8 @@ class MemobaseClient(Protocol):
 
     def flush(self, user_id: str) -> None: ...
 
+    def buffer_ids(self, user_id: str, status: str) -> list[str]: ...
+
     def context(
         self, user_id: str, *, max_token_size: int, chats: list[dict[str, str]]
     ) -> str: ...
@@ -621,6 +650,14 @@ class SdkMemobaseClient:
     def flush(self, user_id: str) -> None:
         self._user(user_id).flush(sync=True)
 
+    def buffer_ids(self, user_id: str, status: str) -> list[str]:
+        # GET /users/buffer/capacity/{user_id}/chat?status=...: the ids of
+        # the chat buffer entries in that status (SDK User.buffer, read-only).
+        from memobase.core.blob import BlobType
+
+        entries = self._user(user_id).buffer(BlobType.chat, status=status)
+        return [str(item) for item in entries]
+
     def context(
         self, user_id: str, *, max_token_size: int, chats: list[dict[str, str]]
     ) -> str:
@@ -662,10 +699,13 @@ def _is_transient(exc: BaseException) -> bool:
 @dataclass
 class _Counters:
     inserts: int = 0
-    retried_inserts: int = 0
     flush_calls: int = 0
     context_calls: int = 0
     retried_context_calls: int = 0
+    # Buffer entries (one per ChatBlob, not per processing pass) that the
+    # server left ``failed`` or ``processing``; any of them fails the family.
+    buffer_failed_batches: int = 0
+    buffer_processing_left: int = 0
     records_submitted: int = 0
     empty_records: int = 0
     user_messages_fed: int = 0
@@ -811,9 +851,7 @@ class MemobaseBackend:
                 if attempts < retries and _is_transient(exc):
                     attempts += 1
                     with self._stats_lock:
-                        if kind == "insert":
-                            self._stats.retried_inserts += 1
-                        elif kind == "context":
+                        if kind == "context":
                             self._stats.retried_context_calls += 1
                     self._sleep(0.5 * (2 ** (attempts - 1)))
                     continue
@@ -825,12 +863,57 @@ class MemobaseBackend:
             self._record_duration(kind, started)
             return result
 
+    def _check_buffer(self, user_id: str, status: str, where: str) -> None:
+        """Any ``failed`` or ``processing`` buffer entry fails the family.
+
+        The server never reprocesses a ``failed`` entry, so its messages
+        would never reach the memory while the insert looked fine. A
+        status that cannot be read is an unknown state: the read is not
+        retried, and its error fails the family too.
+        """
+
+        ids = self._call(
+            "buffer",
+            0,
+            lambda: self._client.buffer_ids(user_id, status),
+            f"buffer {status} check {where}",
+        )
+        if not ids:
+            return
+        with self._stats_lock:
+            if status == "failed":
+                self._stats.buffer_failed_batches += len(ids)
+            else:
+                self._stats.buffer_processing_left += len(ids)
+        exc = MemoryBackendError(
+            f"memobase family {self.scenario_id}: {len(ids)} buffer entr"
+            f"{'y' if len(ids) == 1 else 'ies'} left in status {status} {where}"
+        )
+        self._error = exc
+        raise exc
+
+    def _count_failed_entries(self, user_id: str) -> None:
+        """Book the failed entries a call that just failed left behind.
+
+        Best effort: the failing call's own error is what the family
+        reports, so a status read that fails here is not raised.
+        """
+
+        try:
+            ids = self._client.buffer_ids(user_id, "failed")
+        except Exception:
+            return
+        if ids:
+            with self._stats_lock:
+                self._stats.buffer_failed_batches += len(ids)
+
     def ingest_rounds(self, segments: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """Insert the stage's records in order, then flush the buffer.
 
         The return is the stage barrier: every insert (and any buffer
         processing it triggered) and the final ``flush(sync=True)`` have
-        finished, and the route's memory spend is settled.
+        finished, the buffer holds no ``failed`` or ``processing`` entry,
+        and the route's memory spend is settled.
         """
 
         self.prepare()
@@ -861,19 +944,30 @@ class MemobaseBackend:
                         json.dumps(messages, ensure_ascii=False)
                     )
                 round_id = str(record.get("round_id") or "")
-                self._call(
-                    "insert",
-                    self.config.insert_max_retries,
-                    lambda: self._client.insert(user_id, messages),
-                    f"insert of record {round_id}",
-                )
+                try:
+                    self._call(
+                        "insert",
+                        self.config.insert_max_retries,
+                        lambda: self._client.insert(user_id, messages),
+                        f"insert of record {round_id}",
+                    )
+                except MemoryBackendError:
+                    self._count_failed_entries(user_id)
+                    raise
                 with self._stats_lock:
                     self._stats.inserts += 1
                 submitted += 1
+                self._check_buffer(user_id, "failed", f"after record {round_id}")
             # The memory's own processing pass before the probe.
             with self._stats_lock:
                 self._stats.flush_calls += 1
-            self._call("flush", 0, lambda: self._client.flush(user_id), "flush")
+            try:
+                self._call("flush", 0, lambda: self._client.flush(user_id), "flush")
+            except MemoryBackendError:
+                self._count_failed_entries(user_id)
+                raise
+            self._check_buffer(user_id, "failed", "after the stage flush")
+            self._check_buffer(user_id, "processing", "after the stage flush")
         finally:
             self._settle_proxy(stage_inserts=submitted)
         return {"records_submitted": submitted}
@@ -926,7 +1020,7 @@ class MemobaseBackend:
                 s.insert_duration_ms_max = max(s.insert_duration_ms_max, duration)
             elif kind == "flush":
                 s.flush_duration_ms_max = max(s.flush_duration_ms_max, duration)
-            else:
+            elif kind == "context":
                 s.context_duration_ms_max = max(s.context_duration_ms_max, duration)
 
     # -- recall ----------------------------------------------------------------
@@ -935,10 +1029,18 @@ class MemobaseBackend:
         self.prepare()
         assert self.user_id is not None
         user_id = self.user_id
-        # Default path: no chats (README and OpenAI patch); the query is
-        # not sent, as for a user who installs Memobase as shipped.
-        del query
-        chats: list[dict[str, str]] = []
+        # The probe's retrieval query is the one chat message of the
+        # context call. The server then searches events by it (context-
+        # aware mode, documented in its chats_str parameter) instead of
+        # returning the newest gists by insertion time.
+        query_text = str(query or "").strip()
+        if not query_text:
+            exc = MemoryBackendError(
+                f"memobase family {self.scenario_id}: recall needs a non-empty query"
+            )
+            self._error = exc
+            raise exc
+        chats: list[dict[str, str]] = [{"role": "user", "content": query_text}]
         max_token_size = (
             MEMOBASE_CONTEXT_MAX_TOKEN_SIZE
             if self.budget_tokens is None
@@ -946,14 +1048,19 @@ class MemobaseBackend:
         )
         with self._stats_lock:
             self._stats.context_calls += 1
-        raw = self._call(
-            "context",
-            self.config.context_max_retries,
-            lambda: self._client.context(
-                user_id, max_token_size=max_token_size, chats=chats
-            ),
-            "context",
-        )
+        try:
+            raw = self._call(
+                "context",
+                self.config.context_max_retries,
+                lambda: self._client.context(
+                    user_id, max_token_size=max_token_size, chats=chats
+                ),
+                "context",
+            )
+        finally:
+            # The query is embedded by the server through the metering
+            # route, like any memory call: book that spend now.
+            self._settle_proxy(stage_inserts=0)
         raw_text = str(raw or "").strip()
         text, tokens, clipped, dropped = fit_context(raw_text, self.budget_tokens)
         if clipped:

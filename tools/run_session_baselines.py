@@ -1244,8 +1244,9 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "render_deviation": MEMOBASE_RENDER_DEVIATION,
             "integration": (
                 "self-hosted Memobase server + official Python SDK: "
-                "insert(ChatBlob, sync=True) -> flush(sync=True) -> "
-                "context(max_token_size)"
+                "insert(ChatBlob, sync=True) -> buffer check (no failed entry) "
+                "-> flush(sync=True) -> buffer check (no failed or processing "
+                "entry) -> context(max_token_size, chats=[probe query])"
             ),
             "server_version": MEMOBASE_SERVER_VERSION,
             "image": resolved_memobase.image.ref,
@@ -1263,9 +1264,40 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "LLM/embedding endpoints, model names and embedding_dim",
             "context_params": {
                 "max_token_size": MEMOBASE_CONTEXT_MAX_TOKEN_SIZE,
-                "chats": None,
+                "chats": "one user message: the probe's retrieval query",
                 **MEMOBASE_CONTEXT_DEFAULTS,
             },
+            "context_mode": {
+                "mode": "context-aware event search (chats = the retrieval query)",
+                "reason": "without chats the server returns the newest event gists "
+                "by insertion time within the 400-token event budget, so the "
+                "earliest events of a corpus never reach the probe; the server's "
+                "own chats_str description: 'pass the recent chats to enable "
+                "context search'",
+            },
+            "retry_policy": {
+                "insert": "never: the server is not idempotent, a repeated insert "
+                "stores its blob twice (the SDK does not retry either)",
+                "flush": "never",
+                "buffer_status": "never; a status that cannot be read fails the "
+                "family",
+                "context": "retried on transient infrastructure failures "
+                "(context_max_retries); a read that changes no data",
+            },
+            "deviations": [
+                {
+                    "item": "SDK HTTP timeout = limits.request_timeout_s (900 s)",
+                    "vendor_default": "60 s (memobase/core/entry.py)",
+                    "reason": "insert(sync=True) and flush(sync=True) run the LLM "
+                    "extraction inside the request and can exceed 60 s",
+                },
+                {
+                    "item": "context GET retried on transient infrastructure failures",
+                    "vendor_default": "not retried (SDK)",
+                    "reason": "a read that fails for infrastructure reasons is not a "
+                    "memory result; the retry changes no data",
+                },
+            ],
             "llm_model": resolved_memobase.llm_model,
             "embedding_model": resolved_memobase.embedding_model,
             "embedding_dimensions": resolved_memobase.embedding_dimensions,
@@ -8183,8 +8215,9 @@ def _aggregate_memobase_stats(
 
     return {
         "inserts": total("inserts"),
-        "retried_inserts": total("retried_inserts"),
         "flush_calls": total("flush_calls"),
+        "buffer_failed_batches": total("buffer_failed_batches"),
+        "buffer_processing_left": total("buffer_processing_left"),
         "context_calls": total("context_calls"),
         "retried_context_calls": total("retried_context_calls"),
         "context_clipped": total("context_clipped"),

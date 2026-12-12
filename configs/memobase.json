@@ -42,7 +42,7 @@
     "max_rounds_per_run": 4000,
     "startup_timeout_s": 180,
     "request_timeout_s": 900,
-    "insert_max_retries": 2,
+    "insert_max_retries": 0,
     "context_max_retries": 2
   }
 }

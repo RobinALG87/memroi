@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import threading
 from pathlib import Path
@@ -65,7 +66,14 @@ class FakeClient:
         self.flush_errors: list[BaseException | None] = []
         self.context_text = "# Memory\n- user likes tea"
         self.on_flush = None
+        self.on_context = None
         self.closed = False
+        # The server's chat buffer by status (entry ids); every status read
+        # is logged in buffer_reads, even a read that fails.
+        self.buffer_status: dict[str, list[str]] = {"failed": [], "processing": []}
+        self.buffer_errors: list[BaseException | None] = []
+        self.buffer_reads: list[tuple[str, str]] = []
+        self.insert_attempts = 0
 
     def add_user(self) -> str:
         uid = f"u{len(self.state['users'])}"
@@ -74,6 +82,7 @@ class FakeClient:
         return uid
 
     def insert(self, user_id, messages):
+        self.insert_attempts += 1
         if self.insert_errors:
             err = self.insert_errors.pop(0)
             if err is not None:
@@ -90,12 +99,22 @@ class FakeClient:
         if self.on_flush is not None:
             self.on_flush()
 
+    def buffer_ids(self, user_id, status):
+        self.buffer_reads.append((user_id, status))
+        if self.buffer_errors:
+            err = self.buffer_errors.pop(0)
+            if err is not None:
+                raise err
+        return list(self.buffer_status.get(status, []))
+
     def context(self, user_id, *, max_token_size, chats):
         if self.context_errors:
             err = self.context_errors.pop(0)
             if err is not None:
                 raise err
         self.calls.append(("context", user_id, max_token_size, list(chats)))
+        if self.on_context is not None:
+            self.on_context()
         return self.context_text
 
     def close(self):
@@ -126,6 +145,11 @@ class FakeProxy:
             self.counters["llm_prompt_tokens"] += 100 * calls
             self.counters["llm_completion_tokens"] += 10 * calls
             self.counters["llm_cost_usd"] += cost
+
+    def embed(self, calls: int = 1, tokens: int = 50) -> None:
+        with self.lock:
+            self.counters["embedding_calls"] += calls
+            self.counters["embedding_tokens"] += tokens
 
     def start(self) -> None:
         self.started = True
@@ -179,6 +203,9 @@ def test_shipped_config_validates_and_inherits_run_settings():
     assert cfg.sdk_version == mbb.MEMOBASE_SDK_PIN
     assert cfg.embedding_dimensions == 2048
     assert cfg.reasoning_effort is None
+    # Inserts are never retried (the server is not idempotent); context
+    # reads keep their retries.
+    assert cfg.insert_max_retries == 0 and cfg.context_max_retries == 2
 
 
 @pytest.mark.parametrize(
@@ -190,7 +217,8 @@ def test_shipped_config_validates_and_inherits_run_settings():
         (lambda r: r["sdk"].update(wheel_sha256="nope"), "wheel_sha256"),
         (lambda r: r["llm"].update(api_key_env=None), "api_key_env"),
         (lambda r: r["embedding"].update(model="<model>"), "placeholder"),
-        (lambda r: r["limits"].update(insert_max_retries=-1), "non-negative"),
+        (lambda r: r["limits"].update(insert_max_retries=2), "must be 0"),
+        (lambda r: r["limits"].update(context_max_retries=-1), "non-negative"),
         (lambda r: r.update(schema_version=2), "schema_version"),
     ],
 )
@@ -306,18 +334,35 @@ def test_ingest_inserts_each_record_in_order_then_flushes_once():
     assert guard.calls == 2
 
 
-def test_recall_asks_context_with_the_shared_budget_and_no_chats():
-    # Default user path (README u.context(...) and the OpenAI patch):
-    # no chats, so the probe goal is not sent.
+def test_recall_asks_context_with_the_shared_budget_and_the_query_as_chat():
+    # The probe's query is the one chat message: the server then searches
+    # events by it instead of returning the newest gists by insertion time.
     backend, client = make_backend(budget_tokens=4096)
     memory = backend.recall("Update the deploy script")
     call = client.calls[-1]
     assert call[0] == "context"
     assert call[2] == 4096
-    assert call[3] == []
+    assert call[3] == [{"role": "user", "content": "Update the deploy script"}]
     assert memory.text == client.context_text
     assert memory.item_count == 1 and memory.tokens == sab.token_count(memory.text)
     assert memory.diagnostics["clipped_to_budget"] is False
+    assert memory.diagnostics["context_chats"] == 1
+
+
+def test_recall_refuses_an_empty_query_instead_of_dropping_the_chat():
+    backend, client = make_backend()
+    with pytest.raises(MemoryBackendError, match="non-empty query"):
+        backend.recall("   ")
+    assert not [c for c in client.calls if c[0] == "context"]
+
+
+def test_recall_books_the_query_embedding_spend_at_once():
+    proxy = FakeProxy()
+    client = FakeClient()
+    client.on_context = lambda: proxy.embed(1)
+    backend, _ = make_backend(client, proxy_snapshot=proxy.snapshot)
+    backend.recall("find the deploy notes")
+    assert backend.stats()["embedding_calls"] == 1
 
 
 def test_recall_clips_an_over_budget_prompt_and_counts_it():
@@ -338,16 +383,93 @@ def test_empty_context_injects_nothing():
     assert memory.text == "" and memory.tokens == 0 and memory.item_count == 0
 
 
-def test_transient_insert_errors_retry_then_permanent_errors_raise():
+def test_insert_errors_are_never_retried_and_carry_the_server_text():
+    # A retried insert stores its blob twice (the server is not idempotent),
+    # so even a transient error ends the family, with the server's text.
     client = FakeClient()
-    client.insert_errors = [RuntimeError("503 Service Unavailable"), None]
+    client.insert_errors = [RuntimeError("503 Service Unavailable")]
     backend, _ = make_backend(client)
-    backend.ingest_rounds([record("r1", msg("user", "a"))])
-    assert backend.stats()["retried_inserts"] == 1
-    client.insert_errors = [ValueError("schema mismatch")]
-    with pytest.raises(MemoryBackendError, match="insert of record r2"):
-        backend.ingest_rounds([record("r2", msg("user", "b"))])
-    assert "schema mismatch" in backend.stats()["error"]
+    with pytest.raises(MemoryBackendError, match="insert of record r1"):
+        backend.ingest_rounds([record("r1", msg("user", "a"))])
+    assert client.insert_attempts == 1
+    assert "503 Service Unavailable" in backend.stats()["error"]
+    assert backend.stats()["inserts"] == 0
+    assert "retried_inserts" not in backend.stats()
+
+
+def test_insert_error_that_left_failed_entries_counts_them():
+    client = FakeClient()
+    client.insert_errors = [RuntimeError("CODE 500; ERROR llm timeout")]
+    client.buffer_status["failed"] = ["b1", "b2"]
+    backend, _ = make_backend(client)
+    with pytest.raises(MemoryBackendError, match="llm timeout"):
+        backend.ingest_rounds([record("r1", msg("user", "a"))])
+    assert backend.stats()["buffer_failed_batches"] == 2
+
+
+def test_flush_error_that_left_failed_entries_counts_them():
+    client = FakeClient()
+
+    def failing_flush(user_id):
+        client.buffer_status["failed"] = ["b1"]
+        raise RuntimeError("CODE 500; ERROR extraction failed")
+
+    client.flush = failing_flush
+    backend, _ = make_backend(client)
+    with pytest.raises(MemoryBackendError, match="extraction failed"):
+        backend.ingest_rounds([record("r1", msg("user", "a"))])
+    assert backend.stats()["buffer_failed_batches"] == 1
+
+
+def test_failed_buffer_entry_after_an_insert_fails_the_family_and_is_counted():
+    # The server never reprocesses a failed entry: its messages would be
+    # lost while every insert looked fine. The family stops at once.
+    client = FakeClient()
+    client.buffer_status["failed"] = ["b1"]
+    backend, _ = make_backend(client)
+    with pytest.raises(
+        MemoryBackendError, match="1 buffer entry left in status failed"
+    ):
+        backend.ingest_rounds(
+            [record("r1", msg("user", "a")), record("r2", msg("user", "b"))]
+        )
+    assert backend.stats()["buffer_failed_batches"] == 1
+    assert client.insert_attempts == 1
+    assert not [c for c in client.calls if c[0] == "flush"]
+
+
+def test_processing_entries_left_by_the_stage_flush_fail_the_family():
+    client = FakeClient()
+
+    def stuck_in_processing():
+        client.buffer_status["processing"] = ["p1", "p2"]
+
+    client.on_flush = stuck_in_processing
+    backend, _ = make_backend(client)
+    with pytest.raises(
+        MemoryBackendError, match="2 buffer entries left in status processing"
+    ):
+        backend.ingest_rounds([record("r1", msg("user", "a"))])
+    assert backend.stats()["buffer_processing_left"] == 2
+
+
+def test_buffer_is_checked_after_every_insert_and_after_the_flush():
+    backend, client = make_backend()
+    backend.ingest_rounds(
+        [record("r1", msg("user", "a")), record("r2", msg("user", "b"))]
+    )
+    statuses = [status for _uid, status in client.buffer_reads]
+    assert statuses == ["failed", "failed", "failed", "processing"]
+    assert backend.stats()["buffer_failed_batches"] == 0
+
+
+def test_buffer_status_that_cannot_be_read_fails_without_a_retry():
+    client = FakeClient()
+    client.buffer_errors = [RuntimeError("503 Service Unavailable")]
+    backend, _ = make_backend(client)
+    with pytest.raises(MemoryBackendError, match="buffer failed check after record r1"):
+        backend.ingest_rounds([record("r1", msg("user", "a"))])
+    assert len(client.buffer_reads) == 1
 
 
 def test_flush_failure_raises_and_still_settles():
@@ -437,6 +559,8 @@ class RecordingDocker:
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
         self.env_snapshots: dict[str, str] = {}
+        # Real file modes of the bind-mounted sources, read while they exist.
+        self.mount_modes: dict[str, str] = {}
 
     def __call__(self, argv):
         argv = [str(a) for a in argv]
@@ -445,6 +569,9 @@ class RecordingDocker:
             path = argv[argv.index("--env-file") + 1]
             self.env_snapshots[path] = Path(path).read_text(encoding="utf-8")
             self.env_snapshots[path + ":mode"] = oct(os.stat(path).st_mode & 0o777)
+        if "-v" in argv:
+            source = argv[argv.index("-v") + 1].split(":", 1)[0]
+            self.mount_modes[source] = oct(os.stat(source).st_mode & 0o777)
         if argv[:2] == ["docker", "exec"] and "redis-cli" in argv:
             return 0, "PONG\n", ""
         if argv[:2] == ["docker", "exec"] and any(
@@ -513,6 +640,10 @@ def test_server_starts_the_upstream_stack_locally_and_cleans_up(tmp_path, monkey
     redis_run = runs[1]
     assert any(a.endswith(":/run/memroi/redis.conf:ro") for a in redis_run)
     assert redis_run[redis_run.index("redis-server") + 1] == "/run/memroi/redis.conf"
+    # The mounted redis.conf is 0644 (redis runs as uid 999, not the owner);
+    # redis publishes no port on any host interface.
+    assert list(docker.mount_modes.values()) == ["0o644"]
+    assert not any(a in {"-p", "-P", "--publish", "--publish-all"} for a in redis_run)
     assert server.project_url.startswith("http://127.0.0.1:")
     assert preflight[0]["dimensions"] == 2048
     assert preflight[0]["encoding_format"] == "float"
@@ -548,6 +679,9 @@ def test_server_starts_the_upstream_stack_locally_and_cleans_up(tmp_path, monkey
     proxy = server.proxy
     assert proxy.kwargs["llm_api_key"] == "real-upstream-key"
     assert proxy.kwargs["upstream_llm_base_url"] == "http://upstream.test/v1"
+    # The vendor's embedding client waits 600 s; the route is not stricter.
+    timeout = proxy.kwargs["request_timeout_s"]
+    assert timeout == mbs.MEMOBASE_PROXY_REQUEST_TIMEOUT_S == 600.0
     assert proxy.started is True
     server.close()
     removed = [c[-1] for c in docker.calls if c[:3] == ["docker", "rm", "-f"]]
@@ -570,6 +704,45 @@ def test_secret_file_write_is_atomic_0600_and_refuses_overwrite(tmp_path, monkey
     with pytest.raises(sab.SessionActionError, match="cannot write secret file"):
         server._write_secret_file("mb-x-t0k3n.conf", "requirepass other\n")
     assert path.read_text(encoding="utf-8") == "requirepass abc\n"
+    server.close()
+
+
+def test_redis_conf_is_0644_inside_a_0700_directory_we_own(tmp_path, monkeypatch):
+    # Real file modes on tmp_path (no fake docker involved). The directory
+    # exists with a loose mode, as a leftover from an earlier run might.
+    server, _docker, _ = make_server(tmp_path, monkeypatch)
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    os.chmod(workdir, 0o755)
+    path = server._write_redis_conf()
+    assert path.parent == workdir
+    assert oct(stat.S_IMODE(os.stat(path).st_mode)) == "0o644"
+    assert oct(stat.S_IMODE(os.stat(workdir).st_mode)) == "0o700"
+    assert os.stat(workdir).st_uid == os.geteuid()
+    assert os.stat(path).st_uid == os.geteuid()
+    assert "requirepass " in path.read_text(encoding="utf-8")
+    server.close()
+    assert not path.exists()
+
+
+def test_env_files_stay_0600_in_the_private_directory(tmp_path, monkeypatch):
+    server, _docker, _ = make_server(tmp_path, monkeypatch)
+    path = server._write_env_file("mb-api-t0k3n.env", {"ACCESS_TOKEN": "x"})
+    assert oct(stat.S_IMODE(os.stat(path).st_mode)) == "0o600"
+    assert oct(stat.S_IMODE(os.stat(path.parent).st_mode)) == "0o700"
+    server.close()
+
+
+def test_secrets_are_refused_in_a_work_directory_owned_by_another_user(
+    tmp_path, monkeypatch
+):
+    # Ownership of a directory cannot be changed without root, so the
+    # comparison is exercised with a different effective uid.
+    server, _docker, _ = make_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(mbs, "_current_uid", lambda: os.geteuid() + 1)
+    with pytest.raises(sab.SessionActionError, match="owned by uid"):
+        server._write_redis_conf()
+    assert not list((tmp_path / "work").glob("mb-*"))
     server.close()
 
 
@@ -628,6 +801,8 @@ def test_sdk_client_speaks_the_documented_endpoints(monkeypatch):
             data = {"id": "b1", "chat_results": []}
         elif "/users/context/" in path:
             data = {"context": "<memory>ctx</memory>"}
+        elif "/users/buffer/capacity/" in path:
+            data = {"ids": ["buf-1", "buf-2"]}
         else:
             data = None
         return httpx.Response(200, json={"data": data, "errno": 0, "errmsg": ""})
@@ -661,6 +836,11 @@ def test_sdk_client_speaks_the_documented_endpoints(monkeypatch):
     assert set(context.url.params) == {"max_token_size", "chats_str"}
     client.context(uid, max_token_size=4096, chats=[])
     assert set(requests[4].url.params) == {"max_token_size"}
+    assert client.buffer_ids(uid, "failed") == ["buf-1", "buf-2"]
+    buffer = requests[5]
+    assert buffer.method == "GET"
+    assert buffer.url.path.endswith(f"/users/buffer/capacity/{uid}/chat")
+    assert buffer.url.params["status"] == "failed"
     assert all(r.headers["authorization"] == "Bearer root-token" for r in requests)
 
 
@@ -787,11 +967,19 @@ def test_runner_family_path_ingests_once_and_probes_only_read(tmp_path):
     contexts = [c for c in calls if c[0] == "context"]
     assert len(contexts) == len(jobs)
     assert all(c[2] == mbb.MEMOBASE_CONTEXT_MAX_TOKEN_SIZE for c in contexts)
+    # the probe's retrieval query is the one chat message of each context
+    assert all(
+        len(c[3]) == 1 and c[3][0]["role"] == "user" and c[3][0]["content"].strip()
+        for c in contexts
+    )
     # every inserted message carries the real message time
     inserted = [m for c in calls if c[0] == "insert" for m in c[2]]
     assert inserted and all("created_at" in m for m in inserted)
     extraction = bundle["metrics"]["memory_extraction"]
     assert extraction["inserts"] == expected
+    assert extraction["buffer_failed_batches"] == 0
+    assert extraction["buffer_processing_left"] == 0
+    assert "retried_inserts" not in extraction
     assert extraction["status"] == "metered_proxy"
     assert extraction["metering_complete"] is True
     assert extraction["extraction_calls"] == 2 * len(jobs)
@@ -841,6 +1029,15 @@ def test_scenario_config_loads_the_memobase_template():
     assert cfg.llm_model == config["model"]
     block = config["memobase"]
     assert block["context_params"]["max_token_size"] == mbb.MEMOBASE_CONTEXT_MAX_TOKEN_SIZE == 1000
+    # The manifest records the context mode, the retry policy and every
+    # deviation from the vendor default, each with its reason.
+    assert block["context_params"]["chats"].startswith("one user message")
+    assert block["context_mode"]["mode"].startswith("context-aware")
+    assert "without chats" in block["context_mode"]["reason"]
+    assert block["retry_policy"]["insert"].startswith("never")
+    assert block["retry_policy"]["flush"] == "never"
+    assert all(d["item"] and d["reason"] for d in block["deviations"])
+    assert {d["item"].split()[0] for d in block["deviations"]} == {"SDK", "context"}
     # No unconditional timestamp claim at load time: the factual counts
     # are recorded when the family plan is frozen (_update_..._families).
     assert "timestamps_passed" not in block
@@ -858,5 +1055,19 @@ def test_recall_without_benchmark_cap_asks_memobase_default_and_keeps_text():
     memory = backend.recall("anything")
     call = client.calls[-1]
     assert call[0] == "context" and call[2] == mbb.MEMOBASE_CONTEXT_MAX_TOKEN_SIZE
+    assert call[3] == [{"role": "user", "content": "anything"}]
     assert memory.text == client.context_text.strip()
     assert memory.diagnostics["clipped_to_budget"] is False
+
+
+def test_aggregate_books_buffer_counters_and_no_insert_retry_counter():
+    rows = [
+        {"buffer_failed_batches": 2, "buffer_processing_left": 1, "inserts": 4},
+        {"buffer_failed_batches": 1, "retried_context_calls": 3},
+    ]
+    metrics = runner._aggregate_memobase_stats({"_memobase_config": resolved()}, rows)
+    assert metrics["buffer_failed_batches"] == 3
+    assert metrics["buffer_processing_left"] == 1
+    assert metrics["retried_context_calls"] == 3
+    assert metrics["inserts"] == 4
+    assert "retried_inserts" not in metrics

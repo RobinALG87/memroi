@@ -19,11 +19,24 @@ embeddings) goes through the run's ``GatewayProxy`` on the
 ``memobase`` route, or an owned ``MeteringProxy`` listener in
 autonomous use: the container gets the route URL and the proxy's dummy
 client key; real upstream credentials never leave the host process.
-The root ``ACCESS_TOKEN``, the database and the redis passwords are
-generated per run, written only to ``0600`` files (env files, plus a
-read-only mounted ``redis.conf`` for redis — its password never appears
-in the long-lived ``redis-server`` argv) in the run's work directory
-and deleted on close.
+The root ``ACCESS_TOKEN``, the database password and the redis password
+are generated per run and written into the run's work directory, which
+is created ``0700`` and must be owned by the harness user (a directory
+owned by anyone else is refused). Every secret file is deleted on
+close. The env files (``--env-file``) are ``0600``. The redis
+``redis.conf`` (it holds ``requirepass``) is ``0644`` inside that
+``0700`` directory: the redis image's entrypoint drops root to uid 999,
+and redis reads the file through its read-only bind mount. The redis
+password is not in any argv the harness runs, nor in the long-lived
+``redis-server`` argv. It is not hidden from the docker daemon, though:
+``--env-file`` puts ``DATABASE_URL`` (with the database password),
+``REDIS_URL`` (with the redis password), ``ACCESS_TOKEN`` and
+``POSTGRES_PASSWORD`` into the ``api`` and ``db`` containers'
+configuration, which ``docker inspect`` prints to anyone who can use
+the docker daemon while those containers exist. The redis container
+publishes no port (no ``-p``/``-P``), so nothing is bound on a host
+interface; other containers reach it on the run's private network, and
+it requires the password.
 """
 
 from __future__ import annotations
@@ -33,6 +46,7 @@ import os
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import time
 import urllib.error
@@ -57,13 +71,17 @@ _DEFAULT_RATES: dict[str, float] = {
     "output": 0.35,
 }
 
-# Memobase's own LLM client uses timeout=120 per completion; the proxy
-# bound is a little above it so the server, not the proxy, times out.
-MEMOBASE_PROXY_REQUEST_TIMEOUT_S = 180.0
+# The route bound is the vendor's embedding timeout. Its embedding client
+# (llms/embeddings/utils.py) is an AsyncOpenAI with the openai SDK default
+# of 600 s; its LLM client waits 120 s per attempt (llms/openai_model_llm.py).
+# A proxy stricter than the product would cut calls the product completes
+# (CHANGELOG: a proxy must not be stricter than the product it stands in for).
+MEMOBASE_PROXY_REQUEST_TIMEOUT_S = 600.0
 _DB_USER = "memobase"
 _DB_NAME = "memobase"
-# The redis password lives in this read-only mounted config file, never
-# in the redis-server argv (visible in host `ps` / `docker inspect`).
+# The redis password lives in this read-only mounted config file, not in
+# the redis-server argv. It still reaches the api container through
+# REDIS_URL (see the module docstring).
 _REDIS_CONF_CONTAINER_PATH = "/run/memroi/redis.conf"
 
 
@@ -77,6 +95,12 @@ def _subprocess_docker_runner(argv: Sequence[str]) -> tuple[int, str, str]:
         check=False,
     )
     return completed.returncode, completed.stdout or "", completed.stderr or ""
+
+
+def _current_uid() -> int:
+    """The uid that owns the files this process creates (tests patch it)."""
+
+    return os.geteuid()
 
 
 def _free_port() -> int:
@@ -201,22 +225,49 @@ class MemobaseServer:
             )
         return stdout
 
-    def _write_secret_file(self, name: str, content: str) -> Path:
-        """Create a ``0600`` secret file atomically; any failure is loud.
+    def _private_workdir(self) -> None:
+        """Create the run's work directory ``0700`` and owned by this user.
 
-        ``O_CREAT|O_EXCL`` plus an ``fchmod`` on the open descriptor
-        means the file is never world-readable, even briefly, and a
-        pre-existing path (stale secret from an earlier run) fails the
-        start instead of being silently overwritten with new secrets.
+        ``mkdir(exist_ok=True)`` leaves an existing directory's mode and
+        owner alone, so both are checked here: a directory owned by
+        someone else is refused loudly (nothing is written into it), and
+        a directory of ours is set to ``0700``.
         """
 
-        self.workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            status = os.stat(self.workdir)
+            if status.st_uid != _current_uid():
+                raise SessionActionError(
+                    f"memobase server: work directory {self.workdir} is owned by "
+                    f"uid {status.st_uid}, not by this process; refusing to write "
+                    "secrets into it"
+                )
+            if stat.S_IMODE(status.st_mode) != 0o700:
+                os.chmod(self.workdir, 0o700)
+        except OSError as exc:
+            raise SessionActionError(
+                f"memobase server: cannot prepare work directory {self.workdir}: {exc}"
+            ) from exc
+
+    def _write_secret_file(self, name: str, content: str, *, mode: int = 0o600) -> Path:
+        """Create a secret file atomically with ``mode``; any failure is loud.
+
+        ``O_CREAT|O_EXCL`` plus an ``fchmod`` on the open descriptor
+        means the file never has a looser mode, even briefly, and a
+        pre-existing path (stale secret from an earlier run) fails the
+        start instead of being silently overwritten with new secrets.
+        Env files are ``0600``; the redis config is ``0644`` on purpose
+        (see ``_write_redis_conf``).
+        """
+
+        self._private_workdir()
         path = self.workdir / name
         self._env_files.append(path)
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
             try:
-                os.fchmod(fd, 0o600)
+                os.fchmod(fd, mode)
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
                     fd = -1
                     handle.write(content)
@@ -244,8 +295,14 @@ class MemobaseServer:
         )
 
     def _write_redis_conf(self) -> Path:
+        # 0644 on purpose: the redis container reads this file as uid 999
+        # (the image entrypoint drops root), which is neither its owner nor
+        # in its group. Host users other than the owner cannot enter the
+        # 0700 work directory, so the file is not exposed on the host.
         return self._write_secret_file(
-            f"mb-redis-{self._safe_token(self.run_token)}.conf", self._redis_conf()
+            f"mb-redis-{self._safe_token(self.run_token)}.conf",
+            self._redis_conf(),
+            mode=0o644,
         )
 
     # -- lifecycle -------------------------------------------------------------
