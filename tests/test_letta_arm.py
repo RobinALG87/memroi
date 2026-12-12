@@ -8,6 +8,8 @@ server seam that "dreams" by committing memory files.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import subprocess
 import sys
@@ -35,6 +37,8 @@ from tools import run_session_baselines as runner
 LETTA_JSON = ROOT / "configs" / "letta.json"
 RUN_URL = "https://api.meta.ai/v1"
 RUN_MODEL = "muse-ember-1.1"
+# The real verifier; the autouse fixture below stubs the module attribute.
+REAL_VERIFY_TRAJECTORY = lb.verify_trajectory_wheel
 
 
 def _raw() -> dict:
@@ -43,6 +47,15 @@ def _raw() -> dict:
 
 def _resolved() -> lb.ResolvedLettaConfig:
     return lb.validate_letta_config(_raw(), run_base_url=RUN_URL, run_model=RUN_MODEL)
+
+
+@pytest.fixture(autouse=True)
+def _trajectory_pin_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The shipped config reads LETTA_TRAJECTORY_DIR. The wheel is checked when
+    # a family starts, so the offline tests stub that check; the verifier tests
+    # below call the real one.
+    monkeypatch.setenv("LETTA_TRAJECTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(lb, "verify_trajectory_wheel", lambda cfg: tmp_path / "site")
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +88,12 @@ def test_shipped_config_resolves_and_inherits_run_model() -> None:
         (lambda raw: raw["limits"].update(dream_timeout_s=0), "dream_timeout_s"),
         (lambda raw: raw["llm"].update(api_key_env=None, api_key_token_file=None), "credential"),
         (lambda raw: raw["letta_code"].update(dream_prompt_file="../../etc/passwd"), "escapes"),
+        (lambda raw: raw.pop("trajectory"), "trajectory must be an object"),
+        (lambda raw: raw["trajectory"].update(extra=1), "unknown keys"),
+        (lambda raw: raw["trajectory"].update(wheel_sha256="ABC"), "wheel_sha256"),
+        (lambda raw: raw["trajectory"].update(source="http://pypi.org/x"), "https"),
+        (lambda raw: raw["trajectory"].update(dir="relative/dir"), "absolute"),
+        (lambda raw: raw["trajectory"].update(version=""), "trajectory.version"),
     ],
 )
 def test_config_rejects_bad_templates(mutate, message) -> None:
@@ -87,6 +106,71 @@ def test_config_rejects_bad_templates(mutate, message) -> None:
 def test_config_requires_run_model_when_null() -> None:
     with pytest.raises(SessionActionError, match="llm.model"):
         lb.validate_letta_config(_raw(), run_base_url=RUN_URL, run_model=None)
+
+
+def test_trajectory_pin_resolves_from_env(tmp_path: Path) -> None:
+    cfg = _resolved()
+    assert cfg.trajectory_package == "agent-trajectory"
+    assert cfg.trajectory_version == "0.5.0"
+    assert cfg.trajectory_wheel_sha256 == (
+        "8f2157954731f07b9156d05b63ba21a494c6110ee841d2afa5893f10036aa194"
+    )
+    assert cfg.trajectory_source == "https://pypi.org/project/agent-trajectory/0.5.0/"
+    assert cfg.trajectory_dir == str(tmp_path)
+    assert cfg.redacted_dict()["trajectory"]["wheel_sha256"] == cfg.trajectory_wheel_sha256
+
+
+def test_trajectory_dir_env_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LETTA_TRAJECTORY_DIR")
+    with pytest.raises(SessionActionError, match="LETTA_TRAJECTORY_DIR"):
+        _resolved()
+
+
+def test_trajectory_wheel_missing_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(MemoryBackendError, match="wheel is missing"):
+        REAL_VERIFY_TRAJECTORY(_resolved())
+
+
+def test_trajectory_wheel_sha_mismatch_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "agent_trajectory-0.5.0-py3-none-any.whl").write_bytes(b"altered wheel")
+    (tmp_path / "site").mkdir()
+    with pytest.raises(MemoryBackendError, match="sha256 mismatch"):
+        REAL_VERIFY_TRAJECTORY(_resolved())
+
+
+def test_trajectory_wheel_and_site_pass_when_pinned(tmp_path: Path) -> None:
+    payload = b"pinned wheel bytes for this test"
+    (tmp_path / "agent_trajectory-0.5.0-py3-none-any.whl").write_bytes(payload)
+    (tmp_path / "site").mkdir()
+    cfg = dataclasses.replace(
+        _resolved(), trajectory_wheel_sha256=hashlib.sha256(payload).hexdigest()
+    )
+    assert REAL_VERIFY_TRAJECTORY(cfg) == tmp_path / "site"
+
+
+def test_trajectory_site_directory_must_exist(tmp_path: Path) -> None:
+    payload = b"pinned wheel bytes for this test"
+    (tmp_path / "agent_trajectory-0.5.0-py3-none-any.whl").write_bytes(payload)
+    cfg = dataclasses.replace(
+        _resolved(), trajectory_wheel_sha256=hashlib.sha256(payload).hexdigest()
+    )
+    with pytest.raises(MemoryBackendError, match="site directory is missing"):
+        REAL_VERIFY_TRAJECTORY(cfg)
+
+
+def test_family_refuses_to_start_on_a_bad_trajectory_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lb, "verify_trajectory_wheel", REAL_VERIFY_TRAJECTORY)
+    server = FakeLettaServer()
+    backend = lb.LettaBackend(
+        _resolved(), scenario_id="scn/1", workdir=tmp_path / "work", budget_tokens=4096,
+        server=server, run_token="tok",
+    )
+    with pytest.raises(MemoryBackendError, match="wheel is missing"):
+        backend.prepare()
+    assert server.connected == []
+    assert not (tmp_path / "work").exists()
 
 
 def test_prompt_sha_mismatch_is_refused(tmp_path: Path) -> None:

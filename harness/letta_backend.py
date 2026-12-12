@@ -41,6 +41,12 @@ rather than retrieved. Deferred memory (child directories) appears only
 as its index, as in the product; the benchmark's probe agent has no
 tools to open those files.
 
+Trajectory package. ``configs/letta.json`` pins the vendor's
+agent-trajectory 0.5.0 wheel by sha256 (``trajectory`` block; the
+directory comes from ``LETTA_TRAJECTORY_DIR``). A family refuses to
+start on a missing or altered wheel, or without its unpacked ``site``
+directory (``verify_trajectory_wheel``).
+
 Accounting. All dream LLM calls go through the server module's model
 front (``harness/letta_server.py``), which relays them to the run's
 metering route and counts them per family; the arm reconciles the
@@ -92,8 +98,9 @@ LETTA_DREAM_DEVIATION = (
     "without --memfs, which 0.34.98 refuses on the local backend while "
     "the local backend enables MemFS for every new agent itself"
 )
+TRAJECTORY_SITE_DIR = "site"
 
-_TOP_KEYS = frozenset({"schema_version", "image", "letta_code", "llm", "limits"})
+_TOP_KEYS = frozenset({"schema_version", "image", "letta_code", "trajectory", "llm", "limits"})
 _IMAGE_KEYS = frozenset({"name", "tag", "digest"})
 _CODE_KEYS = frozenset(
     {
@@ -104,6 +111,7 @@ _CODE_KEYS = frozenset(
         "dream_prompt_sha256",
     }
 )
+_TRAJECTORY_KEYS = frozenset({"package", "version", "wheel_sha256", "source", "dir"})
 _LLM_KEYS = frozenset({"model", "base_url", "api_key_env", "api_key_token_file"})
 _LIMITS_KEYS = frozenset(
     {
@@ -220,6 +228,11 @@ class ResolvedLettaConfig:
     tarball_sha256: str
     dream_prompt_file: str
     dream_prompt_sha256: str
+    trajectory_package: str
+    trajectory_version: str
+    trajectory_wheel_sha256: str
+    trajectory_source: str
+    trajectory_dir: str
     llm_model: str
     llm_base_url: str
     llm_api_key_env: str | None
@@ -250,6 +263,13 @@ class ResolvedLettaConfig:
                 "tarball_sha256": self.tarball_sha256,
                 "dream_prompt_file": self.dream_prompt_file,
                 "dream_prompt_sha256": self.dream_prompt_sha256,
+            },
+            "trajectory": {
+                "package": self.trajectory_package,
+                "version": self.trajectory_version,
+                "wheel_sha256": self.trajectory_wheel_sha256,
+                "source": self.trajectory_source,
+                "dir": self.trajectory_dir,
             },
             "llm": {
                 "model": self.llm_model,
@@ -313,6 +333,18 @@ def validate_letta_config(
         code.get("dream_prompt_sha256"), "letta_code.dream_prompt_sha256"
     )
 
+    trajectory = _section(raw, "trajectory")
+    _check_keys(trajectory, _TRAJECTORY_KEYS, "trajectory")
+    traj_package = _required_string(trajectory.get("package"), "trajectory.package")
+    traj_version = _required_string(trajectory.get("version"), "trajectory.version")
+    traj_sha = _sha256_value(trajectory.get("wheel_sha256"), "trajectory.wheel_sha256")
+    traj_source = _required_string(trajectory.get("source"), "trajectory.source")
+    if not traj_source.startswith("https://"):
+        raise _fail("trajectory.source must be an https URL")
+    traj_dir = Path(_required_string(trajectory.get("dir"), "trajectory.dir"))
+    if not traj_dir.is_absolute():
+        raise _fail(f"trajectory.dir must be an absolute path: {traj_dir}")
+
     llm = _section(raw, "llm")
     _check_keys(llm, _LLM_KEYS, "llm")
     model = llm.get("model")
@@ -359,6 +391,11 @@ def validate_letta_config(
         tarball_sha256=tarball_sha,
         dream_prompt_file=str(prompt_path),
         dream_prompt_sha256=prompt_sha,
+        trajectory_package=traj_package,
+        trajectory_version=traj_version,
+        trajectory_wheel_sha256=traj_sha,
+        trajectory_source=traj_source,
+        trajectory_dir=str(traj_dir),
         llm_model=model,
         llm_base_url=base_url,
         llm_api_key_env=key_env,
@@ -381,6 +418,40 @@ def load_dream_prompt(cfg: ResolvedLettaConfig) -> str:
             f"{actual} != pinned {cfg.dream_prompt_sha256}"
         )
     return path.read_text(encoding="utf-8")
+
+
+def verify_trajectory_wheel(cfg: ResolvedLettaConfig) -> Path:
+    """Check the pinned agent-trajectory wheel; return its unpacked site directory.
+
+    Refuses with ``MemoryBackendError`` when the wheel is missing, when its
+    sha256 is not the pinned one, or when the unpacked ``site`` directory is
+    absent.
+    """
+
+    root = Path(cfg.trajectory_dir)
+    wheel = root / (
+        f"{cfg.trajectory_package.replace('-', '_')}-{cfg.trajectory_version}"
+        "-py3-none-any.whl"
+    )
+    if not wheel.is_file():
+        raise MemoryBackendError(f"letta: agent-trajectory wheel is missing: {wheel}")
+    try:
+        actual = sha256_file(wheel)
+    except OSError as exc:
+        raise MemoryBackendError(
+            f"letta: agent-trajectory wheel is not readable: {wheel}"
+        ) from exc
+    if actual != cfg.trajectory_wheel_sha256:
+        raise MemoryBackendError(
+            f"letta: agent-trajectory wheel sha256 mismatch for {wheel.name}: "
+            f"{actual} != pinned {cfg.trajectory_wheel_sha256}"
+        )
+    site = root / TRAJECTORY_SITE_DIR
+    if not site.is_dir():
+        raise MemoryBackendError(
+            f"letta: agent-trajectory site directory is missing: {site}"
+        )
+    return site
 
 
 def build_dream_argv(
@@ -916,6 +987,11 @@ class LettaBackend:
             return
         if self._prompt_text is None:
             self._prompt_text = load_dream_prompt(self.config)
+        try:
+            verify_trajectory_wheel(self.config)
+        except MemoryBackendError as exc:
+            self._error = exc
+            raise
         self.family_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:

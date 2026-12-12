@@ -12,6 +12,13 @@
     "dream_prompt_file": "harness/vendor/letta_dream_prompt_0.34.98.md",
     "dream_prompt_sha256": "191872e3811a64fadc11a8327e249c2495c11addc6a6dbab1feb8de9edfcb7f8"
   },
+  "trajectory": {
+    "package": "agent-trajectory",
+    "version": "0.5.0",
+    "wheel_sha256": "8f2157954731f07b9156d05b63ba21a494c6110ee841d2afa5893f10036aa194",
+    "source": "https://pypi.org/project/agent-trajectory/0.5.0/",
+    "dir": "${LETTA_TRAJECTORY_DIR}"
+  },
   "llm": {
     "model": null,
     "base_url": null,
