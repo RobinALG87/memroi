@@ -45,7 +45,10 @@ Trajectory package. ``configs/letta.json`` pins the vendor's
 agent-trajectory 0.5.0 wheel by sha256 (``trajectory`` block; the
 directory comes from ``LETTA_TRAJECTORY_DIR``). A family refuses to
 start on a missing or altered wheel, or without its unpacked ``site``
-directory (``verify_trajectory_wheel``).
+directory (``verify_trajectory_wheel``). Each dream container gets that
+directory read-only at ``/opt/memroi/trajectory`` with ``PYTHONPATH`` set
+to it; the connect and preflight docker calls get neither
+(``dream_read_only_mounts``).
 
 Accounting. All dream LLM calls go through the server module's model
 front (``harness/letta_server.py``), which relays them to the run's
@@ -90,6 +93,7 @@ LETTA_DREAM_HEADLESS_FLAGS: tuple[str, ...] = (
 LETTA_DREAM_DROPPED_FLAGS: tuple[str, ...] = ("--memfs",)
 LETTA_CORPUS_MOUNT = "/corpus"
 LETTA_STATE_MOUNT = "/root/.letta"
+LETTA_TRAJECTORY_MOUNT = "/opt/memroi/trajectory"
 LETTA_PROBE_READ_PATH = "core_memory_projection"
 LETTA_DREAM_DEVIATION = (
     "letta dream on the local backend: the subcommand's own expansion "
@@ -452,6 +456,12 @@ def verify_trajectory_wheel(cfg: ResolvedLettaConfig) -> Path:
             f"letta: agent-trajectory site directory is missing: {site}"
         )
     return site
+
+
+def dream_read_only_mounts(cfg: ResolvedLettaConfig) -> dict[str, str]:
+    """The dream container's read-only mounts: host site directory -> container path."""
+
+    return {str(verify_trajectory_wheel(cfg)): LETTA_TRAJECTORY_MOUNT}
 
 
 def build_dream_argv(
@@ -1067,6 +1077,7 @@ class LettaBackend:
     def _dream(self, corpus: Path) -> dict[str, Any]:
         assert self._prompt_text is not None
         argv = build_dream_argv(self._prompt_text, model_handle=self.config.model_handle)
+        mounts = dream_read_only_mounts(self.config)
         before = self.server.family_usage(self.slug)
         self._stats.dream_runs += 1
         try:
@@ -1078,6 +1089,7 @@ class LettaBackend:
                 env=self._dream_env(),
                 timeout_s=self.config.limits.dream_timeout_s,
                 name_suffix=f"d{self._checkpoint:03d}",
+                read_only_mounts=mounts,
             )
         finally:
             self._book_usage(before)
@@ -1117,8 +1129,10 @@ class LettaBackend:
         return dict(self._last_dream)
 
     def _dream_env(self) -> dict[str, str]:
-        # The two variables ``letta dream`` itself sets (0.34.98 bundle).
-        env = {"LETTA_WORKFLOW_ALLOWED_MODELS": ""}
+        # The two variables ``letta dream`` itself sets (0.34.98 bundle), and
+        # PYTHONPATH for the mounted agent-trajectory package. Only dream calls
+        # take this environment: connect and preflight calls do not.
+        env = {"LETTA_WORKFLOW_ALLOWED_MODELS": "", "PYTHONPATH": LETTA_TRAJECTORY_MOUNT}
         if self.reasoning_effort:
             env["LETTA_DREAM_REASONING_EFFORT"] = str(self.reasoning_effort)
         return env

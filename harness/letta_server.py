@@ -580,6 +580,7 @@ class LettaServer:
         corpus_dir: Path | None,
         env: Mapping[str, str],
         name: str,
+        read_only_mounts: Mapping[str, str] | None = None,
     ) -> list[str]:
         uid, gid = self._uid_gid
         argv = [
@@ -594,6 +595,8 @@ class LettaServer:
         ]
         if corpus_dir is not None:
             argv += ["-v", f"{Path(corpus_dir).resolve()}:{LETTA_CORPUS_MOUNT}:ro"]
+        for host, target in (read_only_mounts or {}).items():
+            argv += ["-v", f"{Path(host).resolve()}:{target}:ro"]
         argv += self._env_args()
         for key, value in env.items():
             argv += ["-e", f"{key}={value}"]
@@ -652,6 +655,8 @@ class LettaServer:
         env: Mapping[str, str],
         timeout_s: float,
         name_suffix: str,
+        # Host path -> container path, mounted read-only; only the dream passes any.
+        read_only_mounts: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         argv = self._run_argv(
             letta_argv,
@@ -659,6 +664,7 @@ class LettaServer:
             corpus_dir=corpus_dir,
             env=env,
             name=self._container_name(slug, name_suffix),
+            read_only_mounts=read_only_mounts,
         )
         started = time.monotonic()
         code, out, err = self._docker(argv, timeout_s)

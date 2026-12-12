@@ -554,6 +554,58 @@ def test_server_start_preflight_connect_and_dream_argv(tmp_path: Path, monkeypat
         server.close()
 
 
+def test_trajectory_mount_is_read_only_and_only_the_dream_gets_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MODEL_API_KEY", "upstream-secret")
+    calls: list[list[str]] = []
+
+    def docker(argv, timeout):
+        calls.append(list(argv))
+        if argv[:3] == ["docker", "image", "inspect"]:
+            return 0, "[]", ""
+        if argv[-2:] == ["letta", "--version"]:
+            return 0, "0.34.98 (Letta Code)\n", ""
+        return 0, '{"type":"result","agent_id":"agent-local-x"}', ""
+
+    site = tmp_path / "site"
+    server = ls.LettaServer(
+        _resolved(), workdir=tmp_path, run_token="t1", reasoning_effort="minimal",
+        docker_runner=docker, uid_gid=(1000, 1000),
+    )
+    server.start()
+    try:
+        server.connect_family("fam", state_dir=tmp_path / "state")
+        server.run_letta(
+            "fam", ["sh", "-c", "python3 -c 'import trajectory'"],
+            state_dir=tmp_path / "state", corpus_dir=tmp_path / "corpus",
+            env={"PYTHONPATH": "/opt/memroi/trajectory"}, timeout_s=10,
+            name_suffix="d001",
+            read_only_mounts={str(site): "/opt/memroi/trajectory"},
+        )
+        dream = calls[-1]
+        mount = f"{site.resolve()}:/opt/memroi/trajectory:ro"
+        assert dream[dream.index(mount) - 1] == "-v"
+        assert "PYTHONPATH=/opt/memroi/trajectory" in dream
+
+        server.run_letta(
+            "fam", ["letta", "-p", "x"], state_dir=tmp_path / "state",
+            corpus_dir=None, env={"LETTA_WORKFLOW_ALLOWED_MODELS": ""},
+            timeout_s=10, name_suffix="d002",
+        )
+        later = calls[-1]
+        assert not any("/opt/memroi/trajectory" in item for item in later)
+        assert not any(item.startswith("PYTHONPATH=") for item in later)
+
+        # Preflight, connect and the first dream call carry neither the mount
+        # nor PYTHONPATH; only the dream call with the mounts does.
+        others = [item for call in calls[:-2] for item in call]
+        assert not any("/opt/memroi/trajectory" in item for item in others)
+        assert not any(item.startswith("PYTHONPATH=") for item in others)
+    finally:
+        server.close()
+
+
 # ---------------------------------------------------------------------------
 # backend with a fake runtime that "dreams" by committing memory
 # ---------------------------------------------------------------------------
@@ -594,12 +646,18 @@ class FakeLettaServer:
     def reconcile(self):
         return {"complete": True}
 
-    def run_letta(self, slug, argv, *, state_dir, corpus_dir, env, timeout_s, name_suffix):
+    def run_letta(
+        self, slug, argv, *, state_dir, corpus_dir, env, timeout_s, name_suffix,
+        read_only_mounts=None,
+    ):
         with self._lock:
             self._n += 1
             n = self._n
         rollout = next(Path(corpus_dir).glob("*.jsonl")).read_text(encoding="utf-8")
-        self.dreams.append({"slug": slug, "argv": list(argv), "env": dict(env), "rollout": rollout})
+        self.dreams.append({
+            "slug": slug, "argv": list(argv), "env": dict(env), "rollout": rollout,
+            "read_only_mounts": dict(read_only_mounts or {}),
+        })
         usage = self.usage[slug]
         usage["llm_calls"] += 3
         usage["llm_prompt_tokens"] += 300
@@ -673,7 +731,12 @@ def test_backend_dreams_cumulative_history_per_checkpoint(tmp_path: Path) -> Non
     assert lines[0]["timestamp"].startswith("2025-11-24")
     turn_ids = {r["payload"].get("turn_id") for r in lines if r["type"] == "event_msg"}
     assert turn_ids == {"scn/1-r1", "scn/1-r2"}
-    assert second["env"] == {"LETTA_WORKFLOW_ALLOWED_MODELS": "", "LETTA_DREAM_REASONING_EFFORT": "minimal"}
+    assert second["env"] == {
+        "LETTA_WORKFLOW_ALLOWED_MODELS": "",
+        "PYTHONPATH": "/opt/memroi/trajectory",
+        "LETTA_DREAM_REASONING_EFFORT": "minimal",
+    }
+    assert second["read_only_mounts"] == {str(tmp_path / "site"): "/opt/memroi/trajectory"}
     assert "--memfs" not in second["argv"] and "/corpus" in second["argv"][2]
     assert server.connected == [lb.letta_family_slug("tok", "scn/1")]
     # Checkpoint corpora are immutable and separate.

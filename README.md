@@ -98,8 +98,11 @@ External memory systems (live only; each has a sidecar template in
   in Docker, pinned images; no Honcho cloud (`configs/honcho.json`).
 - `letta` — Letta Code on its local backend: `letta dream` over the
   history at each probe checkpoint, the probe gets the dreamed agent's
-  core memory as Letta Code compiles it, pinned image
-  (`configs/letta.json`).
+  core memory as Letta Code compiles it (the `<available_skills>` list is not
+  injected), pinned image (`configs/letta.json`). The dream container also
+  mounts the vendor's `agent-trajectory` 0.5.0 Python package read-only (sha256
+  pinned in `configs/letta.json`) on `PYTHONPATH`; whether the dream uses it is
+  the dream's own choice.
 - `supermemory` — Supermemory Local (`supermemory-server` 0.0.9, pinned
   by version and sha256) with the official `codex-supermemory` plugin
   (1.2.1, pinned hook digests) talking to it over local REST v5: the

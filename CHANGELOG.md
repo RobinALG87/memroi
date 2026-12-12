@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Letta: agent-trajectory 0.5.0 in the dream environment:** the vendor's
+  native Python package `agent-trajectory` 0.5.0 (wheel sha256
+  `8f2157954731f07b9156d05b63ba21a494c6110ee841d2afa5893f10036aa194`, pinned
+  in `configs/letta.json`) is mounted read-only at `/opt/memroi/trajectory` in
+  each dream container, with `PYTHONPATH` set for the dream only. The vendored
+  dream prompt uses the package when it imports; the pinned image ships only
+  the JS build `@letta-ai/trajectory` 0.2.0. Whether the dream uses the package
+  is the dream's own choice. A family refuses to start when the wheel is
+  missing or its sha256 differs. The probe injection does not include the
+  `<available_skills>` list that Letta Code adds to the system prompt.
+
 - **Supermemory: stage barrier on linked memories; one Stop per turn; vendor
   knobs for one shared server:** the barrier waited for Supermemory's
   "dreaming" (`dreamingStatus`), which the pinned server 0.0.9 does not
