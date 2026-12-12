@@ -90,20 +90,53 @@ processing with an empty queue, the hook spool empty, no
 polls. The Chroma check is claude-mem's own index-lag rule: per project,
 rows above the watermark in `chroma-sync-state.json` plus its pending ids.
 
+**Pacing.** Before each `PostToolUse` and `Stop` hook (the two that queue
+observer work) the replay waits until `queueDepth` in
+`/api/processing-status` (the observer inputs the worker holds, claimed or
+not) is at most `observer_backlog_max` (4), and gives up after
+`observer_backlog_timeout_s` (600 s). A live session's tool calls arrive
+seconds apart, so the observer keeps up with them; a replay fires them back
+to back. claude-mem drops observer inputs beyond 128 per session or 1024 in
+all, and expires unclaimed ones older than five minutes, so an unpaced replay
+loses input silently. The family metrics carry the total wait
+(`backpressure_wait_s`) and the peak queue depth (`backlog_peak`).
+
+**Losses.** Growth of any of claude-mem's loss counters during a stage fails
+the family: `discardedObserverInputs`, `expiredObserverInputs`,
+`evictedParkedObserverInputs`, `skippedFullBufferObserverInputs` and
+`abandonedStallSessions`, the cumulative counters on
+`/api/processing-status`. An unreadable status or database is an error, not a
+zero, so no check is skipped.
+
 **Reads.** A probe opens a fresh Codex session in the same project: only
 `SessionStart` fires, and its `additionalContext` (claude-mem's context
 index: recent sessions, observations and the last summary, under the
 shipped context settings) is the memory the agent sees, injected whole with
-no benchmark cap (claude-mem trims its own context to 10,000 characters for
-the hook output). This hook only reads (row counts are
-recorded before and after each probe).
+no benchmark cap. claude-mem's own budget for this body is 10,000 characters:
+the only call site of its `LXn` in the pinned bundle passes no budget, so the
+default applies, and the Codex `context` hook gets the same body. A body that
+does not fit is replaced by claude-mem's notice, `[claude-mem] Recent context
+omitted because it exceeds the session output limit. Use memory search to
+retrieve it.`, or dropped when that notice does not fit either. It is not cut
+to 10,000 characters. The probe checks `/api/health` before and after its
+hook: a down worker's hook answers with no context and exit 0, which would
+read as "no memory", so an unhealthy worker fails the probe. This hook only
+reads (row counts are recorded before and after each probe).
 
 **Memory LLM.** `CLAUDE_MEM_PROVIDER=openai-compatible`, pointed at the
 family's metering route (`claude-mem-<scenario>`), with the run's model and
-endpoint. The route sets the run's `memory_reasoning_effort` on every call,
-as for every arm; claude-mem's own effort setting is set too (its
-`CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT`, or its `EXTRA_BODY` knob for an
-effort it does not list, such as `minimal`). The worker only sees the
+endpoint. The route forwards claude-mem's requests as it builds them
+(`reasoning_effort` is not set on this arm), so the run's
+`memory_reasoning_effort` reaches the first call only through claude-mem's
+own settings: `CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT`, or the `EXTRA_BODY`
+knob for an effort it does not list, such as `minimal`, which is this run's
+value. claude-mem retries once with reasoning disabled when a reply is empty
+and cut at `finish_reason=length`. Its retry form is the preset's:
+`reasoning: {enabled: false}` for the generic `custom` preset this run uses
+(a preset declaring `effort-none` retries with `reasoning_effort: "none"`,
+and a product effort such as `low` does too). The route does not rewrite the
+retry back to the run's effort, so the retry really runs with reasoning off.
+That form was not probed live against the endpoint. The worker only sees the
 route's per-start client key. claude-mem asks for streaming first; the
 metering route refuses streaming and claude-mem's own fallback resends
 without it (one refused call per worker, counted as `rejected_stream_calls`).
@@ -129,12 +162,22 @@ without it (one refused call per worker, counted as `rejected_stream_calls`).
 - Telemetry off (`DO_NOT_TRACK=1`, `CLAUDE_MEM_TELEMETRY=0`).
 - The probe does not fire `UserPromptSubmit`: with the shipped settings it
   returns no context and would store the probe question in memory.
+- Auto-update is off (`CLAUDE_MEM_AUTO_UPDATE=false`; the product default is
+  on), so the pinned version does not change during a run.
+- Replay pacing (see Pacing above) is the benchmark's choice, not a product
+  setting: the product's own sessions are paced by the agent's tool calls.
+- `PostCompact` and `SubagentStart` are not replayed. The corpus does contain
+  events for them: one recorded context compaction (a handoff message opening
+  scenario E1, history boundary `recorded_context_compaction`) and one
+  subagent launch (a `delegate_task` call in E1). Both are replayed as their
+  recorded messages and tool calls, and the two hooks are not fired.
 
 ## Cost and limits
 
 Observer calls settle into the run's budget guard after every stage; one
 guard slot is reserved per stage, plus up to 8 agent calls per probe for
 searches. Caps: 600 hook events per family, 3000
-per run (the corpus plans about 2080), barrier timeout 2400 s. The arm
+per run (the corpus plans about 2080), barrier timeout 2400 s, observer
+queue wait 600 s per hook (Pacing). The arm
 refuses to continue if tool uses were replayed but the metering route saw
 no observer call.

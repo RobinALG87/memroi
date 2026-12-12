@@ -182,6 +182,11 @@ class FakeWorker:
         self.context_header = "# [workspace] recent context"
         self.started = False
         self.stopped = False
+        # Health control: a payload overriding /api/health, an unreachable
+        # worker, and a worker that turns degraded once SessionStart ran.
+        self.health: dict[str, Any] | None = None
+        self.health_down = False
+        self.degrade_after_context = False
 
     def run(self, argv, stdin_text, *, timeout, cwd, env):  # noqa: ANN001
         command = argv[-1]
@@ -208,6 +213,8 @@ class FakeWorker:
         if command == "session-init":
             return 0, json.dumps({"continue": True, "suppressOutput": True}), ""
         if command == "context":
+            if self.degrade_after_context:
+                self.health = {"status": "degraded"}
             lines = [self.context_header, ""]
             lines += [f"#{i} {obs}" for i, obs in enumerate(self.observations, 1)]
             if self.summaries:
@@ -228,6 +235,10 @@ class FakeWorker:
 
     def status(self, url: str, *, timeout: float) -> dict[str, Any]:
         if url.endswith("/api/health"):
+            if self.health_down:
+                raise OSError("connection refused")
+            if self.health is not None:
+                return dict(self.health)
             return {"status": "ok", "version": cm.CLAUDE_MEM_VERSION}
         if self.busy_polls > 0:
             self.busy_polls -= 1
@@ -314,6 +325,8 @@ def test_shipped_config_resolves_run_model_and_pins() -> None:
         _raw(), run_base_url=RUN_URL, run_model=RUN_MODEL, env={}
     )
     assert resolved.version == cm.CLAUDE_MEM_VERSION == "17.3.5"
+    assert resolved.observer_backlog_max == 4
+    assert resolved.observer_backlog_timeout_s == 600.0
     assert resolved.llm_model == RUN_MODEL
     assert resolved.llm_base_url == RUN_URL
     assert resolved.llm_api_key_env == "MODEL_API_KEY"
@@ -363,6 +376,14 @@ def test_redacted_dict_holds_references_never_secret_values(monkeypatch) -> None
         ),
         (lambda raw: raw["settings"].update(CLAUDE_MEM_MODEL="x"), "unknown settings"),
         (lambda raw: raw["limits"].update(settle_polls=0), "settle_polls"),
+        (
+            lambda raw: raw["limits"].update(observer_backlog_max=0),
+            "observer_backlog_max",
+        ),
+        (
+            lambda raw: raw["limits"].pop("observer_backlog_timeout_s"),
+            "missing",
+        ),
         (lambda raw: raw["limits"].pop("barrier_timeout_s"), "missing"),
         (lambda raw: raw["llm"].update(api_key_env=None), "api_key_env"),
         (lambda raw: raw.update(mcp={"tools": ["search"]}), "unknown top-level"),
@@ -593,6 +614,7 @@ def test_hook_env_points_at_route_and_never_carries_a_real_key(
         and link.resolve() == (cache / "home" / ".cache" / "chroma").resolve()
     )
     assert env["DO_NOT_TRACK"] == "1" and env["CLAUDE_MEM_TELEMETRY"] == "0"
+    assert env["CLAUDE_MEM_AUTO_UPDATE"] == "false"  # product default: "true"
     assert env["CLAUDE_MEM_CODEX_HOOK"] == "1"
     assert "sk-upstream" not in json.dumps(worker.envs)
     assert "MODEL_API_KEY" not in env
@@ -704,6 +726,136 @@ def test_barrier_accepts_unchanged_loss_counters(tmp_path) -> None:
     assert stats["expired_observer_inputs"] == 0
 
 
+@pytest.mark.parametrize(
+    "key, field",
+    [
+        ("discardedObserverInputs", "discarded_observer_inputs"),
+        ("expiredObserverInputs", "expired_observer_inputs"),
+        ("evictedParkedObserverInputs", "evicted_parked_observer_inputs"),
+        ("skippedFullBufferObserverInputs", "skipped_full_buffer_observer_inputs"),
+        ("abandonedStallSessions", "abandoned_stall_sessions"),
+    ],
+)
+def test_barrier_fails_on_each_observer_loss_kind(tmp_path, key, field) -> None:
+    meter = FakeMeter()
+    worker = _LossWorker(meter, [{}, {key: 1}])
+    backend, _ = _backend(tmp_path, worker=worker, meter=meter)
+    with pytest.raises(MemoryBackendError, match=f"{key} \\+1"):
+        backend.ingest_rounds([_round("r1")])
+    assert backend.stats()[field] == 1
+
+
+class _Clock:
+    """Monotonic test clock; the injected sleep advances it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _QueueWorker(FakeWorker):
+    """processing-status reports the scripted queueDepth, one value per poll."""
+
+    def __init__(self, meter, depths):  # noqa: ANN001
+        super().__init__(meter)
+        self.depths = list(depths)
+        self.polls = 0
+
+    def status(self, url: str, *, timeout: float) -> dict[str, Any]:
+        if url.endswith("/api/processing-status"):
+            index = min(self.polls, len(self.depths) - 1)
+            self.polls += 1
+            depth = self.depths[index]
+            return {
+                "isProcessing": depth > 0,
+                "queueDepth": depth,
+                "parkedSessions": 0,
+                "discardedObserverInputs": 0,
+                "expiredObserverInputs": 0,
+                "abandonedStallSessions": 0,
+            }
+        return super().status(url, timeout=timeout)
+
+
+def _timed_backend(tmp_path, worker, *, resolved=None, meter=None):  # noqa: ANN001
+    clock = _Clock()
+    return cm.ClaudeMemBackend(
+        resolved or _resolved(),
+        scenario_id="S1",
+        budget_tokens=4096,
+        run_token="tok",
+        work_root=tmp_path,
+        llm_base_url="http://127.0.0.1:9/v1",
+        llm_api_key="route-key",
+        memory_reasoning_effort="minimal",
+        meter=meter,
+        hook_runner=worker.run,
+        status_fetcher=worker.status,
+        worker_launcher=worker.launch,
+        worker_stopper=worker.stop,
+        clock=clock,
+        sleep=clock.sleep,
+        port=39003,
+    )
+
+
+def test_replay_waits_for_the_observer_queue_to_drain(tmp_path) -> None:
+    meter = FakeMeter()
+    # processing-status polls in order: the loss snapshot before the stage
+    # (9, not read by the pacing gate); the gate before the observation
+    # (9 and 9 wait, 3 passes); the gate before the summary (3 passes);
+    # the barrier (0: idle, three settle polls, loss snapshot).
+    worker = _QueueWorker(meter, [9, 9, 9, 3, 3, 0])
+    backend = _timed_backend(tmp_path, worker, meter=meter)
+    backend.ingest_rounds([_round("r1", n=1)])
+    assert [c for c, _ in worker.calls] == [
+        "context",
+        "session-init",
+        "observation",
+        "summarize",
+    ]
+    stats = backend.stats()
+    assert stats["backlog_peak"] == 9
+    assert stats["backpressure_wait_s"] == pytest.approx(2 * 0.01)
+
+
+def test_replay_gives_up_when_the_observer_queue_never_drains(tmp_path) -> None:
+    meter = FakeMeter()
+    worker = _QueueWorker(meter, [9])
+    resolved = _resolved(observer_backlog_timeout_s=0.05)
+    backend = _timed_backend(tmp_path, worker, resolved=resolved, meter=meter)
+    with pytest.raises(MemoryBackendError, match="did not drain"):
+        backend.ingest_rounds([_round("r1", n=1)])
+    assert [c for c, _ in worker.calls] == ["context", "session-init"]
+
+
+def test_unreadable_processing_status_is_an_error_not_a_skipped_check(
+    tmp_path,
+) -> None:
+    class _Unreadable(FakeWorker):
+        def status(self, url: str, *, timeout: float) -> dict[str, Any]:
+            if url.endswith("/api/processing-status"):
+                raise OSError("connection refused")
+            return super().status(url, timeout=timeout)
+
+    backend, _ = _backend(tmp_path, worker=_Unreadable(FakeMeter()))
+    with pytest.raises(MemoryBackendError, match="processing-status unreadable"):
+        backend.ingest_rounds([_round("r1")])
+
+
+def test_unreadable_family_database_is_an_error_not_zero(tmp_path) -> None:
+    backend, _ = _backend(tmp_path)
+    backend.data_dir.mkdir(parents=True, exist_ok=True)
+    (backend.data_dir / "claude-mem.db").write_bytes(b"not a sqlite database" * 64)
+    with pytest.raises(MemoryBackendError, match="cannot count observations"):
+        backend._db_counts()
+
+
 def test_family_and_run_event_caps(tmp_path) -> None:
     backend, _ = _backend(
         tmp_path / "a", resolved=_resolved(max_hook_events_per_family=3)
@@ -778,6 +930,24 @@ def test_recall_failure_is_memory_backend_error(tmp_path) -> None:
     backend, worker = _backend(tmp_path)
     worker.fail_command = "context"
     with pytest.raises(MemoryBackendError, match="SessionStart"):
+        backend.recall("q")
+
+
+def test_probe_checks_worker_health_before_and_after_the_hook(tmp_path) -> None:
+    backend, worker = _backend(tmp_path)
+    backend.ingest_rounds([_round("r1")])
+    # A down worker's SessionStart answers with no context and exit 0:
+    # the health checks are what keep that from reading as "no memory".
+    worker.health = {"status": "degraded"}
+    with pytest.raises(MemoryBackendError, match="not healthy before the probe"):
+        backend.recall("q")
+    worker.health = None
+    worker.degrade_after_context = True
+    with pytest.raises(MemoryBackendError, match="not healthy after the probe"):
+        backend.recall("q")
+    worker.degrade_after_context = False
+    worker.health_down = True
+    with pytest.raises(MemoryBackendError, match="unreachable before the probe"):
         backend.recall("q")
 
 
@@ -982,6 +1152,15 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
     assert block["render_deviation"] == cm.CLAUDE_MEM_RENDER_DEVIATION
     assert block["continuous"]["stages_planned"] == planned
     assert block["deviations"]
+    assert block["pacing"]["observer_backlog_max"] == 4
+    declared = " ".join(block["deviations"])
+    for phrase in (
+        "CLAUDE_MEM_AUTO_UPDATE=false",
+        "reasoning_effort=None",
+        "PostCompact",
+        "/api/health",
+    ):
+        assert phrase in declared
     # Active memory only: the probe agent is offered the task's own
     # tools and nothing else, digest matching the provider calls.
     call_rows = [
@@ -1011,6 +1190,8 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
     assert extraction["status"] == "metered_proxy"
     assert extraction["metering_complete"] is True
     assert extraction["chroma_enabled"] is True
+    assert extraction["backpressure_wait_s"] >= 0.0
+    assert extraction["backlog_peak"] >= 0
     assert "mcp_tool_calls" not in extraction
     observer_calls = sum(
         len(w.observations) + len(w.summaries) for w in workers.values()
@@ -1052,3 +1233,25 @@ def test_offline_claude_mem_without_seam_is_rejected(tmp_path) -> None:
     config.pop("_claude_mem_backend_factory")
     with pytest.raises(SessionActionError, match="claude_mem arm requires live mode"):
         runner.validate_config(config)
+
+
+def test_claude_mem_route_forwards_reasoning_as_built(tmp_path) -> None:
+    config = _offline_claude_mem_config(tmp_path, {})
+    config["memory_reasoning_effort"] = "minimal"
+
+    class _Gateway:
+        def __init__(self) -> None:
+            self.routes: dict[str, Any] = {}
+
+        def register_route(self, name: str, proxy: Any) -> None:
+            self.routes[name] = proxy
+
+    gateway = _Gateway()
+    runner._make_claude_mem_family_meter(
+        config, "S1", llm_key="route-key", limiter=None, gateway=gateway
+    )
+    proxy = gateway.routes["claude-mem-S1"]
+    # The run's effort reaches claude-mem through its own settings only; the
+    # route must not rewrite the requests, or its disabled-reasoning retry
+    # would come back as "minimal".
+    assert proxy._reasoning_effort is None

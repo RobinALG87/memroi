@@ -35,13 +35,23 @@ What the adapter does, and why it is the product's own path:
   ``/api/processing-status`` is idle with an empty queue, the hook spool
   is drained, ``pending_messages`` is empty and (with Chroma on) every
   row is in Chroma, on consecutive polls.
+- **Pacing.** Before each ``observation`` and ``summarize`` hook (the
+  two that queue observer work) the adapter waits until the worker's
+  queued observer inputs (``queueDepth`` in ``/api/processing-status``)
+  are at most ``observer_backlog_max``, as a live session's tool calls
+  would be. claude-mem drops inputs beyond 128 per session or 1024 in
+  all and expires unclaimed ones after five minutes, so an unpaced
+  replay loses observer input silently. The wait is capped by
+  ``observer_backlog_timeout_s``.
 - **Reads.** A probe is a fresh Codex session in the same project: only
   ``SessionStart`` fires and its ``hookSpecificOutput.additionalContext``
   (claude-mem's context index: recent observations, sessions and the
   last summary, under the shipped context settings) is the memory the
-  agent sees, injected whole (no benchmark injection cap; claude-mem
-  itself trims the context to 10,000 characters for the hook). That
-  hook only reads (checked: no row is written).
+  agent sees, injected whole (no benchmark injection cap). claude-mem's
+  own budget for this hook is 10,000 characters: a body that does not
+  fit is replaced by claude-mem's notice, not cut. The probe checks
+  ``/api/health`` before and after its hook. That hook only reads
+  (checked: no row is written).
 - **Memory LLM.** ``CLAUDE_MEM_PROVIDER=openai-compatible`` pointed at
   this family's memroi metering route (the run's model and endpoint,
   the run's ``memory_reasoning_effort``). The product's own request
@@ -70,6 +80,11 @@ Deviations, all forced by the benchmark (also listed in the manifest):
   injected context does not read Chroma: semantic injection is off by
   default (``CLAUDE_MEM_SEMANTIC_INJECT=false``).
 - telemetry is off (``DO_NOT_TRACK=1``, ``CLAUDE_MEM_TELEMETRY=0``).
+- auto-update is off (``CLAUDE_MEM_AUTO_UPDATE=false``, product default
+  ``true``): the pinned version does not change during a run.
+- ``PostCompact`` and ``SubagentStart`` are not replayed. The corpus does
+  contain one recorded context compaction and one subagent launch; both
+  are replayed as their recorded messages and tool calls.
 
 Nothing here talks to a cloud service: the worker is local, and its only
 egress is the memroi metering route. Secrets are resolved in memory and
@@ -117,8 +132,8 @@ CLAUDE_MEM_RENDER_DEVIATION = (
     "observer LLM writes observations and summaries itself; hooks take no "
     "timestamps (claude-mem's own clock); probe = fresh session, SessionStart "
     "additionalContext only (active memory; no MCP tools for the agent); "
-    "no benchmark injection cap (claude-mem trims its own context to "
-    "10,000 characters for the hook output)"
+    "no benchmark injection cap (claude-mem's own 10,000-character budget for "
+    "the hook output replaces an over-budget body with its notice)"
 )
 
 # Plugin files the adapter runs or reads; sha256 pins live in the config.
@@ -190,6 +205,8 @@ _LIMIT_KEYS = frozenset(
         "settle_polls",
         "worker_start_timeout_s",
         "status_timeout_s",
+        "observer_backlog_max",
+        "observer_backlog_timeout_s",
     }
 )
 
@@ -286,6 +303,8 @@ class ResolvedClaudeMemConfig:
     settle_polls: int
     worker_start_timeout_s: float
     status_timeout_s: float
+    observer_backlog_max: int
+    observer_backlog_timeout_s: float
     uvx: str = "uvx"
     cache_dir: str = ""
     hook_timeouts_s: dict[str, float] = field(default_factory=dict)
@@ -325,6 +344,8 @@ class ResolvedClaudeMemConfig:
                 "settle_polls": self.settle_polls,
                 "worker_start_timeout_s": self.worker_start_timeout_s,
                 "status_timeout_s": self.status_timeout_s,
+                "observer_backlog_max": self.observer_backlog_max,
+                "observer_backlog_timeout_s": self.observer_backlog_timeout_s,
             },
         }
 
@@ -443,6 +464,12 @@ def validate_claude_mem_config(
         ),
         status_timeout_s=_positive_float(
             limits["status_timeout_s"], "limits.status_timeout_s"
+        ),
+        observer_backlog_max=_positive_int(
+            limits["observer_backlog_max"], "limits.observer_backlog_max"
+        ),
+        observer_backlog_timeout_s=_positive_float(
+            limits["observer_backlog_timeout_s"], "limits.observer_backlog_timeout_s"
         ),
         uvx=uvx,
         cache_dir=str(Path(cache_dir).expanduser()),
@@ -676,6 +703,15 @@ def _http_status_fetcher(url: str, *, timeout: float) -> dict[str, Any]:
     return dict(parsed) if isinstance(parsed, Mapping) else {}
 
 
+def _is_healthy(health: Mapping[str, Any]) -> bool:
+    """``/api/health`` says the worker is up: ``status: ok`` (the product
+    answers ``degraded`` otherwise) and not ``initialized: false``."""
+
+    if health.get("status") != "ok" and health.get("ok") is not True:
+        return False
+    return health.get("initialized") is not False
+
+
 # ---------------------------------------------------------------------------
 # Chroma runtime (uvx + shared download cache)
 # ---------------------------------------------------------------------------
@@ -852,7 +888,11 @@ class _Stats:
     chroma_waits: int = 0
     discarded_observer_inputs: int = 0
     expired_observer_inputs: int = 0
+    evicted_parked_observer_inputs: int = 0
+    skipped_full_buffer_observer_inputs: int = 0
     abandoned_stall_sessions: int = 0
+    backpressure_wait_s: float = 0.0
+    backlog_peak: int = 0
     cap_exceeded: bool = False
     error: str | None = None
 
@@ -880,19 +920,28 @@ _ADDITIVE = (
     "chroma_waits",
     "discarded_observer_inputs",
     "expired_observer_inputs",
+    "evicted_parked_observer_inputs",
+    "skipped_full_buffer_observer_inputs",
     "abandoned_stall_sessions",
 )
 
 # Cumulative worker counters on /api/processing-status (claude-mem
-# 17.3.5 DataRoutes); growth during a stage is silent partial loss.
+# 17.3.5 DataRoutes): the four kinds of observer-input loss (queue full,
+# parked input evicted, unclaimed input expired, input discarded with its
+# session) and abandoned stall sessions. Growth during a stage is silent
+# partial loss. observer-loss.json persists the same counts with a delay.
 _LOSS_COUNTERS = (
     "discardedObserverInputs",
     "expiredObserverInputs",
+    "evictedParkedObserverInputs",
+    "skippedFullBufferObserverInputs",
     "abandonedStallSessions",
 )
 _LOSS_STAT_FIELDS = {
     "discardedObserverInputs": "discarded_observer_inputs",
     "expiredObserverInputs": "expired_observer_inputs",
+    "evictedParkedObserverInputs": "evicted_parked_observer_inputs",
+    "skippedFullBufferObserverInputs": "skipped_full_buffer_observer_inputs",
     "abandonedStallSessions": "abandoned_stall_sessions",
 }
 
@@ -1026,6 +1075,9 @@ class ClaudeMemBackend:
                 "CLAUDE_MEM_OPENAI_COMPAT_API_KEY": self._llm_api_key,
                 "DO_NOT_TRACK": "1",
                 "CLAUDE_MEM_TELEMETRY": "0",
+                # Product default "true": the pinned version must not change
+                # during a run.
+                "CLAUDE_MEM_AUTO_UPDATE": "false",
             }
         )
         env.update(self.reasoning_env())
@@ -1115,7 +1167,7 @@ class ClaudeMemBackend:
                 )
             except Exception:
                 health = {}
-            if health.get("status") == "ok" or health.get("ok") is True:
+            if _is_healthy(health):
                 # Fail closed on the version: /api/health's shape is not
                 # pinned by evidence (on /api/stats the version nests
                 # under worker.version), so either field may carry it —
@@ -1366,13 +1418,22 @@ class ClaudeMemBackend:
     # -- barrier ------------------------------------------------------------
 
     def _db_counts(self) -> dict[str, int]:
+        """Row counts of the product's tables ({} before the database exists).
+
+        An unreadable database or a missing table is an error, never a
+        zero: a zero would let the barrier or the read-only audit pass blind.
+        """
+
         path = self.data_dir / "claude-mem.db"
         if not path.is_file():
             return {}
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
-        except sqlite3.Error:
-            return {}
+        except sqlite3.Error as exc:
+            raise self._error(
+                f"claude_mem: cannot open the database of {self.scenario_id}: {exc}",
+                exc,
+            ) from exc
         try:
             counts: dict[str, int] = {}
             for table in (
@@ -1383,8 +1444,11 @@ class ClaudeMemBackend:
             ):
                 try:
                     row = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()
-                except sqlite3.Error:
-                    continue
+                except sqlite3.Error as exc:
+                    raise self._error(
+                        f"claude_mem: cannot count {table} of {self.scenario_id}: {exc}",
+                        exc,
+                    ) from exc
                 counts[table] = int(row[0]) if row else 0
             return counts
         finally:
@@ -1396,13 +1460,33 @@ class ClaudeMemBackend:
             return 0
         return sum(1 for item in spool.iterdir() if item.is_file())
 
-    def _idle_now(self) -> bool:
+    def _observer_status(self) -> dict[str, Any] | None:
+        """``/api/processing-status``, or None when it cannot be read.
+
+        Records the peak of ``queueDepth``: the observer inputs the worker
+        holds (claimed or not), the quantity claude-mem's loss limits count.
+        """
+
         try:
             status = self._status_fetcher(
                 f"{self.base_url}/api/processing-status",
                 timeout=self.config.status_timeout_s,
             )
         except Exception:
+            return None
+        if not isinstance(status, Mapping):
+            return None
+        try:
+            depth = int(status.get("queueDepth") or 0)
+        except (TypeError, ValueError):
+            return None
+        with self._lock:
+            self._stats.backlog_peak = max(self._stats.backlog_peak, depth)
+        return dict(status)
+
+    def _idle_now(self) -> bool:
+        status = self._observer_status()
+        if status is None:
             return False
         if status.get("isProcessing") or int(status.get("queueDepth") or 0) > 0:
             return False
@@ -1488,27 +1572,90 @@ class ClaudeMemBackend:
         finally:
             conn.close()
 
-    def _loss_snapshot(self) -> dict[str, int] | None:
-        """Cumulative loss counters from /api/processing-status, if readable."""
+    def _loss_snapshot(self) -> dict[str, int]:
+        """Cumulative loss counters from /api/processing-status.
+
+        Unreadable status is an error, not a skipped check: a check that
+        cannot run must not pass a stage that may have lost input.
+        """
 
         try:
             status = self._status_fetcher(
                 f"{self.base_url}/api/processing-status",
                 timeout=self.config.status_timeout_s,
             )
-        except Exception:
-            return None
+        except Exception as exc:
+            raise self._error(
+                f"claude_mem: processing-status unreadable for {self.scenario_id} "
+                f"({type(exc).__name__}: {exc})",
+                exc,
+            ) from exc
         if not isinstance(status, Mapping):
-            return None
+            raise self._error(
+                f"claude_mem: processing-status of {self.scenario_id} is not an object"
+            )
         counters: dict[str, int] = {}
         for key in _LOSS_COUNTERS:
             try:
                 counters[key] = int(status.get(key) or 0)
-            except (TypeError, ValueError):
-                counters[key] = 0
+            except (TypeError, ValueError) as exc:
+                raise self._error(
+                    f"claude_mem: {key} of {self.scenario_id} is not a count",
+                    exc,
+                ) from exc
         return counters
 
-    def _wait_barrier(self, loss_before: Mapping[str, int] | None = None) -> None:
+    def _require_healthy(self, when: str) -> None:
+        """The worker answers ``/api/health`` as ok, else the stage fails.
+
+        A worker that is down makes its SessionStart hook answer with no
+        context and exit 0, which would read as "no memory".
+        """
+
+        try:
+            health = self._status_fetcher(
+                f"{self.base_url}/api/health", timeout=self.config.status_timeout_s
+            )
+        except Exception as exc:
+            raise self._error(
+                f"claude_mem: worker for {self.scenario_id} unreachable {when} "
+                f"({type(exc).__name__}: {exc})",
+                exc,
+            ) from exc
+        if not _is_healthy(health):
+            raise self._error(
+                f"claude_mem: worker for {self.scenario_id} not healthy {when} "
+                f"(status {health.get('status')!r})"
+            )
+
+    def _await_observer_capacity(self) -> None:
+        """Pace the replay to the observer: wait until its queue is short.
+
+        A live session's tool calls arrive seconds apart, so the observer
+        keeps up with them. A replay fires them back to back; before each
+        observer-queueing hook this waits until ``queueDepth`` is at most
+        ``observer_backlog_max``, bounded by ``observer_backlog_timeout_s``.
+        """
+
+        cfg = self.config
+        started = self._clock()
+        deadline = started + cfg.observer_backlog_timeout_s
+        while True:
+            status = self._observer_status()
+            depth = None if status is None else int(status.get("queueDepth") or 0)
+            if depth is not None and depth <= cfg.observer_backlog_max:
+                break
+            if self._clock() >= deadline:
+                raise self._error(
+                    f"claude_mem: observer queue of {self.scenario_id} did not drain "
+                    f"to {cfg.observer_backlog_max} within "
+                    f"{cfg.observer_backlog_timeout_s}s (last queueDepth {depth})"
+                )
+            self._sleep(cfg.poll_interval_s)
+        with self._lock:
+            self._stats.backpressure_wait_s += self._clock() - started
+
+    def _wait_barrier(self, loss_before: Mapping[str, int]) -> None:
         cfg = self.config
         started = self._clock()
         deadline = started + cfg.barrier_timeout_s
@@ -1526,29 +1673,25 @@ class ClaudeMemBackend:
                     f"{cfg.barrier_timeout_s}s (stage barrier)"
                 )
             self._sleep(cfg.poll_interval_s)
-        if loss_before is not None:
-            loss_after = self._loss_snapshot()
-            if loss_after is not None:
-                grown = {
-                    key: loss_after[key] - int(loss_before.get(key) or 0)
-                    for key in _LOSS_COUNTERS
-                    if loss_after[key] > int(loss_before.get(key) or 0)
-                }
-                with self._lock:
-                    for key, delta in grown.items():
-                        field = _LOSS_STAT_FIELDS[key]
-                        setattr(
-                            self._stats, field, int(getattr(self._stats, field)) + delta
-                        )
-                if grown:
-                    detail = ", ".join(
-                        f"{key} +{delta}" for key, delta in sorted(grown.items())
-                    )
-                    raise self._error(
-                        f"claude_mem: observer inputs lost during the stage "
-                        f"for {self.scenario_id} ({detail}); a partially "
-                        f"lost stage is not drained"
-                    )
+        loss_after = self._loss_snapshot()
+        grown = {
+            key: loss_after[key] - int(loss_before.get(key) or 0)
+            for key in _LOSS_COUNTERS
+            if loss_after[key] > int(loss_before.get(key) or 0)
+        }
+        with self._lock:
+            for key, delta in grown.items():
+                field = _LOSS_STAT_FIELDS[key]
+                setattr(self._stats, field, int(getattr(self._stats, field)) + delta)
+        if grown:
+            detail = ", ".join(
+                f"{key} +{delta}" for key, delta in sorted(grown.items())
+            )
+            raise self._error(
+                f"claude_mem: observer inputs lost during the stage "
+                f"for {self.scenario_id} ({detail}); a partially "
+                f"lost stage is not drained"
+            )
         waited = self._clock() - started
         counts = self._db_counts()
         with self._lock:
@@ -1565,9 +1708,9 @@ class ClaudeMemBackend:
 
         self.prepare()
         before = self._meter_snapshot()
-        loss_before = self._loss_snapshot()
         fired = 0
         try:
+            loss_before = self._loss_snapshot()
             self._reserve_stage()
             if not self._session_started:
                 self._claim_event()
@@ -1589,6 +1732,8 @@ class ClaudeMemBackend:
                     s.skipped_messages += plan.skipped_messages
                 turn_id = str(record.get("round_id") or "")
                 for item in plan.events:
+                    if item.event in ("PostToolUse", "Stop"):
+                        self._await_observer_capacity()
                     self._claim_event()
                     payload = dict(item.payload)
                     if (
@@ -1645,6 +1790,7 @@ class ClaudeMemBackend:
         probe_session = session_id_for(
             self.run_token, self.scenario_id, f"probe-{index}"
         )
+        self._require_healthy("before the probe")
         before = self._meter_snapshot()
         counts_before = self._db_counts()
         started = time.perf_counter()
@@ -1652,6 +1798,7 @@ class ClaudeMemBackend:
             result = self._call_hook(
                 "SessionStart", {"source": "startup"}, session_id=probe_session
             )
+            self._require_healthy("after the probe")
         finally:
             self._settle(before)
         duration = (time.perf_counter() - started) * 1000.0
@@ -1713,6 +1860,10 @@ class ClaudeMemBackend:
         delta["observations"] = int(after.get("observations") or 0)
         delta["summaries"] = int(after.get("summaries") or 0)
         delta["barrier_wait_s_max"] = after.get("barrier_wait_s_max", 0.0)
+        delta["backpressure_wait_s"] = float(
+            after.get("backpressure_wait_s") or 0.0
+        ) - float(before.get("backpressure_wait_s") or 0.0)
+        delta["backlog_peak"] = int(after.get("backlog_peak") or 0)
         delta["cap_exceeded"] = bool(after.get("cap_exceeded"))
         delta["error"] = after.get("error")
         delta["metering_complete"] = bool(after.get("metering_complete"))

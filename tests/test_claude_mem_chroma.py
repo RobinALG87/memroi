@@ -27,6 +27,7 @@ import pytest  # noqa: E402
 
 from harness import claude_mem_backend as cm  # noqa: E402
 from harness import session_action_baselines as sab  # noqa: E402
+from harness.mem0_oss_backend import MemoryBackendError  # noqa: E402
 from harness.session_action_baselines import SessionActionError  # noqa: E402
 from harness.session_action_providers import _structured_parameters  # noqa: E402
 from tests.test_claude_mem_backend import (  # noqa: E402
@@ -158,7 +159,10 @@ def test_chroma_lag_is_busy_when_a_table_kind_is_unreadable(tmp_path) -> None:
     conn = sqlite3.connect(backend.data_dir / "claude-mem.db")
     conn.close()
     assert backend._chroma_lag() == 1
-    assert backend._idle_now() is False
+    # The barrier's row counts read the same missing tables: an SQL error
+    # fails the stage instead of reading as idle.
+    with pytest.raises(MemoryBackendError, match="cannot count observations"):
+        backend._idle_now()
 
 
 def test_recall_read_only_audit_counts_sdk_sessions(tmp_path) -> None:

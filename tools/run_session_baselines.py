@@ -7310,6 +7310,14 @@ def _load_claude_mem_overlay(
         "integration": "codex hooks (plugin/hooks/codex-hooks.json)",
         "probe_read_path": "SessionStart additionalContext of a fresh Codex session",
         "agent_tools": None,
+        "pacing": {
+            "gate": (
+                "queueDepth of /api/processing-status before each PostToolUse "
+                "and Stop hook (the two hooks that queue observer work)"
+            ),
+            "observer_backlog_max": resolved.observer_backlog_max,
+            "observer_backlog_timeout_s": resolved.observer_backlog_timeout_s,
+        },
         "chroma_enabled": resolved.chroma_enabled,
         "part2_format": "clean_split",
         "topology": "one_worker_and_data_dir_per_family",
@@ -7336,8 +7344,9 @@ def _load_claude_mem_overlay(
             "lines and injected whole as claude-mem returns it, with no "
             "benchmark injection cap (the harness keeps the newest lines "
             "only when a budget is given; the canonical runner passes "
-            "budget_tokens=None, so claude-mem's own SessionStart "
-            "trimming to 10,000 characters is the only limit); no "
+            "budget_tokens=None, so claude-mem's own SessionStart budget "
+            "(10,000 characters; an over-budget body is replaced by its own "
+            "notice, not cut) is the only limit); no "
             "UserPromptSubmit for the probe (it would store the probe question)",
             "active memory only: the plugin's MCP server (plugin/.mcp.json, "
             "scripts/mcp-server.cjs) is not offered to the probe agent; like every "
@@ -7351,9 +7360,30 @@ def _load_claude_mem_overlay(
             "is off by default (CLAUDE_MEM_SEMANTIC_INJECT=false)",
             "telemetry off (DO_NOT_TRACK=1, CLAUDE_MEM_TELEMETRY=0)",
             "observer LLM = openai-compatible provider pointed at the family "
-            "metering route (run model and endpoint); the route sets the run's "
-            "memory_reasoning_effort; claude-mem's streaming request is refused "
-            "by the meter and its own non-streaming fallback is used",
+            "metering route (run model and endpoint); the route forwards "
+            "claude-mem's requests as it builds them (reasoning_effort=None on "
+            "this route): the run's memory_reasoning_effort reaches the first "
+            "call only through claude-mem's own settings (its "
+            "CLAUDE_MEM_OPENAI_COMPAT_REASONING_EFFORT, or EXTRA_BODY for an "
+            "effort it does not list, such as minimal); claude-mem's own retry "
+            "with reasoning disabled (after an empty reply cut at "
+            "finish_reason=length) goes in its own form, reasoning "
+            "{enabled: false} for its generic custom preset, which was not "
+            "probed live; claude-mem's streaming request is refused by the meter "
+            "and its own non-streaming fallback is used",
+            "auto-update off (CLAUDE_MEM_AUTO_UPDATE=false, product default "
+            "true): the pinned version does not change during a run",
+            "replay paced to the observer: before each PostToolUse and Stop hook "
+            "the adapter waits until queueDepth in /api/processing-status is at "
+            "most observer_backlog_max (see the pacing block), as a live session's "
+            "tool calls would be; without it claude-mem drops observer inputs "
+            "silently (queue full beyond 128 per session or 1024 in all, expiry "
+            "of unclaimed inputs after five minutes)",
+            "probe health: /api/health must answer ok before and after each "
+            "probe's SessionStart; an unhealthy worker fails that probe",
+            "PostCompact and SubagentStart hooks are not replayed; the corpus has "
+            "one recorded context compaction and one subagent launch (delegate_task), "
+            "replayed as their recorded messages and tool calls",
             "one local claude-mem install (HOME, data dir, worker port) per family",
         ],
     }
@@ -7397,7 +7427,10 @@ def _make_claude_mem_family_meter(
         ledger_path=_egress_ledger_path(config, route),
         limiter=limiter,
         embedded=gateway is not None,
-        reasoning_effort=config.get("memory_reasoning_effort"),
+        # None: the requests go as claude-mem builds them. Its own settings
+        # carry the run's effort on the first call, and its retry with
+        # reasoning disabled must not be rewritten back to the effort.
+        reasoning_effort=None,
         reasoning_style=reasoning_style(resolved.llm_base_url),
         # Shared-quota 429s are the benchmark's, not the product's.
         retry_rate_limited=True,
@@ -7465,7 +7498,22 @@ def _aggregate_claude_mem_stats(
         # stage failure at the barrier; recorded here when zero).
         "discarded_observer_inputs": total("discarded_observer_inputs"),
         "expired_observer_inputs": total("expired_observer_inputs"),
+        "evicted_parked_observer_inputs": total("evicted_parked_observer_inputs"),
+        "skipped_full_buffer_observer_inputs": total(
+            "skipped_full_buffer_observer_inputs"
+        ),
         "abandoned_stall_sessions": total("abandoned_stall_sessions"),
+        # Replay pacing: the summed wait for the observer queue, and the
+        # highest queueDepth the adapter saw in any family.
+        "backpressure_wait_s": round(
+            sum(
+                float(row.get("backpressure_wait_s") or 0.0) for row in arm_memory_stats
+            ),
+            3,
+        ),
+        "backlog_peak": max(
+            (int(row.get("backlog_peak") or 0) for row in arm_memory_stats), default=0
+        ),
         "metering_complete": all(
             bool(row.get("metering_complete")) for row in arm_memory_stats
         ),

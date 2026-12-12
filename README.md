@@ -76,7 +76,8 @@ External memory systems (live only; each has a sidecar template in
   cognify barrier, pinned image (`configs/cognee.json`);
 - `claude_mem` — claude-mem 17.3.5 (npm `claude-mem`) through its own
   Codex hooks, local worker and local Chroma (no MCP tools for the agent),
-  one install per scenario
+  one install per scenario; the replay is paced to the observer's queue,
+  its retry with reasoning disabled goes out as built, auto-update is off
   (`configs/claude_mem.json`, [docs/CLAUDE_MEM.md](docs/CLAUDE_MEM.md)).
 - `memobase` — Memobase self-hosted (the developer's own docker stack:
   pinned `ghcr.io/memodb-io/memobase:0.0.42`, `pgvector/pgvector:pg17`,

@@ -31,6 +31,8 @@
     "poll_interval_s": 2.0,
     "settle_polls": 3,
     "worker_start_timeout_s": 120,
-    "status_timeout_s": 10
+    "status_timeout_s": 10,
+    "observer_backlog_max": 4,
+    "observer_backlog_timeout_s": 600
   }
 }
