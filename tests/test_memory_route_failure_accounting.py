@@ -11,13 +11,21 @@ Cognee and LedgerMind arms. These tests pin both fixes:
   still fails as ``llm_upstream_failures``; the runner route keeps the
   old pass-through behavior;
 - the arm-end route deltas (length cuts, upstream failures, absorbed
-  429s) reach the arm's ``memory_extraction`` metrics.
+  429s, embedding failures) reach the arm's ``memory_extraction``
+  metrics on every memory arm with a route proxy; Graphiti and
+  claude-mem own one proxy per family, and their counts are summed with
+  each family counted once;
+- every run's manifest records its ``launch`` block (argv, the
+  ``--config`` overlay's absolute path and sha256, the interpreter).
 """
 
 from __future__ import annotations
 
 import email.utils
+import hashlib
 import json
+import platform
+import socket
 import sys
 import threading
 import time
@@ -34,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from harness import session_action_baselines as sab  # noqa: E402
 from harness.metering_proxy import MeteringProxy, _retry_after_delay  # noqa: E402
 from tools import run_session_baselines as runner  # noqa: E402
 
@@ -190,13 +199,13 @@ def _post(proxy: MeteringProxy) -> int:
         return int(exc.code)
 
 
-def _post_embedding(proxy: MeteringProxy) -> int:
+def _post_embedding(proxy: MeteringProxy, key: str = CLIENT_KEY) -> int:
     request = urllib.request.Request(
         f"http://127.0.0.1:{proxy.port}/v1/embeddings",
         data=json.dumps({"model": "nomic", "input": "hi"}).encode(),
         headers={
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {CLIENT_KEY}",
+            "Authorization": f"Bearer {key}",
         },
         method="POST",
     )
@@ -205,6 +214,14 @@ def _post_embedding(proxy: MeteringProxy) -> int:
             return int(response.status)
     except urllib.error.HTTPError as exc:
         return int(exc.code)
+
+
+def _closed_port() -> int:
+    """A loopback port with nothing listening, so connections are refused."""
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 def _rows(proxy: MeteringProxy) -> list[dict]:
@@ -502,12 +519,14 @@ def test_route_failure_counts_reach_rows_and_metrics():
         "llm_length_truncated": 1,
         "llm_upstream_failures": 2,
         "llm_rate_limited_retries": 0,
+        "embedding_upstream_failures": 1,
     }
     proxy = FakeSnapshotProxy(
         {
             "llm_length_truncated": 4,
             "llm_upstream_failures": 2,
             "llm_rate_limited_retries": 9,
+            "embedding_upstream_failures": 3,
         }
     )
     counts = runner._route_failure_counts(proxy, baseline0)
@@ -515,6 +534,7 @@ def test_route_failure_counts_reach_rows_and_metrics():
         "extraction_length_truncated": 3,
         "extraction_upstream_failures": 0,
         "extraction_rate_limited_retries": 9,
+        "embedding_upstream_failures": 2,
     }
     results = {
         "a": ({}, [], {"scenario_id": "I1"}),
@@ -534,20 +554,46 @@ def test_route_failure_counts_need_a_proxy_and_baseline():
     assert results["a"][2] == {}
 
 
-def _limits() -> SimpleNamespace:
+def _resolved() -> SimpleNamespace:
+    """Stub of a resolved arm config with every attribute an aggregator reads."""
+
     return SimpleNamespace(
-        limits=SimpleNamespace(max_rounds_per_probe=1, max_rounds_per_run=1),
+        limits=SimpleNamespace(
+            max_rounds_per_probe=1, max_rounds_per_run=1, calls_per_dream_reserve=1
+        ),
         cognify_mode="default",
+        max_episodes_per_family=1,
+        max_episodes_per_run=1,
+        chroma_enabled=False,
+        max_hook_events_per_family=1,
+        max_hook_events_per_run=1,
+        max_rounds_per_family=1,
+        max_rounds_per_run=1,
     )
 
 
+MEMORY_ARMS = [
+    (runner._aggregate_hindsight_stats, "_hindsight_config"),
+    (runner._aggregate_cognee_stats, "_cognee_config"),
+    (runner._aggregate_ledgermind_stats, "_ledgermind_config"),
+    (runner._aggregate_honcho_stats, "_honcho_config"),
+    (runner._aggregate_supermemory_stats, "_supermemory_config"),
+    (runner._aggregate_graphiti_stats, "_graphiti_config"),
+    (runner._aggregate_claude_mem_stats, "_claude_mem_config"),
+    (runner._aggregate_memobase_stats, "_memobase_config"),
+    (runner._aggregate_letta_stats, "_letta_config"),
+]
+# One proxy per family: each family's count is stamped on its own rows.
+PER_FAMILY_ARMS = [
+    (runner._aggregate_graphiti_stats, "_graphiti_config"),
+    (runner._aggregate_claude_mem_stats, "_claude_mem_config"),
+]
+# One proxy per arm: every row carries the same arm-wide count.
+ARM_WIDE_ARMS = [arm for arm in MEMORY_ARMS if arm not in PER_FAMILY_ARMS]
+
+
 @pytest.mark.parametrize(
-    ("aggregate", "config_key"),
-    [
-        (runner._aggregate_hindsight_stats, "_hindsight_config"),
-        (runner._aggregate_cognee_stats, "_cognee_config"),
-        (runner._aggregate_ledgermind_stats, "_ledgermind_config"),
-    ],
+    ("aggregate", "config_key"), MEMORY_ARMS, ids=[key for _f, key in MEMORY_ARMS]
 )
 def test_aggregates_report_route_failure_counts(aggregate, config_key):
     row = {
@@ -557,8 +603,169 @@ def test_aggregates_report_route_failure_counts(aggregate, config_key):
         "route_extraction_length_truncated": 2,
         "route_extraction_upstream_failures": 5,
         "route_extraction_rate_limited_retries": 7,
+        "route_embedding_upstream_failures": 3,
     }
-    metrics = aggregate({config_key: _limits()}, [row, dict(row)])
+    # Two rows of one family: its count is booked once, not per row.
+    metrics = aggregate({config_key: _resolved()}, [row, dict(row)])
     assert metrics["extraction_length_truncated"] == 2
     assert metrics["extraction_upstream_failures"] == 5
     assert metrics["extraction_rate_limited_retries"] == 7
+    assert metrics["embedding_upstream_failures"] == 3
+
+
+def _family_row(scenario_id: str, probe_id: str, upstream_failures: int) -> dict:
+    return {
+        "scenario_id": scenario_id,
+        "probe_id": probe_id,
+        "metering_complete": True,
+        "route_extraction_upstream_failures": upstream_failures,
+    }
+
+
+@pytest.mark.parametrize(
+    ("aggregate", "config_key"),
+    PER_FAMILY_ARMS,
+    ids=[key for _f, key in PER_FAMILY_ARMS],
+)
+def test_per_family_route_counts_sum_over_families(aggregate, config_key):
+    rows = [
+        _family_row("I1", "I1-P1", 2),
+        _family_row("I1", "I1-P2", 2),
+        _family_row("I2", "I2-P1", 3),
+    ]
+    metrics = aggregate({config_key: _resolved()}, rows)
+    # I1 gives two rows and is counted once at 2; I2 adds its own 3.
+    assert metrics["extraction_upstream_failures"] == 5
+
+
+@pytest.mark.parametrize(
+    ("aggregate", "config_key"),
+    ARM_WIDE_ARMS,
+    ids=[key for _f, key in ARM_WIDE_ARMS],
+)
+def test_arm_wide_route_counts_are_read_once_not_summed(aggregate, config_key):
+    rows = [_family_row("I1", "I1-P1", 4), _family_row("I2", "I2-P1", 4)]
+    metrics = aggregate({config_key: _resolved()}, rows)
+    assert metrics["extraction_upstream_failures"] == 4
+
+
+def test_route_metrics_stay_absent_without_stamps():
+    assert runner._route_failure_metrics([{"scenario_id": "I1"}]) == {}
+    assert runner._route_failure_metrics([{"scenario_id": "I1"}], per_family=True) == {}
+
+
+@pytest.mark.parametrize("upstream_status", [429, 500])
+def test_embedding_non_2xx_counts_as_failure_not_call(
+    tmp_path, upstream, upstream_status
+):
+    RateLimitedUpstream.limited = 100
+    RateLimitedUpstream.limited_status = upstream_status
+    RateLimitedUpstream.retry_after = None
+    proxy, sleeps = _make_proxy(
+        tmp_path,
+        upstream,
+        retry_rate_limited=True,
+        upstream_embedding_base_url=(
+            f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+        ),
+    )
+    try:
+        assert _post_embedding(proxy) == upstream_status
+    finally:
+        proxy.stop()
+    # Embeddings are never retried, and a failed embedding is no call.
+    assert sleeps == []
+    snap = proxy.snapshot()
+    assert snap["embedding_upstream_failures"] == 1
+    assert snap["embedding_calls"] == 0
+    assert snap["llm_upstream_failures"] == 0
+
+
+def test_embedding_200_is_a_call_not_a_failure(tmp_path, upstream):
+    proxy, _unused = _make_proxy(
+        tmp_path,
+        upstream,
+        upstream_embedding_base_url=(
+            f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+        ),
+    )
+    try:
+        assert _post_embedding(proxy) == 200
+    finally:
+        proxy.stop()
+    snap = proxy.snapshot()
+    assert snap["embedding_calls"] == 1
+    assert snap["embedding_upstream_failures"] == 0
+
+
+def test_embedding_transport_error_counts_as_failure(tmp_path, upstream):
+    proxy, _unused = _make_proxy(
+        tmp_path,
+        upstream,
+        upstream_embedding_base_url=f"http://127.0.0.1:{_closed_port()}/v1",
+    )
+    try:
+        assert _post_embedding(proxy) == 502
+    finally:
+        proxy.stop()
+    snap = proxy.snapshot()
+    assert snap["embedding_upstream_failures"] == 1
+    assert snap["embedding_calls"] == 0
+
+
+def test_embedding_auth_rejection_is_not_an_upstream_failure(tmp_path, upstream):
+    proxy, _unused = _make_proxy(
+        tmp_path,
+        upstream,
+        upstream_embedding_base_url=(
+            f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+        ),
+    )
+    try:
+        assert _post_embedding(proxy, key="wrong-key") == 401
+    finally:
+        proxy.stop()
+    # The proxy answered the client itself; upstream was never asked.
+    assert RateLimitedUpstream.calls == 0
+    assert proxy.snapshot()["embedding_upstream_failures"] == 0
+
+
+def test_launch_provenance_pins_the_overlay_and_interpreter(tmp_path, monkeypatch):
+    overlay = tmp_path / "scenario.json"
+    overlay.write_text('{"name": "demo"}\n', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    launch = runner.launch_provenance(["--config", "scenario.json"], "scenario.json")
+    assert launch == {
+        "argv": ["--config", "scenario.json"],
+        "config_path": str(overlay.resolve()),
+        "config_sha256": hashlib.sha256(overlay.read_bytes()).hexdigest(),
+        "python_executable": sys.executable,
+        "python_version": platform.python_version(),
+    }
+    # A process started without the config file has no overlay to pin.
+    bare = runner.launch_provenance([], None)
+    assert "config_path" not in bare
+    assert "config_sha256" not in bare
+
+
+def test_manifest_carries_the_launch_block_only_when_given():
+    launch = {
+        "argv": ["--config", "scenario.json"],
+        "config_path": "/abs/scenario.json",
+        "config_sha256": "0" * 64,
+        "python_executable": "/usr/bin/python3",
+        "python_version": "3.12.0",
+    }
+    base = {"arms": ["no_memory"], "mode": "offline", "language": "en"}
+    common = {
+        "tasks": {},
+        "rubrics": {},
+        "prompts": {},
+        "catalogs": {},
+        "source_hashes": {},
+        "derived": False,
+    }
+    manifest = sab.build_manifest(config={**base, "launch": launch}, **common)
+    assert manifest["launch"] == launch
+    # A bundle recorded before the block existed has no such key.
+    assert "launch" not in sab.build_manifest(config=base, **common)

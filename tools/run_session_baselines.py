@@ -15,6 +15,7 @@ import re
 import json
 import re
 import os
+import platform
 import sys
 import threading
 import uuid
@@ -3346,6 +3347,7 @@ _ROUTE_FAILURE_KEYS = {
     "llm_length_truncated": "extraction_length_truncated",
     "llm_upstream_failures": "extraction_upstream_failures",
     "llm_rate_limited_retries": "extraction_rate_limited_retries",
+    "embedding_upstream_failures": "embedding_upstream_failures",
 }
 
 
@@ -3404,18 +3406,73 @@ def _stamp_route_failure_counts(
                 row[f"route_{name}"] = int(value)
 
 
-def _route_failure_metrics(arm_memory_stats: list[dict[str, Any]]) -> dict[str, int]:
-    """Aggregator view of the stamped arm-wide route counts."""
+def _route_baseline(proxy: Any) -> dict[str, Any] | None:
+    """Route snapshot of a per-family proxy taken before its first call.
 
+    ``None`` for offline fakes without a snapshot, which then get no
+    route counts (see ``_route_failure_counts``).
+    """
+
+    snapshot_fn = getattr(proxy, "snapshot", None)
+    if not callable(snapshot_fn):
+        return None
+    try:
+        snapshot = snapshot_fn()
+    except Exception:
+        return None
+    return dict(snapshot) if isinstance(snapshot, Mapping) and snapshot else None
+
+
+def _stamp_family_route_failure_counts(
+    results: Mapping[int, Any],
+    families: list[dict[str, Any]],
+    marks: Mapping[str, tuple[Any, dict[str, Any] | None]],
+) -> None:
+    """Per-family proxies: each family's own route deltas on its rows only.
+
+    ``marks`` maps a scenario id to the family's proxy and its
+    ``_route_baseline`` taken right after the proxy was created.
+    """
+
+    for family in families:
+        proxy, baseline0 = marks.get(str(family["scenario_id"]), (None, None))
+        indices = {int(entry["job_index"]) for entry in family["entries"]}
+        _stamp_route_failure_counts(
+            {index: value for index, value in results.items() if index in indices},
+            _route_failure_counts(proxy, baseline0),
+        )
+
+
+def _route_failure_metrics(
+    arm_memory_stats: list[dict[str, Any]], *, per_family: bool = False
+) -> dict[str, int]:
+    """Aggregator view of the stamped route counts.
+
+    One proxy per arm stamps the same arm-wide count on every row, so
+    ``max`` over the rows reads it. Graphiti and claude-mem own one proxy
+    per family and stamp each family's own count on that family's rows:
+    with ``per_family`` the count is ``max`` within each ``scenario_id``
+    and the families are summed, so a family giving several rows is
+    counted once.
+    """
+
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in arm_memory_stats:
+        key = str(row.get("scenario_id") or "") if per_family else ""
+        groups.setdefault(key, []).append(row)
     out: dict[str, int] = {}
     for name in _ROUTE_FAILURE_KEYS.values():
-        values = [
-            int(row[f"route_{name}"])
-            for row in arm_memory_stats
-            if row.get(f"route_{name}") is not None
-        ]
-        if values:
-            out[name] = max(values)
+        per_group: list[int] = []
+        for rows in groups.values():
+            values = [
+                int(row[f"route_{name}"])
+                for row in rows
+                if row.get(f"route_{name}") is not None
+            ]
+            if values:
+                per_group.append(max(values))
+        if per_group:
+            out[name] = sum(per_group)
     return out
 
 
@@ -3972,6 +4029,7 @@ def _aggregate_honcho_stats(
         "embedding_calls": total("embedding_calls"),
         "embedding_tokens": total("embedding_tokens"),
         "embedding_cost_usd": 0.0,
+        **_route_failure_metrics(arm_memory_stats),
         "tool_fed": total("tool_fed"),
         "tool_queued": total("tool_queued"),
         "tool_orphan_results": total("tool_orphan_results"),
@@ -4188,6 +4246,7 @@ def _aggregate_supermemory_stats(
         "embedding_calls": total("embedding_calls"),
         "embedding_tokens": total("embedding_tokens"),
         "embedding_cost_usd": 0.0,
+        **_route_failure_metrics(arm_memory_stats),
         "mcp_tool_calls": 0,
         "metering_complete": metering_complete,
         "family_errors": family_errors,
@@ -6854,6 +6913,7 @@ def _aggregate_graphiti_stats(
         "embedding_calls": total("embedding_calls"),
         "embedding_tokens": total("embedding_tokens"),
         "embedding_cost_usd": 0.0,
+        **_route_failure_metrics(arm_memory_stats, per_family=True),
         "mcp_tool_calls": 0,
         "metering_complete": all(
             bool(row.get("metering_complete")) for row in arm_memory_stats
@@ -7089,6 +7149,7 @@ def _run_graphiti_family_parallel(
     results: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
     prepared: dict[str, GraphitiBackend] = {}
     meters: list[Any] = []
+    family_marks: dict[str, tuple[Any, dict[str, Any] | None]] = {}
     try:
         # Fail-fast prepare: every family's client (pinned MCP checkout
         # check, graphiti-core version, FalkorDB indices) starts before
@@ -7098,6 +7159,7 @@ def _run_graphiti_family_parallel(
             backend, meter = make_backend(scenario_id)
             if meter is not None:
                 meters.append(meter)
+            family_marks[scenario_id] = (meter, _route_baseline(meter))
             backend.prepare()
             prepared[scenario_id] = backend
         if isinstance(config.get("graphiti"), dict):
@@ -7116,6 +7178,8 @@ def _run_graphiti_family_parallel(
             ]
             for future in as_completed(futures):
                 results.update(future.result())
+        # Arm-end route deltas per family (each family owns its proxy).
+        _stamp_family_route_failure_counts(results, families, family_marks)
     finally:
         for backend in prepared.values():
             try:
@@ -7339,6 +7403,7 @@ def _aggregate_claude_mem_stats(
         "extraction_cost_usd": sum(
             float(row.get("observer_cost_usd") or 0.0) for row in arm_memory_stats
         ),
+        **_route_failure_metrics(arm_memory_stats, per_family=True),
         "rejected_stream_calls": total("rejected_stream_calls"),
         "chroma_enabled": resolved.chroma_enabled,
         "chroma_waits": total("chroma_waits"),
@@ -7596,6 +7661,7 @@ def _run_claude_mem_family_parallel(
     results: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
     prepared: dict[str, Any] = {}
     meters: list[Any] = []
+    family_marks: dict[str, tuple[Any, dict[str, Any] | None]] = {}
     try:
         # Fail-fast prepare: every family's install (pinned plugin files,
         # worker start and health, version check) comes up before the
@@ -7605,6 +7671,7 @@ def _run_claude_mem_family_parallel(
             backend, meter = make_backend(scenario_id)
             if meter is not None and test_factory is None:
                 meters.append(meter)
+            family_marks[scenario_id] = (meter, _route_baseline(meter))
             prepared[scenario_id] = backend
             backend.prepare()
         if isinstance(config.get("claude_mem"), dict):
@@ -7623,6 +7690,8 @@ def _run_claude_mem_family_parallel(
             ]
             for future in as_completed(futures):
                 results.update(future.result())
+        # Arm-end route deltas per family (each family owns its proxy).
+        _stamp_family_route_failure_counts(results, families, family_marks)
     finally:
         for backend in prepared.values():
             try:
@@ -8138,6 +8207,7 @@ def _aggregate_memobase_stats(
         ),
         "embedding_calls": total("embedding_calls"),
         "embedding_tokens": total("embedding_tokens"),
+        **_route_failure_metrics(arm_memory_stats),
         "caps": {
             "max_rounds_per_family": resolved.max_rounds_per_family,
             "max_rounds_per_run": resolved.max_rounds_per_run,
@@ -8395,6 +8465,15 @@ def _run_memobase_family_parallel(
             ]
             for future in as_completed(futures):
                 results.update(future.result())
+        # Arm-end route deltas of the arm's one memory proxy, from the
+        # snapshot the server took at start (before any call).
+        _stamp_route_failure_counts(
+            results,
+            _route_failure_counts(
+                getattr(server, "proxy", None),
+                getattr(server, "proxy_baseline0", None),
+            ),
+        )
         if _memobase_metering_reconciles(server, run_counter) is False:
             for _trace, _calls, row in results.values():
                 if isinstance(row, dict):
@@ -8727,6 +8806,15 @@ def _run_honcho_family_parallel(
             futures = [pool.submit(process_family, family) for family in families]
             for future in as_completed(futures):
                 results.update(future.result())
+        # Arm-end route deltas of the arm's one memory proxy.
+        _stamp_route_failure_counts(
+            results,
+            _route_failure_counts(
+                getattr(server, "proxy", None),
+                honcho_run_counter.get("honcho_proxy_baseline0")
+                or getattr(server, "proxy_baseline0", None),
+            ),
+        )
         # Arm-end telescoping reconciliation: settled run-wide LLM
         # totals must equal final route snapshot minus baseline0.
         # On mismatch, every stage row flips metering_complete to
@@ -9328,6 +9416,7 @@ def _aggregate_letta_stats(
         "embedding_calls": 0,
         "embedding_tokens": 0,
         "embedding_cost_usd": 0.0,
+        **_route_failure_metrics(arm_memory_stats),
         "mcp_tool_calls": 0,
         "metering_complete": all(
             bool(row.get("metering_complete")) for row in arm_memory_stats
@@ -9555,6 +9644,14 @@ def _run_letta_family_parallel(
             futures = [pool.submit(process_family, family) for family in families]
             for future in as_completed(futures):
                 results.update(future.result())
+        # Arm-end route deltas of the arm's one memory proxy.
+        _stamp_route_failure_counts(
+            results,
+            _route_failure_counts(
+                getattr(server, "proxy", None),
+                getattr(server, "proxy_baseline0", None),
+            ),
+        )
         if isinstance(block, dict):
             errors = {}
             for family_id, fam_backend in family_backends.items():
@@ -9919,6 +10016,16 @@ def _run_supermemory_family_parallel(
                     and str(row.get("scenario_id") or "") in arm_end_errors
                 ):
                     row["metering_complete"] = False
+        # Arm-end route deltas of the arm's one memory proxy, after the
+        # arm-end settle so the late memory calls are included.
+        _stamp_route_failure_counts(
+            results,
+            _route_failure_counts(
+                getattr(server, "proxy", None),
+                run_counter.get("supermemory_proxy_baseline0")
+                or getattr(server, "proxy_baseline0", None),
+            ),
+        )
         # Arm-end reconciliation: settled run-wide LLM totals must equal
         # the route's final snapshot minus baseline0.
         if (
@@ -10158,6 +10265,29 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def launch_provenance(
+    argv: Sequence[str], config_path: str | Path | None
+) -> dict[str, Any]:
+    """How this run was launched, for the manifest's ``launch`` block.
+
+    ``config_path`` is the ``--config`` scenario overlay: its absolute
+    path (resolved from the working directory, as ``load_config`` reads
+    it) and the sha256 of its bytes. The only CLI option is that path,
+    so no argument carries a secret and ``argv`` is recorded as given.
+    """
+
+    block: dict[str, Any] = {
+        "argv": [str(item) for item in argv],
+        "python_executable": sys.executable,
+        "python_version": platform.python_version(),
+    }
+    if config_path is not None:
+        path = Path(config_path).expanduser().resolve()
+        block["config_path"] = str(path)
+        block["config_sha256"] = digest_file(path)
+    return block
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, help="Path to the JSON run config")
@@ -10200,8 +10330,10 @@ def run_repeated(config: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
     args = build_arg_parser().parse_args(argv)
     config = load_config(args.config)
+    config["launch"] = launch_provenance(raw_argv, args.config)
     summary = run_repeated(config)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

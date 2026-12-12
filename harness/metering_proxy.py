@@ -306,6 +306,10 @@ class MeteringProxy:
             "embedding_tokens": 0,
             "embedding_cost_usd": 0.0,
             "embedding_estimated_token_calls": 0,
+            # Embedding answers that are not 2xx, and transport failures
+            # (status 0), on the embedding leg. Local auth rejections are
+            # the proxy's own answer, so they are not counted here.
+            "embedding_upstream_failures": 0,
             "rerank_calls": 0,
             "rejected_stream_calls": 0,
             "rejected_auth_calls": 0,
@@ -433,6 +437,12 @@ class MeteringProxy:
                 self._counters["embedding_tokens"] += int(row.get("prompt_tokens") or 0)
                 if row.get("tokens_source") == "estimated":
                     self._counters["embedding_estimated_token_calls"] += 1
+            elif (
+                row.get("kind") == "embedding"
+                and not row.get("rejected_auth")
+                and not (200 <= int(row.get("upstream_status") or 0) < 300)
+            ):
+                self._counters["embedding_upstream_failures"] += 1
             if row.get("rejected_stream"):
                 self._counters["rejected_stream_calls"] += 1
             if row.get("rejected_auth"):

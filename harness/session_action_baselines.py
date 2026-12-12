@@ -2122,6 +2122,12 @@ def build_manifest(
             "Mini tasks are render-time derived from public rubric fields (self-test only).",
         ],
     }
+    # Launch provenance (CLI argv, config overlay path and sha256,
+    # interpreter). Written only when the runner supplies it, so bundles
+    # recorded before this key existed keep their manifests as they were.
+    launch = config.get("launch")
+    if isinstance(launch, Mapping) and launch:
+        manifest["launch"] = dict(launch)
     if config.get("hooks_file_sha256"):
         hooks = list(config.get("hooks") or ())
         manifest["hooks_file_sha256"] = str(config["hooks_file_sha256"])

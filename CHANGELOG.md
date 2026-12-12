@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Six more memory arms show failed and cut memory calls; manifests record
+  the launch:** Honcho, Supermemory, Memobase, Letta, Graphiti and claude-mem
+  now report `extraction_length_truncated`, `extraction_upstream_failures`
+  and `extraction_rate_limited_retries` in `memory_extraction`, as Hindsight,
+  Cognee and LedgerMind already do: arm-wide route deltas from baseline0 to
+  arm end. Graphiti and claude-mem run one proxy per family, so their counts
+  are summed over the families, each family counted once. The arms with
+  these counters also report `embedding_upstream_failures`: the metering
+  proxy now counts embedding answers that are not 2xx and transport errors
+  on the embedding leg (before, only successful embedding calls were
+  visible). The proxy's own auth rejections are not counted, and
+  `embedding_calls` and every other counter keep their meaning. ReMe keeps
+  its own counters and LangMem has no memory route, so neither changes. A run
+  started from the CLI writes a `launch` block into its manifests: the argv,
+  the absolute path and sha256 of the `--config` overlay, `sys.executable`
+  and the Python version. Bundles recorded before it have no such block and
+  still pass `tools/audit_bundle.py`.
 - **ReMe and Cognee keep their plugin's shipped instruction; LedgerMind
   retries as shipped:** the ReMe arm now injects the plugin's
   `<reme-guidance>` block and its untrusted-context lead line with the
