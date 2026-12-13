@@ -110,24 +110,30 @@ def _offline_in_memory(config: dict) -> dict:
 # agent_history_protocol ...-v6, output-contract schema_version 6 and
 # calls carrying agent_protocol_version 6; metrics gained the additive
 # ``no_response_retries`` counter (0 offline). Probes are byte-identical.
+# Manifest/metrics/calls hashes refreshed again for protocol v7
+# (logical clocks for families with implausible recorded times):
+# protocol_version/agent_protocol_version 7, agent_history_protocol
+# ...-v7, the additive manifest ``timestamp_clock`` block, and calls
+# carrying agent_protocol_version 7. The mini LF family stays on
+# recorded time (5/22 fast pairs), so probes are byte-identical.
 LEGACY_GOLDEN = {
     "no_memory": {
-        "manifest.json": "5d62065a8b6678ae0a4d907e1759f627929ecc3454e1ef022a46824b870a856d",
-        "metrics.json": "45a7fa0b88ccfd2ef127cdb388c8c081d408851636f85840887a588a462591dc",
+        "manifest.json": "f499424261ca8e07d08eba1637298cc6e3f4730b5d78ce5115812de50e3fe0eb",
+        "metrics.json": "c161ba8f2f83c69ec86a3865321bf3e77f7bdd83b4bd7770063602cfeef2141c",
         "probes.jsonl": "33d031d6b8d590f58dec34f0c0b3927422475cd50fd9720073878d5ac7c1a1ff",
-        "calls.jsonl": "05734643c951777a248534f0faf442153de5103895c8f044c08e4826719f95ee",
+        "calls.jsonl": "2902db6ac8222f608a41c6663c1481456882a3f0bfefd975290aecbdd29856a7",
     },
     "raw_history": {
-        "manifest.json": "5d62065a8b6678ae0a4d907e1759f627929ecc3454e1ef022a46824b870a856d",
-        "metrics.json": "44780a4f46d488c9ad6fb95ca7c842d609542f2a72b13a70cb7baf05721b8e68",
+        "manifest.json": "f499424261ca8e07d08eba1637298cc6e3f4730b5d78ce5115812de50e3fe0eb",
+        "metrics.json": "4d0f1b0dcd07c87295c608001ee2079fae409f826c216fe6f0c896931d25ded7",
         "probes.jsonl": "de467fe926ed2d29b39094e3786dd5d9ab37dbd441ff2412716618d6a92fbc5b",
-        "calls.jsonl": "6f45fe98be2a958a65c1493d47e5c0378a680342aa62bff851c5f8555ed53785",
+        "calls.jsonl": "4b8700677e9bd4e6c675d098171615f2386703260a548ac7a41748406ed2ac6b",
     },
     "sqlite_fts5": {
-        "manifest.json": "e16b6d0ceb9475085bcd1179bf1d72745e95643b022a91f852737740540a17e5",
-        "metrics.json": "95fcd60dc924e7f34549794123dcbb6324fdf0425ed1f5749ac0a336a2c8ad7a",
+        "manifest.json": "98437aac5203010178ef67529e0bdfdf64e9985f559750820c60bda10b3febe8",
+        "metrics.json": "efa04e6effda3252ea425eb1512e7585a28eecea5dbdd66e62995eab0072f138",
         "probes.jsonl": "fe24505d28f03b0b130d83ba33836241555d8062fa3556880f115230bc2a35e4",
-        "calls.jsonl": "dcb022dec31bff4898e17472a59b64a50aad78c9be8e70a1bda170d010b4d4de",
+        "calls.jsonl": "762cae3b7f9bf613dcc870753ebe3f09c6b8f6715a96cb19a83cc9d55de653f6",
     },
 }
 

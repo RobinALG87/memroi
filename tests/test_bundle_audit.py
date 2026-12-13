@@ -69,6 +69,60 @@ def test_clean_offline_bundles_rescore(tmp_path):
         assert result["fields_correct"] == metrics["fields_correct"]
 
 
+def _rewrite_manifest(bundle: Path, **changes) -> None:
+    manifest = json.loads((bundle / "manifest.json").read_text("utf-8"))
+    manifest.update(changes)
+    (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_v7_bundle_verifies_rescores_and_declares_timestamp_clock(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    manifest = json.loads((bundle / "manifest.json").read_text("utf-8"))
+    assert manifest["protocol_version"] == 7
+    assert manifest["agent_protocol_version"] == 7
+    assert manifest["agent_history_protocol"] == sab.AGENT_HISTORY_PROTOCOL
+    clock = manifest["timestamp_clock"]
+    assert clock["rule"] == "family_uses_logical_clock"
+    assert clock["logical_clock_families"] == sorted(clock["logical_clock_families"])
+    assert clock["families"]
+    assert sab.verify_action_bundle(bundle)["ok"]
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+
+
+def test_v6_legacy_bundle_still_verifies_and_rescores(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    legacy = tmp_path / "v6_legacy"
+    shutil.copytree(bundle, legacy)
+    _rewrite_manifest(
+        legacy,
+        protocol_version=6,
+        agent_protocol_version=6,
+        agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V6,
+    )
+    rows = _rows(legacy / "calls.jsonl")
+    for row in rows:
+        if "agent_protocol_version" in row:
+            row["agent_protocol_version"] = 6
+    _write_rows(legacy / "calls.jsonl", rows)
+    assert sab.verify_action_bundle(legacy)["ok"]
+    result = rescore_action_bundle(legacy, **DATA)
+    assert result["ok"], result["errors"]
+
+
+def test_v7_bundle_with_v6_history_string_is_rejected(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    forged = tmp_path / "v7_forged_history"
+    shutil.copytree(bundle, forged)
+    _rewrite_manifest(forged, agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V6)
+    verification = sab.verify_action_bundle(forged)
+    assert not verification["ok"]
+    assert any("history protocol" in e for e in verification["errors"])
+    result = rescore_action_bundle(forged, **DATA)
+    assert not result["ok"]
+    assert any("history protocol" in e for e in result["errors"])
+
+
 def test_edited_evaluation_and_metrics_are_rejected(tmp_path):
     bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
     assert sab.verify_action_bundle(bundle)["ok"]

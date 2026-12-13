@@ -244,7 +244,7 @@ def test_offline_mini_produces_three_verified_bundles(
         assert all(call.get("tool_count", 0) > 0 for call in bundle["calls"])
         first_call = bundle["calls"][0]
         assert first_call["messages"] == bundle["probes"][0]["conversation"][:2]
-        assert all(item["agent_protocol_version"] == 6 for item in bundle["calls"])
+        assert all(item["agent_protocol_version"] == 7 for item in bundle["calls"])
 
 
 def test_budget_guard_checks_before_each_call(tmp_path: Path) -> None:

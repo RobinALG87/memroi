@@ -131,7 +131,7 @@ def test_action_catalog_is_stable_and_finish_is_last() -> None:
     assert [entry["action"] for entry in catalog][-1] == "finish"
     assert [item["name"] for item in catalog[-1]["parameters"]] == ["deployment_window"]
     contract = sab.output_contract(catalog)
-    assert contract["schema_version"] == 6
+    assert contract["schema_version"] == 7
     assert contract["contract_name"] == "session_action_tools"
     tool_names = [tool["function"]["name"] for tool in contract["tools"]]
     assert tool_names == [entry["action"] for entry in catalog]
@@ -451,7 +451,7 @@ def test_manifest_digests_and_bundle_verifier(tmp_path: Path) -> None:
         derived=True,
     )
     assert manifest["agent_history_protocol"] == sab.AGENT_HISTORY_PROTOCOL
-    assert manifest["agent_protocol_version"] == 6
+    assert manifest["agent_protocol_version"] == 7
     assert manifest["task_digests_by_probe"]["P1"] == sab.public_task_digest(task)
     assert manifest["action_catalog_digests_by_probe"]["P1"] == sab.digest_json(catalog)
     assert manifest["system_prompt_digest"] == sab.digest_json({"P1": prompt})
@@ -572,7 +572,7 @@ def test_manifest_protocol_label_is_additive() -> None:
         derived=True,
     )
     assert manifest["protocol"] == "action_task"
-    assert manifest["protocol_version"] == 6
+    assert manifest["protocol_version"] == 7
     assert manifest["reasoning"]["style"] == "nested_openrouter"
     assert (
         sab.build_manifest(
@@ -719,7 +719,7 @@ def test_mini_rubric_derives_v3_without_forbidden() -> None:
         assert "forbidden" not in rule and "equivalents" not in rule
 
 
-def test_manifest_rubric_version_v6_and_manual_review_ban(tmp_path: Path) -> None:
+def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> None:
     parts = mini_parts()
     manifest = sab.build_manifest(
         config={"arms": ["no_memory"], "mode": "offline"},
@@ -730,7 +730,7 @@ def test_manifest_rubric_version_v6_and_manual_review_ban(tmp_path: Path) -> Non
         source_hashes={"sessions": "s", "rubric": "r"},
         derived=True,
     )
-    assert manifest["protocol_version"] == 6
+    assert manifest["protocol_version"] == 7
     assert manifest["rubric_version"] == 3
     probe = {
         "probe_id": "P1",
@@ -790,11 +790,53 @@ def test_manifest_rubric_version_v6_and_manual_review_ban(tmp_path: Path) -> Non
         calls=[{"agent_protocol_version": 5}],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is True
+    # A genuine v6 manifest (previous protocol, rubric v3) still verifies.
+    sab.write_bundle(
+        bundle,
+        manifest={
+            **manifest,
+            "protocol_version": 6,
+            "agent_protocol_version": 6,
+            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V6,
+        },
+        metrics={"probes_total": 1},
+        probes=[probe],
+        calls=[{"agent_protocol_version": 6}],
+    )
+    assert sab.verify_action_bundle(bundle)["ok"] is True
     # A v6 manifest without rubric_version gets no legacy fallback.
     sab.write_bundle(
         bundle,
         manifest={
+            **{
+                key: value for key, value in manifest.items() if key != "rubric_version"
+            },
+            "protocol_version": 6,
+            "agent_protocol_version": 6,
+            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V6,
+        },
+        metrics={"probes_total": 1},
+        probes=[probe],
+        calls=[],
+    )
+    assert sab.verify_action_bundle(bundle)["ok"] is False
+    # The current (v7) manifest without rubric_version is likewise rejected.
+    sab.write_bundle(
+        bundle,
+        manifest={
             key: value for key, value in manifest.items() if key != "rubric_version"
+        },
+        metrics={"probes_total": 1},
+        probes=[probe],
+        calls=[],
+    )
+    assert sab.verify_action_bundle(bundle)["ok"] is False
+    # A v7 manifest carrying the v6 history string is rejected.
+    sab.write_bundle(
+        bundle,
+        manifest={
+            **manifest,
+            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V6,
         },
         metrics={"probes_total": 1},
         probes=[probe],
