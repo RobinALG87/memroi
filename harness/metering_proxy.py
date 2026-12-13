@@ -65,6 +65,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+try:
+    from harness.cache_cost_sim import compute_wire_chain, resolve_cache_params
+except ImportError:  # pragma: no cover - loaded with harness/ on sys.path
+    from cache_cost_sim import compute_wire_chain, resolve_cache_params  # type: ignore[no-redef]
+
 _TOKEN_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 
 
@@ -368,6 +373,8 @@ class MeteringProxy:
         retry_rate_limited: bool = False,
         sleep: Callable[[float], None] = time.sleep,
         monotonic_clock: Callable[[], float] = time.monotonic,
+        cache_chain: bool = False,
+        cache_chain_block_tokens: int | None = None,
     ) -> None:
         if not upstream_llm_base_url.strip():
             raise ValueError("metering proxy: upstream LLM base_url is required")
@@ -492,6 +499,33 @@ class MeteringProxy:
         # problem too): three retries on fixed pauses (2, 5, 15 s).
         self._retry_rate_limited = bool(retry_rate_limited)
         self._sleep = sleep
+        # Opt-in prompt-cache hash chain (memory routes only, branch
+        # "b" of the cache-costing plan): one chained-SHA256 chain over
+        # the final wire body's benchmark-token blocks, stamped with a
+        # monotonic per-instance seq, so the offline simulator can
+        # price memory legs from ledger rows alone. Bodies are hashed
+        # in memory and never written; only digests land in the ledger.
+        # Off by default: ledger rows stay byte-for-byte as before. The
+        # block size resolves from the model config (an explicit value
+        # wins; the runner passes its run config's) so the chain and
+        # the simulator's snapshot can never drift apart silently.
+        self._cache_chain = bool(cache_chain)
+        if cache_chain_block_tokens is not None and (
+            isinstance(cache_chain_block_tokens, bool)
+            or not isinstance(cache_chain_block_tokens, int)
+            or cache_chain_block_tokens < 1
+        ):
+            raise ValueError(
+                "metering proxy: cache_chain_block_tokens must be a "
+                f"positive int, got {cache_chain_block_tokens!r}"
+            )
+        if cache_chain_block_tokens is not None:
+            self._cache_chain_block_tokens = int(cache_chain_block_tokens)
+        elif self._cache_chain:
+            self._cache_chain_block_tokens = resolve_cache_params().block_tokens
+        else:
+            self._cache_chain_block_tokens = 0
+        self._cache_chain_seq = 0
         self._route_name: str | None = None
         # Base of this run's gateway prompt-cache keys, pushed in by
         # GatewayProxy.register_route (None for a standalone proxy with
@@ -1054,6 +1088,34 @@ class MeteringProxy:
                     }
                     prompt_cache_key_used = _ledger_safe_cache_key(candidate)
 
+        # Cache-cost hash chain (opt-in, LLM leg only): computed ONCE
+        # here, on the final body after every rewrite and the
+        # prompt_cache_key splice above, before the retry loop -- the
+        # same seq and chain therefore stamp the pending-retry rows,
+        # the unanswered row and the final row of this logical request.
+        # The canonical form strips prompt_cache_key and the sampling
+        # fields, so the splice itself never changes the chain.
+        # Requests refused earlier (auth/stream) never reach here and
+        # consume no seq. A chain failure must never break the proxied
+        # call: the request then simply carries no chain fields and the
+        # offline simulator marks that row incomplete.
+        cache_chain_fields: dict[str, Any] = {}
+        if self._cache_chain and kind == "llm":
+            try:
+                computed_chain = compute_wire_chain(
+                    raw=raw,
+                    request_body=request_body if request_body_is_json_object else None,
+                    is_json_object=request_body_is_json_object,
+                    block_tokens=self._cache_chain_block_tokens,
+                )
+            except Exception:
+                computed_chain = None
+            if computed_chain is not None:
+                with self._lock:
+                    self._cache_chain_seq += 1
+                    chain_seq = self._cache_chain_seq
+                cache_chain_fields = {"cache_chain_seq": chain_seq, **computed_chain}
+
         # Real deadline for retrying routes: every attempt — the first
         # included — must finish within this route's own request
         # timeout counted from the first attempt. Non-retry routes and
@@ -1131,6 +1193,8 @@ class MeteringProxy:
             ] = True
             if prompt_cache_key_used is not None:
                 pending_retry_row["prompt_cache_key"] = prompt_cache_key_used
+            if cache_chain_fields:
+                pending_retry_row.update(cache_chain_fields)
             last_status, last_content_type, last_response_body = (
                 status,
                 content_type,
@@ -1169,6 +1233,8 @@ class MeteringProxy:
             row["encoding_format_rewritten"] = True
         if prompt_cache_key_used is not None:
             row["prompt_cache_key"] = prompt_cache_key_used
+        if cache_chain_fields:
+            row.update(cache_chain_fields)
         if kind == "llm" and status == 0 and final_attempt_forwarded:
             # Sent upstream, no answer: the provider may have charged
             # for this call while its usage is unrecorded. Only the

@@ -7,7 +7,11 @@ Usage::
 
 Reads each ``<arm>/metrics.json`` under the run directory, writes
 ``summary.json`` next to them and prints a table. Costs are compared with
-``raw_history`` when that arm is present.
+``raw_history`` when that arm is present. Summary v4 also carries the
+cache-independent simulated prices (agent leg from the bundle's
+``calls.jsonl``/``manifest.json``, memory leg from ledger hash chains;
+see ``harness/cache_cost_sim.py``) -- the judge never enters them and
+JEV stays a separate factual line.
 """
 
 from __future__ import annotations

@@ -446,8 +446,10 @@ class LettaServer:
         limiter: Any | None = None,
         gateway: GatewayProxy | None = None,
         uid_gid: tuple[int, int] | None = None,
+        cache_chain_block_tokens: int | None = None,
     ) -> None:
         self.config = resolved
+        self._cache_chain_block_tokens = cache_chain_block_tokens
         self.workdir = Path(workdir).expanduser().resolve()
         self.run_token = str(run_token)
         self.reasoning_effort = reasoning_effort
@@ -499,6 +501,8 @@ class LettaServer:
             # 429s here come from the benchmark's shared quota, not from
             # what a real user would see: the hop waits and retries.
             retry_rate_limited=True,
+            cache_chain=True,
+            cache_chain_block_tokens=self._cache_chain_block_tokens,
         )
         self.proxy_baseline0 = self.proxy.snapshot()
         if embedded:

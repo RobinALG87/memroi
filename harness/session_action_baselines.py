@@ -2109,7 +2109,42 @@ def _resolved_provider_settings(config: Mapping[str, Any]) -> dict[str, Any]:
         "tpm",
         config.get("provider_tpm") if "provider_tpm" in config else config.get("tpm"),
     )
+    # USD-per-million rate table the run settles with (non-secret): the
+    # cache-cost simulator reads the bundle's own snapshot first, so a
+    # later price change can never rewrite this bundle's comparison.
+    put("input_rate_usd_per_million", config.get("input_rate_usd_per_million"))
+    put(
+        "cached_input_rate_usd_per_million",
+        config.get("cached_input_rate_usd_per_million"),
+    )
+    put("output_rate_usd_per_million", config.get("output_rate_usd_per_million"))
     return settings
+
+
+def _cost_model_snapshot_for_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Declared cache-cost model for this run: prompt-cache parameters
+    and rates resolved from the run's own provider config (the merged
+    provider file), snapshotted into every new manifest. Legacy
+    bundles carry no block and stay readable; the simulator then falls
+    back to the current model config and flags the values assumed.
+    The import is local: this module is also loaded by path."""
+    try:
+        from harness.cache_cost_sim import (
+            cost_model_snapshot,
+            resolve_cache_params,
+            resolve_rates,
+        )
+    except ImportError:  # loaded with the harness directory on sys.path
+        from cache_cost_sim import (  # type: ignore[no-redef]
+            cost_model_snapshot,
+            resolve_cache_params,
+            resolve_rates,
+        )
+
+    return cost_model_snapshot(
+        resolve_cache_params(provider_config=config),
+        resolve_rates(provider_config=config),
+    )
 
 
 def _resolved_repeats(config: Mapping[str, Any]) -> int:
@@ -2226,6 +2261,7 @@ def build_manifest(
         "provider_file_sha256": str(config.get("provider_file_sha256") or ""),
         "provider": str(config.get("provider") or "recording_mock"),
         "provider_settings": _resolved_provider_settings(config),
+        "cost_model_version": _cost_model_snapshot_for_config(config),
         "git": _git_manifest_fields(),
         "repeats": _resolved_repeats(config),
         "mode": str(config.get("mode") or "offline"),

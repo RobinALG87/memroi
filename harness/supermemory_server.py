@@ -148,8 +148,10 @@ class SupermemoryLocalServer:
         platform_label: str | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        cache_chain_block_tokens: int | None = None,
     ) -> None:
         self.config = resolved
+        self._cache_chain_block_tokens = cache_chain_block_tokens
         self.workdir = Path(workdir).expanduser().resolve()
         self.run_token = str(run_token)
         self._rates = dict(rates) if rates else dict(_DEFAULT_RATES)
@@ -345,6 +347,8 @@ class SupermemoryLocalServer:
             # 429s here come from the benchmark's shared quota, not from
             # what a real user would see: the hop waits and retries.
             retry_rate_limited=True,
+            cache_chain=True,
+            cache_chain_block_tokens=self._cache_chain_block_tokens,
         )
         self.proxy_baseline0 = self.proxy.snapshot()
         if embedded:

@@ -126,21 +126,28 @@ def _offline_in_memory(config: dict) -> dict:
 # schema_version 8, calls carrying agent_protocol_version 8, and metrics
 # gaining the additive ``transient_retries`` counter (0 offline). Probes
 # are byte-identical.
+# Manifest hashes refreshed again for the cache-cost model snapshot:
+# every manifest gains the additive ``cost_model_version`` block
+# (prompt-cache parameters + rate table resolved from the merged
+# provider config) and provider_settings gains the three rate keys.
+# Metrics, probes and calls are byte-identical. Refreshed once more
+# when the snapshot gained ``rates_source`` alongside ``params_source``
+# (the resolver's anti-laundering guard for fallback snapshots).
 LEGACY_GOLDEN = {
     "no_memory": {
-        "manifest.json": "3b69d6bb474dab5b06cdec8768ea9d0535b5f5b8a1ca271caed5f16b7c1fb18b",
+        "manifest.json": "da4febba8e2a68a378f1dad56d6b9adb9293d63f36655d6e4be725fba56e2fbe",
         "metrics.json": "62748f45ddcb79665a8509dac8e239b0eb02f7e885acc6a8fa58918bd1b39094",
         "probes.jsonl": "33d031d6b8d590f58dec34f0c0b3927422475cd50fd9720073878d5ac7c1a1ff",
         "calls.jsonl": "10044788ff7ba7905ab684fe0d49632263616ec05543adf60bcb65d01241c28f",
     },
     "raw_history": {
-        "manifest.json": "3b69d6bb474dab5b06cdec8768ea9d0535b5f5b8a1ca271caed5f16b7c1fb18b",
+        "manifest.json": "da4febba8e2a68a378f1dad56d6b9adb9293d63f36655d6e4be725fba56e2fbe",
         "metrics.json": "1ad01ddc6e0d90765d21d987cf5dc5e991ef6346b428599982ec140e888c6b2f",
         "probes.jsonl": "de467fe926ed2d29b39094e3786dd5d9ab37dbd441ff2412716618d6a92fbc5b",
         "calls.jsonl": "4269283dbdda9e2642c806df1cfade3791532da74f430e894dcfedcc0bffb219",
     },
     "sqlite_fts5": {
-        "manifest.json": "605b4392c5ce322387a72b2c54bc29082f21b80d1c350a1265f0242a4d888206",
+        "manifest.json": "44ad8807ec34eea7e831d73db0e8ba51863db892ad6dc44e39d2add4edfaad94",
         "metrics.json": "99918698f9f7be66b0d34ccefa565d4ce6825689c2e8bd7740ceb91d7ed69a10",
         "probes.jsonl": "fe24505d28f03b0b130d83ba33836241555d8062fa3556880f115230bc2a35e4",
         "calls.jsonl": "62907a53811031e859219d12fe5cff3b7d931681318daa7a50c047929680f036",

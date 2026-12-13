@@ -14,5 +14,10 @@
   "provider_token_file": "${MEMROI_SECRETS_DIR:-~/Проекты/ledgermind/ledgermind-platform/deploy/secrets}/meta_token",
   "provider_rpm": 150,
   "provider_tpm": 3000000,
-  "prompt_cache_key": true
+  "prompt_cache_key": true,
+  "prompt_cache": {
+    "block_tokens": 128,
+    "min_prefix_tokens": 128,
+    "report_offset_tokens": 12
+  }
 }

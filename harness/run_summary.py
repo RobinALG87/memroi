@@ -60,8 +60,23 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+try:
+    from harness.cache_cost_sim import (
+        resolve_cache_params,
+        resolve_rates,
+        simulate_agent_bundle,
+        simulate_memory_chains,
+    )
+except ImportError:  # pragma: no cover - loaded with harness/ on sys.path
+    from cache_cost_sim import (  # type: ignore[no-redef]
+        resolve_cache_params,
+        resolve_rates,
+        simulate_agent_bundle,
+        simulate_memory_chains,
+    )
+
 REFERENCE_ARM = "raw_history"
-SUMMARY_VERSION = 3
+SUMMARY_VERSION = 4
 COMPLETE_COST_STATUSES = frozenset(
     {
         "not_applicable",
@@ -237,13 +252,14 @@ def _is_count(value: Any) -> bool:
 # Legacy fallback for bundles written before the
 # ``extraction_unanswered_calls`` metric existed: arm-attributable proxy
 # ledgers next to the arm bundles in the run directory, as the runner
-# lays them out (``_egress_ledger_path`` names). The shared
-# ``provider_proxy`` ledger is never scanned: it is the agent leg's
-# (out of scope) and one file for a whole suite, so no row in it can be
-# attributed to one arm. Arms whose memory proxies ledger under
-# work-dir file names outside this layout (reme shards, hindsight,
-# cognee, memobase, letta, honcho, supermemory servers) have no
-# attributable ledger here and honestly stay unknown (``None``) until a
+# lays them out (``_egress_ledger_path`` names for in-process routes;
+# server backends ledger under their ``<arm>_work`` directories, ReMe
+# one file per shard). The shared ``provider_proxy`` ledger is never
+# scanned: it is the agent leg's (out of scope) and one file for a
+# whole suite, so no row in it can be attributed to one arm. The same
+# layout feeds the memory hash-chain simulation (one arm may span
+# several files; the simulator aggregates them in ``ts`` order). Arms
+# with no attributable ledger here stay unknown (``None``) until a
 # bundle carries the metric.
 ARM_LEDGER_PATTERNS: dict[str, tuple[str, ...]] = {
     "mem0_oss": ("mem0_proxy/ledger.jsonl",),
@@ -251,6 +267,13 @@ ARM_LEDGER_PATTERNS: dict[str, tuple[str, ...]] = {
     "langmem": ("langmem_proxy/ledger.jsonl",),
     "claude_mem": ("claude-mem-*/ledger.jsonl",),
     "graphiti": ("graphiti-*/ledger.jsonl",),
+    "reme": ("reme_work/shard-*/proxy-ledger-*.jsonl",),
+    "hindsight": ("hindsight_work/hindsight-proxy-ledger-*.jsonl",),
+    "cognee": ("cognee_work/cognee-proxy-ledger-*.jsonl",),
+    "memobase": ("memobase_work/memobase-proxy-ledger-*.jsonl",),
+    "letta": ("letta_work/letta-proxy-ledger-*.jsonl",),
+    "honcho": ("honcho_work/honcho-proxy-ledger-*.jsonl",),
+    "supermemory": ("supermemory_work/supermemory-proxy-ledger-*.jsonl",),
 }
 
 
@@ -305,8 +328,163 @@ def _legacy_unanswered_calls(run_dir: Path, arm: str) -> int | None:
     return total if found else None
 
 
+def _round8(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return round(float(value), 8)
+
+
+def _agent_cache_cost(
+    bundle_dir: Path | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Simulated agent price from the bundle's own calls + manifest.
+
+    ``None`` with a reason when the bundle carries no simulation
+    inputs (legacy bundles without ``calls.jsonl``/``manifest.json``);
+    a malformed bundle claims nothing either way instead of raising.
+    """
+    if bundle_dir is None:
+        return None, "no bundle directory known for this row"
+    if (
+        not (bundle_dir / "calls.jsonl").is_file()
+        or not (bundle_dir / "manifest.json").is_file()
+    ):
+        return None, "no calls.jsonl/manifest.json in bundle"
+    try:
+        result = simulate_agent_bundle(bundle_dir)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return None, f"agent simulation failed: {exc}"
+    scored = result["calls_scored"]
+    skipped = result["calls_skipped_no_usage"]
+    total_calls = scored + skipped
+    # Coverage gate (plan milestone 4.2): calls the provider answered
+    # without usage never enter the simulation, so when they exceed
+    # 5% of the arm's calls the simulated price is flagged instead of
+    # being silently compared.
+    coverage_warning = bool(total_calls) and skipped / total_calls > 0.05
+    return (
+        {
+            "cost_model_version": result["cost_model_version"],
+            "simulated_usd": round(result["simulated_usd"], 8),
+            "no_cache_usd": round(result["no_cache_usd"], 8),
+            "actual_usd": round(result["actual_usd"], 8),
+            "sim_matched_tokens": round(result["sim_matched_tokens"]),
+            "prompt_tokens": result["prompt_tokens"],
+            "completion_tokens": result["completion_tokens"],
+            "calls_scored": scored,
+            "calls_skipped_no_usage": skipped,
+            "actual_cached_tokens": result["actual_cached_tokens"],
+            "assumed_params": bool(result["assumed_params"]),
+            "coverage_warning": coverage_warning,
+            "coverage_reason": (
+                f"calls_skipped_no_usage {skipped}/{total_calls} "
+                f"({skipped / total_calls:.1%}) exceeds 5% of agent calls"
+                if coverage_warning
+                else None
+            ),
+        },
+        None,
+    )
+
+
+def _memory_ledger_rows(run_dir: Path | None, arm: str) -> list[dict[str, Any]]:
+    """Rows of the arm's own memory-proxy ledgers (the same layout the
+    legacy unanswered scan reads). Empty when run_dir is unknown or no
+    attributable ledger exists."""
+    if run_dir is None:
+        return []
+    patterns = ARM_LEDGER_PATTERNS.get(arm) or (f"{arm}_proxy/ledger.jsonl",)
+    rows: list[dict[str, Any]] = []
+    for pattern in patterns:
+        for path in sorted(run_dir.glob(pattern)):
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(value, dict):
+                    rows.append(value)
+    return rows
+
+
+def _manifest_of(bundle_dir: Path | None) -> dict[str, Any] | None:
+    if bundle_dir is None:
+        return None
+    try:
+        value = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _memory_cache_cost(
+    metrics: Mapping[str, Any],
+    status: str,
+    *,
+    bundle_dir: Path | None,
+    run_dir: Path | None,
+) -> dict[str, Any]:
+    """Simulated memory-leg price from ledger hash chains (branch b).
+
+    An arm with no metered memory leg is trivially complete (nothing
+    to simulate); a metered arm without chained ledger rows -- every
+    cycle1 bundle -- is incomplete with the factual memory cost kept
+    as ``actual_usd``. The judge never enters any of these numbers.
+    """
+    memory_cost = _round8(
+        (metrics.get("costs") or {}).get("memory_cost_usd")
+        if isinstance(metrics.get("costs"), Mapping)
+        else None
+    )
+    metered = (
+        status.removesuffix("_incomplete") in METERED_COST_STATUSES
+        or memory_cost is not None
+    )
+    rows = _memory_ledger_rows(run_dir, str(metrics.get("arm") or ""))
+    llm_rows = [row for row in rows if row.get("kind") == "llm"]
+    if not llm_rows:
+        if not metered:
+            return {
+                "simulated_usd": None,
+                "no_cache_usd": None,
+                "actual_usd": None,
+                "complete": True,
+                "reason": "no metered memory leg",
+            }
+        return {
+            "simulated_usd": None,
+            "no_cache_usd": None,
+            "actual_usd": memory_cost,
+            "complete": False,
+            "reason": "no memory ledger with cache chains found",
+        }
+    manifest = _manifest_of(bundle_dir)
+    result = simulate_memory_chains(
+        rows,
+        params=resolve_cache_params(manifest),
+        rates=resolve_rates(manifest),
+    )
+    return {
+        "simulated_usd": _round8(result["simulated_usd"]),
+        "no_cache_usd": _round8(result["no_cache_usd"]),
+        "actual_usd": _round8(result["actual_usd"]),
+        "complete": bool(result["complete"]),
+        "reason": result["reason"],
+    }
+
+
 def arm_row(
-    metrics: Mapping[str, Any], *, legacy_unanswered: int | None = None
+    metrics: Mapping[str, Any],
+    *,
+    legacy_unanswered: int | None = None,
+    bundle_dir: Path | None = None,
+    run_dir: Path | None = None,
 ) -> dict[str, Any]:
     statuses = metrics.get("field_statuses") or {}
     # The denominator is every probe's rubric field count (``fields_total``).
@@ -406,6 +584,42 @@ def arm_row(
     if isinstance(judge, Mapping):
         row["judge_upgraded_fields"] = judge.get("upgraded")
         row["judge_cost_usd"] = judge.get("cost_usd")
+    # Cache-independent comparative price (summary v4): simulated
+    # agent leg (empty cache per run x arm x leg x model), simulated
+    # memory leg from ledger hash chains, and JEV's input-only
+    # reported cost as its own factual line -- JEV runs outside the
+    # gateway with no cache to simulate. The judge's cost enters none
+    # of these sums, ever; the runner's budget guard keeps settling
+    # the factual provider bill (judge included) independently.
+    agent_block, agent_reason = _agent_cache_cost(bundle_dir)
+    row["agent_cache_cost"] = agent_block
+    row["agent_cache_cost_reason"] = agent_reason
+    memory_block = _memory_cache_cost(
+        metrics, status, bundle_dir=bundle_dir, run_dir=run_dir
+    )
+    row["memory_cache_cost"] = memory_block
+    jev_reported = _round8(
+        memory_extraction.get("jev_cost_usd")
+        if isinstance(memory_extraction, Mapping)
+        else None
+    )
+    row["jev_reported_usd"] = jev_reported
+    if agent_block is None:
+        row["total_simulated_usd"] = None
+        row["total_simulated_reason"] = f"agent simulation unavailable: {agent_reason}"
+    elif not memory_block["complete"]:
+        row["total_simulated_usd"] = None
+        row["total_simulated_reason"] = (
+            f"memory cache cost incomplete: {memory_block['reason']}"
+        )
+    else:
+        row["total_simulated_usd"] = round(
+            agent_block["simulated_usd"]
+            + (memory_block["simulated_usd"] or 0.0)
+            + (jev_reported or 0.0),
+            8,
+        )
+        row["total_simulated_reason"] = None
     return row
 
 
@@ -425,7 +639,14 @@ def summarize_run(run_dir: str | Path) -> dict[str, Any]:
             legacy_unanswered = _legacy_unanswered_calls(
                 root, str(metrics.get("arm") or metrics_path.parent.name)
             )
-        rows.append(arm_row(metrics, legacy_unanswered=legacy_unanswered))
+        rows.append(
+            arm_row(
+                metrics,
+                legacy_unanswered=legacy_unanswered,
+                bundle_dir=metrics_path.parent,
+                run_dir=root,
+            )
+        )
     if not rows:
         raise FileNotFoundError(f"{root}: no <arm>/metrics.json")
     reference = next((row for row in rows if row["arm"] == REFERENCE_ARM), None)
@@ -440,6 +661,9 @@ def summarize_run(run_dir: str | Path) -> dict[str, Any]:
             ),
             "probes_passed_delta": row["probes_passed"] - reference["probes_passed"],
             "cost_ratio": _ratio(row["cost_agent_usd"], reference["cost_agent_usd"]),
+            "simulated_cost_ratio": _ratio(
+                row.get("total_simulated_usd"), reference.get("total_simulated_usd")
+            ),
             # Each side must be comparable on its own: cost complete, cache not
             # warm, no broken probe (see arm_row).
             "comparable": bool(row["comparable"] and reference["comparable"]),
@@ -458,7 +682,7 @@ def _fmt(value: Any, spec: str) -> str:
 
 def render_table(summary: Mapping[str, Any]) -> str:
     header = (
-        f"{'arm':<14}{'probes':>9}{'fields':>9}{'cost $':>11}"
+        f"{'arm':<14}{'probes':>9}{'fields':>9}{'cost $':>11}{'sim $':>11}"
         f"{'$/probe':>11}{'$/field':>11}{'vs raw $':>10}"
     )
     arms = summary["arms"]
@@ -482,11 +706,18 @@ def render_table(summary: Mapping[str, Any]) -> str:
         fields_text = f"{row['fields_correct']:>4}/{row['fields_total']}"
         if row.get("fields_total_source") == "legacy_field_statuses":
             fields_text += "l"
+        agent_block = row.get("agent_cache_cost")
+        sim_text = (
+            _fmt(agent_block.get("simulated_usd"), ".4f")
+            if isinstance(agent_block, Mapping)
+            else "-"
+        )
         lines.append(
             f"{row['arm']:<14}"
             f"{probes_text:<9}"
             f"{fields_text:<9}"
             f"{cost_text:>11}"
+            f"{sim_text:>11}"
             f"{_fmt(row['cost_per_passed_probe_usd'], '.4f'):>11}"
             f"{_fmt(row['cost_per_correct_field_usd'], '.4f'):>11}"
             f"{ratio:>10}"
@@ -533,5 +764,14 @@ def render_table(summary: Mapping[str, Any]) -> str:
         lines.append(
             "? broken probes unknown: metrics written by code before commit 3978ea9 "
             "(2026-12-08) have no termination_reasons; not counted as broken"
+        )
+    missing_sim = [
+        str(row.get("arm")) for row in arms if row.get("agent_cache_cost") is None
+    ]
+    if missing_sim:
+        lines.append(
+            "sim $ unavailable for "
+            + ", ".join(missing_sim)
+            + " (no calls.jsonl/manifest.json in bundle)"
         )
     return "\n".join(lines)

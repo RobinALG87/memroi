@@ -111,9 +111,11 @@ class HindsightServer:
         limiter: Any | None = None,
         gateway: GatewayProxy | None = None,
         memory_reasoning_effort: str | None = None,
+        cache_chain_block_tokens: int | None = None,
     ) -> None:
         self.config = resolved
         self._memory_reasoning_effort = memory_reasoning_effort
+        self._cache_chain_block_tokens = cache_chain_block_tokens
         self.workdir = Path(workdir).expanduser().resolve()
         self.run_token = str(run_token)
         self._rates = dict(rates) if rates else dict(_DEFAULT_RATES)
@@ -235,6 +237,8 @@ class HindsightServer:
             # 429s here come from the benchmark's shared quota, not from
             # what a real user would see: the hop waits and retries.
             retry_rate_limited=True,
+            cache_chain=True,
+            cache_chain_block_tokens=self._cache_chain_block_tokens,
             # One memory reasoning effort for every arm (provider.json).
             reasoning_effort=self._memory_reasoning_effort,
             reasoning_style=reasoning_style(cfg.llm_base_url),

@@ -2955,6 +2955,7 @@ def _make_reme_server(
             "limiter": limiter,
             "gateway": gateway,
             "memory_reasoning_effort": config.get("memory_reasoning_effort"),
+            "cache_chain_block_tokens": _cache_chain_block_tokens(config),
         }
         try:
             parameters = list(inspect.signature(factory).parameters.values())
@@ -2982,6 +2983,7 @@ def _make_reme_server(
         limiter=limiter,
         gateway=gateway,
         memory_reasoning_effort=config.get("memory_reasoning_effort"),
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -3051,6 +3053,7 @@ def _make_hindsight_server(
             "limiter": limiter,
             "gateway": gateway,
             "memory_reasoning_effort": config.get("memory_reasoning_effort"),
+            "cache_chain_block_tokens": _cache_chain_block_tokens(config),
         }
         try:
             parameters = list(inspect.signature(factory).parameters.values())
@@ -3077,6 +3080,7 @@ def _make_hindsight_server(
         limiter=limiter,
         gateway=gateway,
         memory_reasoning_effort=config.get("memory_reasoning_effort"),
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -3148,6 +3152,7 @@ def _make_cognee_server(
             "limiter": limiter,
             "gateway": gateway,
             "memory_reasoning_effort": config.get("memory_reasoning_effort"),
+            "cache_chain_block_tokens": _cache_chain_block_tokens(config),
         }
         try:
             parameters = list(inspect.signature(factory).parameters.values())
@@ -3174,6 +3179,7 @@ def _make_cognee_server(
         limiter=limiter,
         gateway=gateway,
         memory_reasoning_effort=config.get("memory_reasoning_effort"),
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -3196,6 +3202,7 @@ def _make_supermemory_server(
         "limiter": limiter,
         "gateway": gateway,
         "memory_reasoning_effort": str(effort) if effort is not None else None,
+        "cache_chain_block_tokens": _cache_chain_block_tokens(config),
     }
     if factory is not None:
         try:
@@ -3329,6 +3336,7 @@ def _make_honcho_server(
             "run_token": run_token,
             "limiter": limiter,
             "gateway": gateway,
+            "cache_chain_block_tokens": _cache_chain_block_tokens(config),
         }
         try:
             parameters = list(inspect.signature(factory).parameters.values())
@@ -3357,6 +3365,7 @@ def _make_honcho_server(
         # The one memory reasoning effort of the run (provider.json),
         # set on every Honcho LLM module as its thinking_effort.
         memory_reasoning_effort=config.get("memory_reasoning_effort"),
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -4700,6 +4709,18 @@ def _attach_extraction_unanswered(
     return stats
 
 
+def _cache_chain_block_tokens(config: Mapping[str, Any]) -> int | None:
+    """Block size for memory-route cache chains, from the run config's
+    merged provider ``prompt_cache`` section (``None`` lets the proxy
+    resolve the model config itself)."""
+    section = config.get("prompt_cache")
+    if isinstance(section, Mapping):
+        value = section.get("block_tokens")
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
 def _make_runner_egress_route_proxy(
     config: Mapping[str, Any], bucket: Any
 ) -> MeteringProxy:
@@ -4805,6 +4826,8 @@ def _make_ledgermind_core_route_proxy(
         reasoning_style=reasoning_style(str(resolved.generation_base_url)),
         # Shared-quota 429s are the benchmark's, not the product's.
         retry_rate_limited=True,
+        cache_chain=True,
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
     return proxy
 
@@ -4843,6 +4866,8 @@ def _make_mem0_route_proxy(config: Mapping[str, Any], bucket: Any) -> MeteringPr
         reasoning_style=reasoning_style(upstream),
         # Shared-quota 429s are the benchmark's, not the product's.
         retry_rate_limited=True,
+        cache_chain=True,
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -4912,6 +4937,8 @@ def _make_langmem_route_proxy(config: Mapping[str, Any], bucket: Any) -> Meterin
         # Shared-quota 429s and overload answers are the benchmark's, not
         # the product's (same reasoning as the mem0 and core routes).
         retry_rate_limited=True,
+        cache_chain=True,
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -7437,6 +7464,8 @@ def _make_graphiti_family_meter(
         "reasoning_style": reasoning_style(resolved.llm_base_url),
         # Shared-quota 429s are the benchmark's, not the product's.
         "retry_rate_limited": True,
+        "cache_chain": True,
+        "cache_chain_block_tokens": _cache_chain_block_tokens(config),
     }
     proxy = MeteringProxy(**kwargs)
     if gateway is not None:
@@ -8017,6 +8046,8 @@ def _make_claude_mem_family_meter(
         reasoning_style=reasoning_style(resolved.llm_base_url),
         # Shared-quota 429s are the benchmark's, not the product's.
         retry_rate_limited=True,
+        cache_chain=True,
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
     if gateway is not None:
         gateway.register_route(route, proxy)
@@ -8770,6 +8801,7 @@ def _make_memobase_server(
         rates=_cognee_rates(config),
         limiter=limiter,
         gateway=gateway,
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
     )
 
 
@@ -10037,6 +10069,7 @@ def _make_letta_server(
         "rates": _hindsight_rates(config),
         "limiter": limiter,
         "gateway": gateway,
+        "cache_chain_block_tokens": _cache_chain_block_tokens(config),
     }
     factory = config.get("_letta_server_factory")
     if factory is not None:

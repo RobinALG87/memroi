@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -58,6 +60,8 @@ def test_summary_compares_cost_and_accuracy_with_raw_history(tmp_path):
         "field_accuracy_delta": -0.125,
         "probes_passed_delta": -1,
         "cost_ratio": 0.25,
+        # No calls.jsonl in these synthetic bundles: no simulated total.
+        "simulated_cost_ratio": None,
         "comparable": True,
     }
     # mem0's extraction calls are not priced: cheaper-looking, not comparable.
@@ -372,7 +376,7 @@ def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path)
     mem0 = _metrics("mem0_oss", 1, 2, 0.4, termination_reasons=reasons)
     raw = _metrics("raw_history", 2, 3, 2.0, termination_reasons=["model_finish"] * 4)
     summary = summarize_run(_write(tmp_path / "run", raw, mem0))
-    assert summary["summary_version"] == 3
+    assert summary["summary_version"] == 4
     rows = {row["arm"]: row for row in summary["arms"]}
     row = rows["mem0_oss"]
     assert row["probes_broken"] == 2
@@ -801,3 +805,402 @@ def test_legacy_without_attributable_ledger_is_unknown(tmp_path):
     row = summarize_run(_write(tmp_path / "run", mem0))["arms"][0]
     assert row["unanswered_proxy_calls"] is None
     assert row["cost_complete"] is True
+
+
+# -- summary v4: cache-independent simulated prices -------------------------
+
+
+def _sim_manifest(arm="mem0_oss", *, snapshot=True):
+    from harness.cache_cost_sim import CacheParams, Rates, cost_model_snapshot
+
+    manifest = {
+        "provider_settings": {"model": "muse-ember-1.1"},
+        "output_contracts_by_probe": {},
+    }
+    if snapshot:
+        manifest["cost_model_version"] = cost_model_snapshot(
+            CacheParams(
+                block_tokens=8,
+                min_prefix_tokens=8,
+                report_offset_tokens=0,
+                source="bundle_snapshot",
+                assumed=False,
+            ),
+            Rates(
+                input_per_million=100.0,
+                cached_input_per_million=10.0,
+                output_per_million=1000.0,
+                source="bundle_snapshot",
+                assumed=False,
+            ),
+        )
+    return manifest
+
+
+def _sim_calls(prompt=1000, cost_usd=0.001):
+    def record():
+        return {
+            "task_id": "P1",
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "hello cache world this is a test"},
+            ],
+            "usage": {
+                "prompt_tokens": prompt,
+                "completion_tokens": 10,
+                "cached_tokens": 500,
+            },
+            "cost_usd": cost_usd,
+        }
+
+    return [record(), record()]
+
+
+def _write_bundle(run_dir: Path, metrics, manifest, calls) -> Path:
+    target = run_dir / metrics["arm"]
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+    if manifest is not None:
+        (target / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    if calls is not None:
+        (target / "calls.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in calls), encoding="utf-8"
+        )
+    return target
+
+
+def test_simulated_agent_price_three_figures(tmp_path):
+    mem0 = _metrics(
+        "mem0_oss",
+        2,
+        3,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    mem0["costs"] = {
+        "cost_usd": 99.0,
+        "cost_agent_usd": 0.002,
+        "cost_judge_usd": 9.9,
+        "memory_cost_usd": 0.3,
+        "memory_cost_status": "metered_generation_gate",
+    }
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, mem0, _sim_manifest(), _sim_calls())
+    row = summarize_run(run_dir)["arms"][0]
+    block = row["agent_cache_cost"]
+    assert block is not None
+    assert block["cost_model_version"] == "cache-sim-v1-b8-m8-bench"
+    assert block["assumed_params"] is False
+    assert block["calls_scored"] == 2
+    assert block["prompt_tokens"] == 2000
+    assert block["actual_cached_tokens"] == 1000
+    assert block["actual_usd"] == 0.002
+    assert 0 < block["simulated_usd"] < block["no_cache_usd"]
+    # The judge's $9.9 enters no simulated sum: old keys keep their
+    # factual semantics untouched.
+    assert row["cost_judge_usd"] == 9.9
+    assert row["cost_agent_usd"] == 0.002
+    assert "sim $" in render_table(summarize_run(run_dir))
+
+
+def test_legacy_bundle_without_calls_has_null_simulation(tmp_path):
+    # Metrics-only bundles (the historical _write fixtures): the agent
+    # simulation is null with a reason, the rest of the row is intact.
+    run_dir = _write(tmp_path / "run", _metrics("no_memory", 1, 1, 1.0))
+    summary = summarize_run(run_dir)
+    row = summary["arms"][0]
+    assert summary["summary_version"] == 4
+    assert row["agent_cache_cost"] is None
+    assert "calls.jsonl" in row["agent_cache_cost_reason"]
+    assert row["total_simulated_usd"] is None
+    assert "sim $" in render_table(summary)
+    assert "sim $ unavailable" in render_table(summary)
+
+
+def test_legacy_manifest_flags_assumed_params(tmp_path):
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        1,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, mem0, _sim_manifest(snapshot=False), _sim_calls())
+    row = summarize_run(run_dir)["arms"][0]
+    block = row["agent_cache_cost"]
+    # No snapshot in the manifest: parameters and rates come from the
+    # current model config and are flagged assumed.
+    assert block["assumed_params"] is True
+    assert block["cost_model_version"] == "cache-sim-v1-b128-m128-o12-bench"
+
+
+def test_memory_without_chains_is_incomplete_and_blocks_total(tmp_path):
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        2,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    mem0["costs"] = {
+        "cost_usd": 0.4,
+        "cost_agent_usd": 0.1,
+        "cost_judge_usd": 0.0,
+        "memory_cost_usd": 0.3,
+        "memory_cost_status": "metered_generation_gate",
+    }
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, mem0, _sim_manifest(), _sim_calls())
+    # Cycle1-style ledger: counters only, no hash chains.
+    _write_ledger(
+        run_dir,
+        "mem0_proxy/ledger.jsonl",
+        [
+            {
+                "kind": "llm",
+                "model": "muse-ember-1.1",
+                "route": "mem0",
+                "prompt_tokens": 100,
+                "completion_tokens": 5,
+                "cached_tokens": 0,
+                "cost_usd": 0.001,
+                "upstream_status": 200,
+            }
+        ],
+    )
+    row = summarize_run(run_dir)["arms"][0]
+    memory = row["memory_cache_cost"]
+    assert memory["complete"] is False
+    assert memory["simulated_usd"] is None
+    assert memory["actual_usd"] == 0.001
+    assert row["total_simulated_usd"] is None
+    assert "memory" in row["total_simulated_reason"]
+
+
+def test_jev_reported_separately_and_judge_excluded_from_total(tmp_path):
+    from harness.cache_cost_sim import compute_wire_chain
+
+    led = _metrics(
+        "ledgermind",
+        1,
+        1,
+        1.0,
+        status="metered_gateway_jev_telemetry",
+        memory_extraction={
+            "metering_complete": True,
+            "jev_cost_usd": 0.25,
+            "core_gateway_calls": 2,
+        },
+    )
+    led["costs"] = {
+        "cost_usd": 50.0,
+        "cost_agent_usd": 0.002,
+        "cost_judge_usd": 9.9,
+        "memory_cost_usd": 0.3,
+        "memory_cost_status": "metered_gateway_jev_telemetry",
+    }
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, led, _sim_manifest("ledgermind"), _sim_calls())
+    body = {
+        "model": "muse-ember-1.1",
+        "messages": [{"role": "user", "content": "core generation prompt here"}],
+    }
+    computed = compute_wire_chain(
+        raw=b"", request_body=body, is_json_object=True, block_tokens=8
+    )
+    bench = computed["cache_chain_bench_tokens"]
+    ledger_rows = []
+    for seq in (1, 2):
+        ledger_rows.append(
+            {
+                "kind": "llm",
+                "route": "ledgermind-core",
+                "model": "muse-ember-1.1",
+                "prompt_tokens": bench,
+                "completion_tokens": 10,
+                "cached_tokens": 0,
+                "cost_usd": 0.0,
+                "upstream_status": 200,
+                "cache_chain_seq": seq,
+                **computed,
+            }
+        )
+    _write_ledger(run_dir, "ledgermind_core_proxy/ledger.jsonl", ledger_rows)
+    row = summarize_run(run_dir)["arms"][0]
+    assert row["jev_reported_usd"] == 0.25
+    assert row["memory_cache_cost"]["complete"] is True
+    expected_total = (
+        row["agent_cache_cost"]["simulated_usd"]
+        + row["memory_cache_cost"]["simulated_usd"]
+        + 0.25
+    )
+    assert row["total_simulated_usd"] == pytest.approx(expected_total)
+    # Judge $9.9 excluded: the total is far below the factual guard bill.
+    assert row["total_simulated_usd"] < 1.0
+
+
+def test_no_memory_arm_total_is_agent_simulation(tmp_path):
+    raw = _metrics("raw_history", 2, 3, 2.0)
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, raw, _sim_manifest("raw_history"), _sim_calls())
+    row = summarize_run(run_dir)["arms"][0]
+    assert row["memory_cache_cost"]["complete"] is True
+    assert row["memory_cache_cost"]["reason"] == "no metered memory leg"
+    assert row["total_simulated_usd"] == row["agent_cache_cost"]["simulated_usd"]
+    assert row["jev_reported_usd"] is None
+
+
+def _chained_rows(body, specs, route):
+    from harness.cache_cost_sim import compute_wire_chain
+
+    computed = compute_wire_chain(
+        raw=b"", request_body=body, is_json_object=True, block_tokens=8
+    )
+    bench = computed["cache_chain_bench_tokens"]
+    rows = []
+    for seq, ts in specs:
+        rows.append(
+            {
+                "kind": "llm",
+                "route": route,
+                "model": "muse-ember-1.1",
+                "ts": float(ts),
+                "prompt_tokens": bench,
+                "completion_tokens": 5,
+                "cached_tokens": 0,
+                "cost_usd": 0.0,
+                "upstream_status": 200,
+                "cache_chain_seq": seq,
+                **computed,
+            }
+        )
+    return rows
+
+
+def test_server_workdir_ledger_found_and_total_computed(tmp_path):
+    # B1: the hindsight server ledgers under hindsight_work/, not next
+    # to the bundle -- the summary must find the chained rows there.
+    from harness.cache_cost_sim import (
+        resolve_cache_params,
+        resolve_rates,
+        simulate_memory_chains,
+    )
+
+    hs = _metrics(
+        "hindsight",
+        1,
+        1,
+        1.0,
+        status="metered_proxy",
+        memory_extraction={"metering_complete": True},
+    )
+    hs["costs"] = {
+        "cost_usd": 1.0,
+        "cost_agent_usd": 0.002,
+        "cost_judge_usd": 0.0,
+        "memory_cost_usd": 0.008,
+        "memory_cost_status": "metered_proxy",
+    }
+    run_dir = tmp_path / "run"
+    manifest = _sim_manifest("hindsight")
+    _write_bundle(run_dir, hs, manifest, _sim_calls())
+    body = {
+        "model": "muse-ember-1.1",
+        "messages": [{"role": "user", "content": "extract this memory please now"}],
+    }
+    rows = _chained_rows(body, [(1, 1), (2, 2)], route="hindsight")
+    _write_ledger(run_dir, "hindsight_work/hindsight-proxy-ledger-deadbeef.jsonl", rows)
+    row = summarize_run(run_dir)["arms"][0]
+    assert row["memory_cache_cost"]["complete"] is True
+    manual = simulate_memory_chains(
+        rows,
+        params=resolve_cache_params(manifest),
+        rates=resolve_rates(manifest),
+    )
+    assert row["memory_cache_cost"]["simulated_usd"] == pytest.approx(
+        manual["simulated_usd"]
+    )
+    assert row["total_simulated_usd"] == pytest.approx(
+        row["agent_cache_cost"]["simulated_usd"]
+        + row["memory_cache_cost"]["simulated_usd"]
+    )
+
+
+def test_reme_shard_ledgers_aggregate_one_arm_scope(tmp_path):
+    # B1: several shard files, interleaved ts, one arm-level cache.
+    reme = _metrics(
+        "reme",
+        1,
+        1,
+        1.0,
+        status="metered_proxy",
+        memory_extraction={"metering_complete": True},
+    )
+    reme["costs"] = {
+        "cost_usd": 1.0,
+        "cost_agent_usd": 0.002,
+        "cost_judge_usd": 0.0,
+        "memory_cost_usd": 0.008,
+        "memory_cost_status": "metered_proxy",
+    }
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, reme, _sim_manifest("reme"), _sim_calls())
+    body = {
+        "model": "muse-ember-1.1",
+        "messages": [{"role": "user", "content": "extract this memory please"}],
+    }
+    shard0 = _chained_rows(body, [(1, 1), (2, 3)], route="reme-s0")
+    shard1 = _chained_rows(body, [(1, 2), (2, 4)], route="reme-s1")
+    _write_ledger(run_dir, "reme_work/shard-0/proxy-ledger-tok-s0.jsonl", shard0)
+    _write_ledger(run_dir, "reme_work/shard-1/proxy-ledger-tok-s1.jsonl", shard1)
+    row = summarize_run(run_dir)["arms"][0]
+    assert row["memory_cache_cost"]["complete"] is True
+    # Arm-level scope ordered by ts: rows 2..4 match the first body in
+    # full (prompt = bench tokens, offset 0 in this snapshot).
+    bench = shard0[0]["cache_chain_bench_tokens"]
+    rates = _sim_manifest("reme")["cost_model_version"]["rates_usd_per_million"]
+    expected = (
+        (4 * bench - 3 * bench) * rates["input"]
+        + 3 * bench * rates["cached_input"]
+        + 20 * rates["output"]
+    ) / 1e6
+    assert row["memory_cache_cost"]["simulated_usd"] == pytest.approx(expected)
+    assert row["total_simulated_usd"] is not None
+
+
+def test_agent_coverage_warning_over_five_percent(tmp_path):
+    def calls_with_skips(scored, skipped):
+        rows = []
+        for _ in range(scored):
+            rows.append(_sim_calls()[0])
+        for _ in range(skipped):
+            row = _sim_calls()[0]
+            row["usage"] = {}
+            rows.append(row)
+        return rows
+
+    # Exactly 5% skipped (1/20) is not over the threshold.
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        1,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    run_dir = tmp_path / "run"
+    _write_bundle(run_dir, mem0, _sim_manifest(), calls_with_skips(19, 1))
+    block = summarize_run(run_dir)["arms"][0]["agent_cache_cost"]
+    assert block["coverage_warning"] is False
+    assert block["coverage_reason"] is None
+
+    # 10% skipped (2/20) crosses it.
+    run_dir2 = tmp_path / "run2"
+    _write_bundle(run_dir2, mem0, _sim_manifest(), calls_with_skips(18, 2))
+    block2 = summarize_run(run_dir2)["arms"][0]["agent_cache_cost"]
+    assert block2["coverage_warning"] is True
+    assert "2/20" in block2["coverage_reason"]

@@ -94,9 +94,11 @@ class RemeShardServer:
         limiter: Any | None = None,
         gateway: GatewayProxy | None = None,
         memory_reasoning_effort: str | None = None,
+        cache_chain_block_tokens: int | None = None,
     ) -> None:
         self.config = resolved
         self._memory_reasoning_effort = memory_reasoning_effort
+        self._cache_chain_block_tokens = cache_chain_block_tokens
         self.shard_index = int(shard_index)
         self.workdir = Path(workdir).expanduser().resolve()
         self.run_token = str(run_token)
@@ -195,6 +197,8 @@ class RemeShardServer:
             # 429s here come from the benchmark's shared quota, not from
             # what a real user would see: the hop waits and retries.
             retry_rate_limited=True,
+            cache_chain=True,
+            cache_chain_block_tokens=self._cache_chain_block_tokens,
         )
         if embedded:
             assert self._gateway is not None

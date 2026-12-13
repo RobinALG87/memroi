@@ -162,6 +162,7 @@ class HonchoServer:
         limiter: Any | None = None,
         gateway: GatewayProxy | None = None,
         memory_reasoning_effort: str | None = None,
+        cache_chain_block_tokens: int | None = None,
     ) -> None:
         if memory_reasoning_effort is not None and (
             str(memory_reasoning_effort) not in _THINKING_EFFORTS
@@ -172,6 +173,7 @@ class HonchoServer:
                 f"({sorted(_THINKING_EFFORTS)})"
             )
         self.config = resolved
+        self._cache_chain_block_tokens = cache_chain_block_tokens
         self.workdir = Path(workdir).expanduser().resolve()
         self.run_token = str(run_token)
         self._rates = dict(rates) if rates else dict(_DEFAULT_RATES)
@@ -350,6 +352,8 @@ class HonchoServer:
             # 429s here come from the benchmark's shared quota, not from
             # what a real user would see: the hop waits and retries.
             retry_rate_limited=True,
+            cache_chain=True,
+            cache_chain_block_tokens=self._cache_chain_block_tokens,
         )
         self.proxy_baseline0 = self.proxy.snapshot()
         started = self._clock()
