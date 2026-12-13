@@ -20,6 +20,26 @@
   the stage does not dream. `REME_DREAM_DEVIATION` declares this. Earlier ReMe
   runs must be rerun: all 12 families, because the answers at probe P2 change.
 
+- **ReMe Auto Dream: per-stage dreams, failed summaries, deferred paths:** the
+  harness dreamed each transcript day once for the whole family run. A probe
+  that cut a day in two left the later stage's notes for that day out of its
+  dream, unless the later stage also wrote the next day: that day's dream scans
+  the day before it too. The product's `auto_dream` re-processes a daily file
+  whose mtime changed since its checkpoint, so the dedupe is now per stage. Each
+  day with a captured round in a stage dreams once at that stage's barrier,
+  before the probe. Three related fixes:
+  - a day whose rounds are all incomplete, or whose capture failed, no longer
+    dreams: the product had no notes to extract, but the barrier still waited;
+  - a dream whose summary starts with "AutoDream failed" exits 0 with the
+    product's answer; it now counts in `dream_failures`, and the run goes on;
+  - one run extracts at most `max_units` (default 5) units. Changed paths it
+    did not process are counted in `dream_deferred_paths`, and
+    `dream_runs_deferred` counts the runs that deferred some. The ReMe aggregate
+    in the runner carries these with `dream_runs` and `dream_failures`.
+  `REME_DREAM_DEVIATION` declares the rules. ReMe runs made before this fix
+  must be rerun: P2 can change wherever a stage-2 capture lands on a day that
+  was already dreamed.
+
 - **Families with implausible recorded times go on logical clocks; protocol
   v7:** five corpus families (E1, E2, I1, K2, R2) carry recorded timestamps
   that cannot be conversation times: over 80% of their adjacent pairs step
@@ -370,7 +390,7 @@
   agent memory tools any more; the generic `memory_tools` seam in the probe
   loop and claude-mem's MCP search tools are removed (memroi measures only
   what a memory injects on its own). ReMe runs Auto Dream once per
-  transcript day in each stage that writes it, in day order (see the
+  transcript day in each stage that captures on it, in day order (see the
   ReMe Auto Dream entry at the top). The mem0
   `codex_plugin` profile follows the plugin's own query guards (skip
   under 20 characters, cut at 6000). Stale deviation

@@ -1406,7 +1406,7 @@ async def execute_dream(config, *, date="", hint=None, origin="manual", schedule
         handle.write(json.dumps({"date": date, "origin": origin,
                                  "scheduled_at": scheduled_at,
                                  "home": os.environ.get("CODEX_HOME")}) + "\\n")
-    return "dreamed"
+    return os.environ.get("FAKE_REME_DREAM_ANSWER", "dreamed")
 """
 
 
@@ -1541,3 +1541,196 @@ def test_auto_dream_failure_is_counted_not_fatal(tmp_path, monkeypatch):
     stats = backend.stats()
     assert stats["dream_runs"] == 1
     assert stats["dream_failures"] == 1
+
+
+def test_auto_dream_failed_summary_counts_as_failure_and_run_goes_on(
+    tmp_path, monkeypatch
+):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    # The product answers a failed dream with exit 0 and a failed summary
+    # (tool_error_on_failure is off by default): both days still dream.
+    monkeypatch.setenv(
+        "FAKE_REME_DREAM_ANSWER", "AutoDream failed\n\n- Errors: llm unavailable"
+    )
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    day1 = datetime(2026, 6, 26, 9, 0, tzinfo=timezone.utc).timestamp()
+    day2 = datetime(2026, 6, 27, 9, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds(
+        [
+            _stamped(complete_segment("E2-r1"), day1),
+            _stamped(complete_segment("E2-r2"), day2),
+        ]
+    )
+    runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
+    assert [run["date"] for run in runs] == ["2026-06-26", "2026-06-27"]
+    stats = backend.stats()
+    assert stats["dream_runs"] == 2
+    assert stats["dream_failures"] == 2
+    failed = [r["failed"] for r in backend.hook_records if r["event"] == "AutoDream"]
+    assert failed == [True, True]
+
+
+def test_dream_summary_failure_is_read_from_the_first_line_only():
+    assert rb._dream_summary_failed("\n  AutoDream failed\n- Errors: x\n")
+    assert not rb._dream_summary_failed(
+        "AutoDream completed\n- Errors: x AutoDream failed"
+    )
+    assert not rb._dream_summary_failed("")
+
+
+def test_auto_dream_deferred_paths_are_counted_per_run(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    monkeypatch.setenv(
+        "FAKE_REME_DREAM_ANSWER",
+        "AutoDream completed\n\n- Date: 2026-06-27\n"
+        "- Deferred: 3 changed path(s) not sent this run "
+        "(daily/2026-06-27/a.md, daily/2026-06-27/b.md, daily/2026-06-27/c.md)",
+    )
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    day1 = datetime(2026, 6, 26, 9, 0, tzinfo=timezone.utc).timestamp()
+    day2 = datetime(2026, 6, 27, 9, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds(
+        [
+            _stamped(complete_segment("E2-r1"), day1),
+            _stamped(complete_segment("E2-r2"), day2),
+        ]
+    )
+    stats = backend.stats()
+    assert stats["dream_runs"] == 2
+    assert stats["dream_failures"] == 0
+    assert stats["dream_deferred_paths"] == 6
+    assert stats["dream_runs_deferred"] == 2
+    deferred = [
+        r["deferred_paths"] for r in backend.hook_records if r["event"] == "AutoDream"
+    ]
+    assert deferred == [3, 3]
+
+
+def test_reme_aggregate_sums_the_dream_counters():
+    from types import SimpleNamespace
+
+    from tools import run_session_baselines as runner
+
+    config = {
+        "_reme_config": SimpleNamespace(
+            limits=SimpleNamespace(max_rounds_per_probe=1, max_rounds_per_run=1)
+        )
+    }
+    rows = [
+        {
+            "dream_runs": 2,
+            "dream_failures": 1,
+            "dream_deferred_paths": 3,
+            "dream_runs_deferred": 1,
+        },
+        {
+            "dream_runs": 1,
+            "dream_failures": 0,
+            "dream_deferred_paths": 4,
+            "dream_runs_deferred": 1,
+        },
+    ]
+    aggregate = runner._aggregate_reme_stats(config, rows)
+    assert aggregate["dream_runs"] == 3
+    assert aggregate["dream_failures"] == 1
+    assert aggregate["dream_deferred_paths"] == 7
+    assert aggregate["dream_runs_deferred"] == 2
+
+
+def test_probe_two_same_day_segments_in_one_stage_dream_once(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    morning = datetime(2026, 6, 27, 10, 0, tzinfo=timezone.utc).timestamp()
+    evening = datetime(2026, 6, 27, 18, 0, tzinfo=timezone.utc).timestamp()
+    next_day = datetime(2026, 6, 28, 9, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds(
+        [
+            _stamped(complete_segment("E2-r1"), morning),
+            _stamped(complete_segment("E2-r2"), evening),
+            _stamped(complete_segment("E2-r3"), next_day),
+        ]
+    )
+    runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
+    assert [run["date"] for run in runs] == ["2026-06-27", "2026-06-28"]
+    assert backend.stats()["dream_runs"] == 2
+
+
+def test_probe_incomplete_round_day_does_not_dream_without_capture(
+    tmp_path, monkeypatch
+):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    morning = datetime(2026, 6, 27, 10, 0, tzinfo=timezone.utc).timestamp()
+    next_day = datetime(2026, 6, 28, 9, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds(
+        [
+            _stamped(complete_segment("E2-r1"), morning),
+            _stamped(incomplete_segment("E2-r2"), next_day),
+        ]
+    )
+    # The 06-28 round never got a capture, so the product has no notes for
+    # that day: only the captured day dreams.
+    runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
+    assert [run["date"] for run in runs] == ["2026-06-27"]
+    assert backend.stats()["dream_runs"] == 1
+
+
+def test_probe_incomplete_only_stage_does_not_dream(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    morning = datetime(2026, 6, 27, 10, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds([_stamped(incomplete_segment("E2-r1"), morning)])
+    assert backend.stats()["dream_runs"] == 0
+    assert not dream_log.exists()
+
+
+def test_failed_capture_day_does_not_dream_next_to_a_captured_day(
+    tmp_path, monkeypatch
+):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+
+    def capture_fails_for_r1(argv, payload_text, **kwargs):
+        if "--capture-only" in argv and json.loads(payload_text)["turn_id"] == "E2-r1":
+            return 1, "{}", "capture failed"
+        return rb._subprocess_hook_runner(argv, payload_text, **kwargs)
+
+    backend, _server, _rec, _counters = make_backend(
+        tmp_path, monkeypatch, hook, hook_runner=capture_fails_for_r1
+    )
+    day1 = datetime(2026, 6, 26, 9, 0, tzinfo=timezone.utc).timestamp()
+    day2 = datetime(2026, 6, 27, 9, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds(
+        [
+            _stamped(complete_segment("E2-r1"), day1),
+            _stamped(complete_segment("E2-r2"), day2),
+        ]
+    )
+    # The 06-26 round lost its capture: no notes for that day reached the
+    # product, so only the captured 06-27 day dreams.
+    runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
+    assert [run["date"] for run in runs] == ["2026-06-27"]
+    assert backend.stats()["capture_missing"] == 1

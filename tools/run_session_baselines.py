@@ -3780,6 +3780,10 @@ def _aggregate_reme_stats(
         "embedding_calls": total("embedding_calls"),
         "embedding_tokens": total("embedding_tokens"),
         "embedding_cost_usd": 0.0,
+        "dream_runs": total("dream_runs"),
+        "dream_failures": total("dream_failures"),
+        "dream_deferred_paths": total("dream_deferred_paths"),
+        "dream_runs_deferred": total("dream_runs_deferred"),
         "metering_complete": metering_complete,
         "caps": {
             "max_rounds_per_probe": resolved.limits.max_rounds_per_probe,

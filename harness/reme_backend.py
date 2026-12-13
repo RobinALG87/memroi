@@ -867,22 +867,26 @@ REME_PLUGIN_AUTO_MEMORY_INTERVAL = 5
 # dates for the whole item (``dream_dates_triggered``). A benchmark run
 # never reaches the wall-clock 23:00 of the history's day, so the arm runs
 # the plugin's own ``execute_dream`` (scheduled origin) at each probe
-# barrier, once for every transcript day the stage wrote, in day order:
-# the nightly consolidation has happened before the user comes back with a
-# question. A later stage that writes to a day dreams it again: the
-# product re-processes a daily file whose mtime differs from its
-# checkpoint, so the later notes reach the dream. The service's own
+# barrier instead; the rules are in REME_DREAM_DEVIATION. The service's own
 # ``dream_cron`` is switched off so no wall-clock run can fire in the
 # middle of a run.
 REME_DREAM_DEVIATION = (
-    "auto_dream: the plugin's execute_dream (origin=scheduled) runs at each "
-    "probe barrier once per transcript day the stage wrote, in day order, "
-    "never twice for the same day within one stage; a later stage dreams a "
-    "day again when it writes to it, because the product re-processes daily "
-    "files whose mtime changed since their checkpoint (ReMe's LongMemEval "
-    "runner dreams at every day change and dedupes dream_dates_triggered "
-    "for the whole item), instead of at 23:00 wall clock; "
-    "service jobs.dream_cron is disabled so the schedule is deterministic"
+    "auto_dream: instead of the 23:00 wall clock, the plugin's execute_dream "
+    "(origin=scheduled) runs at each probe barrier once per transcript day "
+    "with a captured round in the stage, in day order, never twice for the "
+    "same day within one stage. A later stage dreams a day again when it "
+    "captures on it, because the product re-processes daily files whose "
+    "mtime changed since their checkpoint. One run extracts at most max_units "
+    "units (default 5); changed paths the run did not process (beyond the "
+    "unit budget, or failed) are counted in dream_deferred_paths and wait for "
+    "a later run. In the benchmark that run happens only when a stage captures "
+    "on that day or on the next one, since the next day's dream scans "
+    "[day-1, day]. A summary titled 'AutoDream failed' counts in dream_failures "
+    "like a non-zero exit, and the run goes on, as the plugin does. ReMe's "
+    "LongMemEval runner dreams at every day change and dedupes "
+    "dream_dates_triggered for the whole item; this arm deliberately does not "
+    "dedupe across the item. The service's jobs.dream_cron is disabled so the "
+    "schedule is deterministic"
 )
 _DREAM_SNIPPET = (
     "import asyncio, sys\n"
@@ -893,6 +897,30 @@ _DREAM_SNIPPET = (
     "origin='scheduled', scheduled_at=sys.argv[3]))\n"
     "print(answer)\n"
 )
+# A failed dream still exits 0: dream_finish_step titles its summary
+# "AutoDream failed", and the MCP call returns that answer because the
+# service's tool_error_on_failure is off by default.
+_DREAM_FAILED_TITLE = "AutoDream failed"
+# dream_finish_step lists the changed paths a run did not process.
+_DREAM_DEFERRED_LINE = re.compile(
+    r"^- Deferred: (\d+) changed path\(s\) not sent this run", re.MULTILINE
+)
+
+
+def _dream_summary_failed(stdout_text: str) -> bool:
+    """True when the first non-empty line of the dream answer is the failure title."""
+
+    for line in (stdout_text or "").splitlines():
+        if line.strip():
+            return line.strip().startswith(_DREAM_FAILED_TITLE)
+    return False
+
+
+def _dream_deferred_paths(stdout_text: str) -> int:
+    """Changed paths the dream left unprocessed, from its summary line."""
+
+    match = _DREAM_DEFERRED_LINE.search(stdout_text or "")
+    return int(match.group(1)) if match else 0
 
 
 @dataclass
@@ -923,6 +951,8 @@ class _Counters:
     cap_exceeded: bool = False
     dream_runs: int = 0
     dream_failures: int = 0
+    dream_deferred_paths: int = 0
+    dream_runs_deferred: int = 0
 
 
 _STATS_INT_KEYS = (
@@ -948,6 +978,8 @@ _STATS_INT_KEYS = (
     "embedding_tokens",
     "dream_runs",
     "dream_failures",
+    "dream_deferred_paths",
+    "dream_runs_deferred",
 )
 
 
@@ -1580,14 +1612,14 @@ class RemeBackend:
         seed_session = self._seed_session_id()
         attempted_complete = 0
         stage_turn_ids: list[str] = []
-        # Transcript days this stage wrote, in order: Auto Dream runs once
-        # per day per stage. The reset below lets a later stage dream a day
-        # it writes to again, since the product re-processes daily files
-        # whose mtime changed after their checkpoint. As ReMe's own
-        # LongMemEval runner dreams at every day change, a stage can span
-        # more days than the service's scan_days window, so one dream for
-        # the last day would miss earlier days; a segment crossing midnight
-        # contributes both days.
+        # Transcript days of this stage's captured rounds, in order: Auto
+        # Dream runs once per day per stage. The reset below lets a later
+        # stage dream a day it captures on again, since the product
+        # re-processes daily files whose mtime changed after their
+        # checkpoint. As ReMe's own LongMemEval runner dreams at every day
+        # change, a stage can span more days than the service's scan_days
+        # window, so one dream for the last day would miss earlier days; a
+        # segment crossing midnight contributes both days.
         stage_days: list[str] = []
         self._dream_done_days = set()
         for record in records:
@@ -1626,13 +1658,6 @@ class RemeBackend:
             if not user_text:
                 self._stats.segments_incomplete += 1
                 continue
-            # Every distinct day this segment's rendered rows carry, in
-            # order (a midnight-crossing segment yields both days);
-            # fall back to the last-row day when rows carry no stamps.
-            segment_days = _rollout_days(built) or [self._transcript_day()]
-            for day in segment_days:
-                if not stage_days or stage_days[-1] != day:
-                    stage_days.append(day)
             self._claim_round_slot()
             # Native host order (analysis §3.1): UserPromptSubmit fires
             # for every seeded prompt; its additionalContext is
@@ -1687,6 +1712,14 @@ class RemeBackend:
                 continue
             self._stats.captures += 1
             stage_turn_ids.append(turn_id)
+            # Only a captured round puts its days on the dream list: an
+            # incomplete or failed round leaves no notes for the product to
+            # extract. Every distinct day the rendered rows carry, in order
+            # (a midnight-crossing segment yields both days); fall back to
+            # the last-row day when rows carry no stamps.
+            for day in _rollout_days(built) or [self._transcript_day()]:
+                if not stage_days or stage_days[-1] != day:
+                    stage_days.append(day)
             # hooks.json declares this command async: launch detached
             # exactly like a real host and move on to the next segment
             # without waiting. Delivery completion is guaranteed by
@@ -1779,6 +1812,8 @@ class RemeBackend:
             )
         except Exception:
             exit_code, stdout_text = None, ""
+        failed = exit_code != 0 or _dream_summary_failed(stdout_text)
+        deferred = _dream_deferred_paths(stdout_text)
         self.hook_records.append(
             {
                 "event": "AutoDream",
@@ -1788,13 +1823,20 @@ class RemeBackend:
                     (stdout_text or "").encode("utf-8")
                 ).hexdigest(),
                 "exit_code": exit_code,
+                "failed": failed,
+                "deferred_paths": deferred,
                 "duration_ms": round((time.perf_counter() - started) * 1000.0, 3),
             }
         )
-        if exit_code != 0:
+        if failed:
             # The plugin logs a failed nightly run and carries on; so does
             # the arm, but the failure is counted in the run stats.
             self._stats.dream_failures += 1
+        if deferred:
+            # Changed paths this run left unprocessed wait for a later dream
+            # whose window covers them (see REME_DREAM_DEVIATION).
+            self._stats.dream_deferred_paths += deferred
+            self._stats.dream_runs_deferred += 1
 
     # -- barrier ---------------------------------------------------------------------------
 
@@ -2207,6 +2249,8 @@ class RemeBackend:
             "embedding_cost_usd": 0.0,
             "dream_runs": s.dream_runs,
             "dream_failures": s.dream_failures,
+            "dream_deferred_paths": s.dream_deferred_paths,
+            "dream_runs_deferred": s.dream_runs_deferred,
             "metering_complete": bool(s.metering_complete),
             "cap_exceeded": bool(s.cap_exceeded),
             "error": (
