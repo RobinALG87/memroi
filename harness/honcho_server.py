@@ -99,15 +99,16 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _final_llm_rejection(row: Mapping[str, Any]) -> int | None:
-    """The HTTP status of a route answer the container got as final 4xx.
+def _final_llm_rejection(row: Mapping[str, Any]) -> tuple[int, bool] | None:
+    """``(status, upstream)`` of a route answer the container got as final 4xx.
 
     Route retries (429 and 502/503/504) are rows of their own, flagged as
     retries, and a call that succeeded after them is a 200 row. The route
     refuses two requests itself, and the container gets the status it sends:
     a wrong key is 401 (``rejected_auth``, metering_proxy.py:672 and 676) and
     a streamed body is 400 (``rejected_stream``, metering_proxy.py:690 and
-    694-696). Both rows carry upstream_status 0.
+    694-696). Both rows carry upstream_status 0, so ``upstream`` is False for
+    them; an answer the provider sent is ``upstream`` True.
     """
 
     if row.get("kind") != "llm":
@@ -115,12 +116,12 @@ def _final_llm_rejection(row: Mapping[str, Any]) -> int | None:
     if row.get("rate_limited_retry") or row.get("upstream_overload_retry"):
         return None
     if row.get("rejected_auth"):
-        return 401
+        return 401, False
     if row.get("rejected_stream"):
-        return 400
+        return 400, False
     status = row.get("upstream_status")
     if isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 500:
-        return status
+        return status, True
     return None
 
 
@@ -201,7 +202,7 @@ class HonchoServer:
         self._ledger_path: Path | None = None
         self._ledger_offset = 0
         self._ledger_lock = threading.Lock()
-        self._ledger_llm_rejections: list[tuple[float, int]] = []
+        self._ledger_llm_rejections: list[tuple[float, int, bool]] = []
         self._ledger_embedding_rejections = 0
 
     # -- identity / urls ------------------------------------------------------
@@ -685,9 +686,10 @@ class HonchoServer:
         ``messages``: stored, not deleted. ``dreams_manual`` and
         ``dreams_auto``: ``dream_runs`` rows by trigger reason (manual is the
         ``schedule_dream`` trigger; the other rows are the product's own).
-        ``dreams_failed`` and ``dreams_interrupted``: ``dream_runs`` rows of any
-        trigger with status ``failed`` (crud/dream_history.py:131) or
-        ``interrupted`` (crud/dream_history.py:595).
+        ``dreams_failed``, ``dreams_interrupted`` and ``dreams_unfinished``:
+        ``dream_runs`` rows of any trigger with status ``failed``
+        (crud/dream_history.py:131), ``interrupted`` (set only by the 24-hour
+        sweep, crud/dream_history.py:589-595) or ``running`` (still open).
         ``embeddings_pending_due``: the workspace's ``message_embeddings`` rows
         that are pending and backoff-eligible (reconciler/sync_vectors.py:43-54),
         counted live.
@@ -712,6 +714,8 @@ class HonchoServer:
             " AND status = 'failed'),"
             f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
             " AND status = 'interrupted'),"
+            f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
+            " AND status = 'running'),"
             " (SELECT count(*) FILTER (WHERE sync_state = 'pending'"
             " AND (last_sync_at IS NULL"
             " OR last_sync_at < now() - interval '10 minutes'))"
@@ -745,11 +749,11 @@ class HonchoServer:
                 f"{(stderr or stdout).strip()[:400]}"
             )
         fields = stdout.strip().split(",")
-        if len(fields) != 7 or not all(field.isdigit() for field in fields):
+        if len(fields) != 8 or not all(field.isdigit() for field in fields):
             raise SessionActionError(
                 f"honcho server: unreadable workspace counts {stdout.strip()[:200]!r}"
             )
-        failed, messages, manual, auto, dreams_failed, interrupted, due = (
+        failed, messages, manual, auto, dreams_failed, interrupted, unfinished, due = (
             int(field) for field in fields
         )
         return {
@@ -759,6 +763,7 @@ class HonchoServer:
             "dreams_auto": auto,
             "dreams_failed": dreams_failed,
             "dreams_interrupted": interrupted,
+            "dreams_unfinished": unfinished,
             "embeddings_pending_due": due,
         }
 
@@ -778,7 +783,7 @@ class HonchoServer:
         cut = data.rfind(b"\n")
         if cut < 0:
             return
-        llm: list[tuple[float, int]] = []
+        llm: list[tuple[float, int, bool]] = []
         embedding = 0
         for raw in data[: cut + 1].splitlines():
             if not raw.strip():
@@ -793,28 +798,32 @@ class HonchoServer:
                 ) from exc
             if not isinstance(row, Mapping):
                 continue
-            status = _final_llm_rejection(row)
-            if status is not None:
-                llm.append((float(row.get("ts") or 0.0), status))
+            rejection = _final_llm_rejection(row)
+            if rejection is not None:
+                status, upstream = rejection
+                llm.append((float(row.get("ts") or 0.0), status, upstream))
             elif _final_embedding_rejection(row) is not None:
                 embedding += 1
         self._ledger_offset += cut + 1
         self._ledger_llm_rejections.extend(llm)
         self._ledger_embedding_rejections += embedding
 
-    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
+    def llm_rejections_between(
+        self, start: float, end: float
+    ) -> list[tuple[float, int, bool]]:
         """Final LLM 4xx answers stamped by the ledger inside ``[start, end]``.
 
-        Each is ``(ts, status)``, the route's own refusals included (see
-        ``_final_llm_rejection``). Wall-clock seconds, the same clock as the
-        ledger's ``ts``.
+        Each is ``(ts, status, upstream)``, the route's own refusals included
+        (see ``_final_llm_rejection``); ``upstream`` is False for those. The
+        backend counts a 400 as silent only when ``upstream`` is True.
+        Wall-clock seconds, the same clock as the ledger's ``ts``.
         """
 
         with self._ledger_lock:
             self._scan_ledger_locked()
             return [
-                (stamp, status)
-                for stamp, status in self._ledger_llm_rejections
+                (stamp, status, upstream)
+                for stamp, status, upstream in self._ledger_llm_rejections
                 if start <= stamp <= end
             ]
 

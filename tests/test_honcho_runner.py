@@ -134,6 +134,7 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["dreams_auto"] == 0
     assert extraction["dreams_failed"] == 0
     assert extraction["dreams_interrupted"] == 0
+    assert extraction["dreams_unfinished"] == 0
     assert extraction["hooks_over_vendor_timeout"] == 0
 
     # Every probe read went through a recall-only fork home.
@@ -152,7 +153,7 @@ def test_runner_reports_provider_4xx_per_arm_and_fails_only_covering_families(tm
         # Stamped before any family's window opened: counted for the arm,
         # attributed to no family, so the families still pass even though the
         # 400 is the silent kind.
-        server.llm_rejections = [(1.0, 400)]
+        server.llm_rejections = [(1.0, 400, True)]
         server.embedding_rejections = 2
         return server
 

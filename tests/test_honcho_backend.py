@@ -574,7 +574,7 @@ def test_silent_400_inside_the_family_window_fails_the_family(tmp_path):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
     backend._window_start_wall = 1000.0
-    server.llm_rejections = [(900.0, 400), (1100.0, 400)]
+    server.llm_rejections = [(900.0, 400, True), (1100.0, 400, True)]
     with pytest.raises(MemoryBackendError, match="HTTP 400") as raised:
         backend._check_family()
     assert "fails every family whose window covers it" in str(raised.value)
@@ -589,7 +589,7 @@ def test_non_silent_4xx_inside_the_window_is_counted_not_failed(tmp_path):
     backend._window_start_wall = 1000.0
     # These raise inside the deriver; a family fails for them only through its
     # own queue item (test_failed_queue_items_fail_the_family).
-    server.llm_rejections = [(1100.0, 429), (1150.0, 404)]
+    server.llm_rejections = [(1100.0, 429, True), (1150.0, 404, True)]
     backend._check_family()
     stats = backend.stats()
     assert stats["llm_4xx"] == 2
@@ -597,19 +597,35 @@ def test_non_silent_4xx_inside_the_window_is_counted_not_failed(tmp_path):
     assert stats["error"] is None
 
 
-def test_only_a_400_is_silent_and_the_origin_is_not_checked():
-    # A 400 the route refuses itself (a streamed body) is counted like any 400.
-    assert hb.is_silent_llm_rejection(400)
-    # The route's wrong-key refusal is a 401, and the other 4xx raise in Honcho.
+def test_route_refusal_is_counted_but_not_silent(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
+    backend._window_start_wall = 1000.0
+    # A streamed body the route refused: a 400 that never reached the provider.
+    server.llm_rejections = [(1100.0, 400, False)]
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["llm_4xx"] == 1
+    assert stats["llm_4xx_silent"] == 0
+    assert stats["error"] is None
+
+
+def test_only_an_upstream_400_is_silent():
+    assert hb.is_silent_llm_rejection(400, upstream=True)
+    # A streamed body refused by the route is a 400 too, but Honcho's streaming
+    # path propagates it (llm/backends/openai.py:338-390): it is not silent.
+    assert not hb.is_silent_llm_rejection(400, upstream=False)
+    # The other 4xx raise in Honcho, and the route's wrong-key 401 is not silent.
     for status in (401, 403, 404, 408, 409, 422, 425, 429):
-        assert not hb.is_silent_llm_rejection(status)
+        assert not hb.is_silent_llm_rejection(status, upstream=True)
+    assert not hb.is_silent_llm_rejection(401, upstream=False)
 
 
 def test_llm_4xx_outside_the_family_window_is_not_attributed(tmp_path):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
     backend._window_start_wall = 1000.0
-    server.llm_rejections = [(900.0, 400), (1300.0, 400)]
+    server.llm_rejections = [(900.0, 400, True), (1300.0, 400, True)]
     backend._check_family()
     assert backend.stats()["llm_4xx"] == 0
     assert backend.stats()["llm_4xx_silent"] == 0
@@ -673,13 +689,27 @@ def test_failed_dream_run_fails_the_family(tmp_path):
     assert backend.stats()["dreams_failed"] == 1
 
 
-def test_interrupted_dream_run_fails_the_family(tmp_path):
+def test_interrupted_dream_run_is_counted_and_does_not_fail_the_family(tmp_path):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server)
+    # Only the 24-hour sweep sets interrupted, and the queue re-runs the item as
+    # a new run, so the row does not prove lost changes.
     server.dreams_interrupted = 1
-    with pytest.raises(MemoryBackendError, match="ended interrupted"):
-        backend._check_family()
-    assert backend.stats()["dreams_interrupted"] == 1
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["dreams_interrupted"] == 1
+    assert stats["error"] is None
+
+
+def test_running_dream_run_is_counted_and_does_not_fail_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    # Still running at the check: it may finish, so it is counted only.
+    server.dreams_unfinished = 1
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["dreams_unfinished"] == 1
+    assert stats["error"] is None
 
 
 def test_healthy_dream_runs_do_not_fail_the_family(tmp_path):
@@ -691,6 +721,7 @@ def test_healthy_dream_runs_do_not_fail_the_family(tmp_path):
     stats = backend.stats()
     assert stats["dreams_failed"] == 0
     assert stats["dreams_interrupted"] == 0
+    assert stats["dreams_unfinished"] == 0
     assert stats["dreams_confirmed"] == 1
     assert stats["dreams_auto"] == 2
     assert stats["error"] is None

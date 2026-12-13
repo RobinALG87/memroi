@@ -4137,8 +4137,8 @@ def _stamp_honcho_route_rejections(
         return
     silent = sum(
         1
-        for _at, status in llm_between(float("-inf"), float("inf"))
-        if is_silent_llm_rejection(status)
+        for _at, status, upstream in llm_between(float("-inf"), float("inf"))
+        if is_silent_llm_rejection(status, upstream=upstream)
     )
     counts = {
         "llm_4xx": int(llm_total()),
@@ -4200,6 +4200,7 @@ def _aggregate_honcho_stats(
         "dreams_auto": total("dreams_auto"),
         "dreams_failed": total("dreams_failed"),
         "dreams_interrupted": total("dreams_interrupted"),
+        "dreams_unfinished": total("dreams_unfinished"),
         "barrier_wait_s": round(total_cost("barrier_wait_s"), 3),
         "embedding_wait_s": round(total_cost("embedding_wait_s"), 3),
         "embedding_wait_timeouts": total("embedding_wait_timeouts"),

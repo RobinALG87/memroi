@@ -176,13 +176,14 @@ class ObservedFakeServer(FakeServer):
 
     def __init__(self) -> None:
         super().__init__()
-        self.llm_rejections: list[tuple[float, int]] = []
+        self.llm_rejections: list[tuple[float, int, bool]] = []
         self.embedding_rejections = 0
         self.failed_items = 0
         self.dreams_manual = 0
         self.dreams_auto = 0
         self.dreams_failed = 0
         self.dreams_interrupted = 0
+        self.dreams_unfinished = 0
         self.embeddings_pending_due = 0
         # Successive answers of the embedding count; the default once empty.
         self.embeddings_due_script: list[int] = []
@@ -191,8 +192,14 @@ class ObservedFakeServer(FakeServer):
         self.messages_by_workspace: dict[str, Callable[[], int]] = {}
         self.explicit_total: int | None = 1
 
-    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
-        return [(at, status) for at, status in self.llm_rejections if start <= at <= end]
+    def llm_rejections_between(
+        self, start: float, end: float
+    ) -> list[tuple[float, int, bool]]:
+        return [
+            (at, status, upstream)
+            for at, status, upstream in self.llm_rejections
+            if start <= at <= end
+        ]
 
     def llm_rejections_total(self) -> int:
         return len(self.llm_rejections)
@@ -216,6 +223,7 @@ class ObservedFakeServer(FakeServer):
             "dreams_auto": self.dreams_auto,
             "dreams_failed": self.dreams_failed,
             "dreams_interrupted": self.dreams_interrupted,
+            "dreams_unfinished": self.dreams_unfinished,
             "embeddings_pending_due": due,
         }
 
