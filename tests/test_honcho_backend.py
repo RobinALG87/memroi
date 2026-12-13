@@ -533,6 +533,43 @@ def test_embedding_wait_past_the_deadline_is_counted_not_failed(tmp_path):
     assert stats["error"] is None
 
 
+def test_embedding_read_errors_are_polled_past_not_failed(tmp_path):
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    server.count_read_failures = 2
+    backend._wait_embeddings(deadline=3600.0)  # no MemoryBackendError
+    assert server.count_read_failures == 0
+    stats = backend.stats()
+    assert stats["embedding_wait_read_errors"] == 2
+    assert stats["embedding_wait_timeouts"] == 0
+    assert stats["error"] is None
+
+
+def test_embedding_reads_that_never_succeed_count_a_timeout_not_a_failure(tmp_path):
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    server.count_read_failures = 10**6
+    backend._wait_embeddings(deadline=600.0)  # no MemoryBackendError
+    stats = backend.stats()
+    assert stats["embedding_wait_timeouts"] == 1
+    assert stats["embedding_wait_read_errors"] > 0
+    assert stats["error"] is None
+
+
+def test_settle_check_still_fails_closed_when_the_counts_cannot_be_read(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.count_read_failures = 1
+    with pytest.raises(MemoryBackendError, match="workspace_db_counts failed"):
+        backend._check_family()
+
+
 def test_silent_400_inside_the_family_window_fails_the_family(tmp_path):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
@@ -560,15 +597,12 @@ def test_non_silent_4xx_inside_the_window_is_counted_not_failed(tmp_path):
     assert stats["error"] is None
 
 
-def test_a_400_the_route_refuses_itself_is_not_a_vendor_answer(tmp_path):
-    server = ObservedFakeServer()
-    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
-    backend._window_start_wall = 1000.0
-    server.llm_rejections = [(1100.0, 400, True)]
-    backend._check_family()
-    stats = backend.stats()
-    assert stats["llm_4xx"] == 1
-    assert stats["llm_4xx_silent"] == 0
+def test_only_a_400_is_silent_and_the_origin_is_not_checked():
+    # A 400 the route refuses itself (a streamed body) is counted like any 400.
+    assert hb.is_silent_llm_rejection(400)
+    # The route's wrong-key refusal is a 401, and the other 4xx raise in Honcho.
+    for status in (401, 403, 404, 408, 409, 422, 425, 429):
+        assert not hb.is_silent_llm_rejection(status)
 
 
 def test_llm_4xx_outside_the_family_window_is_not_attributed(tmp_path):
@@ -621,14 +655,44 @@ def test_dream_requests_stay_apart_from_confirmed_and_auto_dreams(tmp_path):
     backend = _backend(tmp_path, server=server)
     server.dreams_manual = 2
     server.dreams_auto = 3
-    server.dreams_failed = 1
     backend._check_family()
     stats = backend.stats()
     assert stats["dream_requests"] == 0
     assert stats["dreams_confirmed"] == 2
     assert stats["dreams_auto"] == 3
-    # A failed dream is counted, not failed: its queue item completed.
-    assert stats["dreams_failed"] == 1
+    assert stats["error"] is None
+
+
+def test_failed_dream_run_fails_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.dreams_failed = 1
+    reason = "dream run failed; the dreamer swallowed a specialist exception"
+    with pytest.raises(MemoryBackendError, match=reason):
+        backend._check_family()
+    assert backend.stats()["dreams_failed"] == 1
+
+
+def test_interrupted_dream_run_fails_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.dreams_interrupted = 1
+    with pytest.raises(MemoryBackendError, match="ended interrupted"):
+        backend._check_family()
+    assert backend.stats()["dreams_interrupted"] == 1
+
+
+def test_healthy_dream_runs_do_not_fail_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.dreams_manual = 1
+    server.dreams_auto = 2
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["dreams_failed"] == 0
+    assert stats["dreams_interrupted"] == 0
+    assert stats["dreams_confirmed"] == 1
+    assert stats["dreams_auto"] == 2
     assert stats["error"] is None
 
 

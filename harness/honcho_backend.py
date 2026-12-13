@@ -41,13 +41,14 @@ reflection, then the probe):
    for 512 tokens or 30 minutes of wall time), so a small tail can
    hold a barrier for up to 30 minutes. After the dream gate the
    barrier waits for the family's own due embedding work
-   (``_wait_embeddings``: a live count of its workspace; a timeout is
-   counted, not failed), settles the metering, and then checks the family
-   for what the deriver can lose without an error (``_check_family``): a
-   silent 400 on the LLM leg inside the family's window (Honcho stores it
-   as an empty result), queue items that ended in an error, and messages
-   that never reached the server. A workspace with no explicit conclusions
-   is a warning, not a failure.
+   (``_wait_embeddings``: a live count of its workspace; a timeout or a
+   failed read is counted, not failed), settles the metering, and then checks
+   the family for what the deriver can lose without an error
+   (``_check_family``): a 400 on the LLM leg inside the family's window
+   (Honcho stores it as an empty result), queue items that ended in an
+   error, dream runs that ended failed or interrupted, and messages that
+   never reached the server. A workspace with no explicit conclusions is a
+   warning, not a failure.
 3. Dreams. Honcho consolidates ("dreams") per collection after 50 new
    explicit conclusions, once the collection has been idle for 60
    minutes, and at most once per 8 hours. Those gates run on the wall
@@ -166,10 +167,19 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "also when the deriver deduplicates the request), dreams_confirmed and "
     "dreams_auto count the server's dream_runs rows by trigger (manual, or "
     "the product's own backlog rule, which can fire on the wall clock); "
-    "dreams_failed counts the workspace's dream_runs rows with status failed or "
-    "interrupted. The dreamer catches its specialists' exceptions "
-    "(dreamer/orchestrator.py:311-316 and 343-344), so the queue item completes "
-    "and only the run row shows the failure: counted, not failed",
+    "dreams_failed and dreams_interrupted count the workspace's dream_runs rows "
+    "with those statuses, and each fails its family. failed: the dreamer catches "
+    "its specialists' exceptions (dreamer/orchestrator.py:311-316 and 343-344), so "
+    "the queue item completes and only the run row shows the failure. interrupted: "
+    "a run cut off without closing (a worker crash or kill) that stayed running "
+    "until the reconciler's 24-hour sweep marked it (crud/dream_history.py:46 and "
+    "547-595; deriver/consumer.py:477-479). Its changes are kept as they were made "
+    "(schemas/api.py:2188-2190), so its work is partly lost. A close write that "
+    "fails is swallowed (crud/dream_history.py:120-136) and leaves the row running "
+    "until the same sweep, so interrupted can also mark a dream that completed: it "
+    "is breakage of the dream's bookkeeping, not always lost work. A run still "
+    "running at the check is not counted: the queue reclaims a crashed attempt "
+    "(crud/deriver.py:465) and a later attempt can complete the same dream",
     "embeddings via the /honcho/ metering route to the local 127.0.0.1:8766 "
     "Nemotron, truncated to 1536 dimensions through the request's dimensions "
     "parameter (the other arms use the native 2048): Honcho's vector schema is "
@@ -221,21 +231,26 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "workspace_name, sync_state 'pending' and backoff-eligible (the reconciler's "
     "rule, reconciler/sync_vectors.py:43-54), counted live with the workspace "
     "counts. Rows still in sync backoff (up to 20 tries, 10 minutes apart) are not "
-    "waited for, so one failing row cannot hold a barrier for hours. A wait still "
-    "due at the barrier deadline is counted as embedding_wait_timeouts and does "
-    "not fail the family; the settle then reads the counts as they are, and "
-    "embedding calls made after the settle are not in this family's metering",
+    "waited for, so one failing row cannot hold a barrier for hours. A read that "
+    "fails is not ready yet (embedding_wait_read_errors); the wait polls on, and a "
+    "wait still due at the barrier deadline is counted as embedding_wait_timeouts. "
+    "Neither fails the family: the settle check reads the same counts fail-closed, "
+    "and embedding calls made after the settle are not in this family's metering",
     "provider 4xx and the family window: Honcho's structured-output path catches "
     "BadRequestError (HTTP 400) and stores an empty result with no error "
-    "(llm/backends/openai.py:291-312), the only silent provider answer. A 400 from "
-    "the route inside a family's window fails that family (llm_4xx_silent). Every "
-    "other 4xx raises, the queue item ends with an error, and the queue check fails "
-    "the family exactly by workspace; 408, 409 and 429 are retried by the SDK and "
-    "do not fail the window. llm_4xx counts every final 4xx in the window; a 400 "
-    "the route refuses itself (a streamed body) is not a vendor answer. The route "
-    "is shared by the parallel families and the attribution by time is "
-    "conservative: a silent 4xx fails every family whose window covers it, "
-    "whichever family's call it was",
+    "(llm/backends/openai.py:291-312), the only silent answer. A final 400 on the "
+    "route inside a family's window fails that family (llm_4xx_silent), whoever "
+    "returned it: the provider, or the route's own refusal of a streamed body "
+    "(metering_proxy.py:690, status 400, ledger row upstream_status 0 with "
+    "rejected_stream). That streaming path has no BadRequestError catch "
+    "(openai.py:338-390), so Honcho raises that 400 and does not swallow it; "
+    "counting it is the conservative choice. The route's own wrong-key refusal is "
+    "a 401 (metering_proxy.py:672 and 676) and is not silent. Other 4xx raise, and "
+    "the queue check fails the family exactly by workspace when the item ends with "
+    "an error; 408, 409 and 429 are retried by the SDK and do not fail the window. "
+    "llm_4xx counts every final 4xx in the window. The route is shared by the "
+    "parallel families and the attribution by time is conservative: a silent 400 "
+    "fails every family whose window covers it, whichever family's call it was",
     "a family without explicit conclusions after its captures is a warning, not a "
     "failure: families_without_conclusions and conclusion_warning go into the stats "
     "and a WARNING line goes to stderr. The deriver may derive nothing from a "
@@ -347,17 +362,22 @@ _JS_WHITESPACE = (
 )
 _WORKSPACE_RE = re.compile(r"[A-Za-z0-9_-]+")
 
-# Final provider 4xx answers that Honcho's deriver stores as an empty result
-# with no error: the structured-output path catches BadRequestError
+# Final route 4xx answers that Honcho's deriver stores as an empty result with
+# no error: the structured-output path catches BadRequestError
 # (llm/backends/openai.py:291) and returns the fallback content (line 312).
 # Every other 4xx raises; the queue item then ends with an error.
 HONCHO_SILENT_LLM_STATUSES: frozenset[int] = frozenset({400})
 
 
-def is_silent_llm_rejection(status: int, local: bool) -> bool:
-    """A final 4xx the deriver swallows; ``local`` marks the route's own refusal."""
+def is_silent_llm_rejection(status: int) -> bool:
+    """True for a final 4xx the deriver swallows, whoever returned it.
 
-    return int(status) in HONCHO_SILENT_LLM_STATUSES and not local
+    The origin is not checked: a 400 the route refuses itself (a streamed
+    body, metering_proxy.py:690) counts the same. Attribution stays
+    conservative.
+    """
+
+    return int(status) in HONCHO_SILENT_LLM_STATUSES
 
 
 # ---------------------------------------------------------------------------
@@ -1052,9 +1072,11 @@ class _Counters:
     dreams_confirmed: int = 0
     dreams_auto: int = 0
     dreams_failed: int = 0
+    dreams_interrupted: int = 0
     barrier_wait_s: float = 0.0
     embedding_wait_s: float = 0.0
     embedding_wait_timeouts: int = 0
+    embedding_wait_read_errors: int = 0
     llm_4xx: int = 0
     llm_4xx_silent: int = 0
     deriver_failed_items: int = 0
@@ -1102,7 +1124,9 @@ _STATS_INT_KEYS = (
     "dreams_confirmed",
     "dreams_auto",
     "dreams_failed",
+    "dreams_interrupted",
     "embedding_wait_timeouts",
+    "embedding_wait_read_errors",
     "llm_4xx",
     "llm_4xx_silent",
     "deriver_failed_items",
@@ -1811,6 +1835,28 @@ class HonchoBackend:
                 exc,
             )
 
+    def _embeddings_due_quietly(self) -> int | None:
+        """The family's due embedding rows now, or None when this read failed.
+
+        The wait only polls, so a failed read means "not ready yet". The read
+        bypasses _server_call on purpose: _fail would also set the family's
+        error, and the settle check still reads its counts fail-closed.
+        """
+
+        fn = getattr(self.server, "workspace_db_counts", None)
+        if not callable(fn):
+            return None
+        try:
+            value = fn(self.workspace)
+        except Exception:
+            return None
+        if not isinstance(value, Mapping):
+            return None
+        due = value.get("embeddings_pending_due")
+        if not isinstance(due, int) or isinstance(due, bool):
+            return None
+        return int(due)
+
     def _wait_embeddings(self, deadline: float) -> None:
         """Wait for the family's due embedding work before the settle reads the counters.
 
@@ -1818,18 +1864,20 @@ class HonchoBackend:
         Postgres with the workspace counts: ``message_embeddings`` rows of the
         workspace that are pending and backoff-eligible (the reconciler's rule,
         reconciler/sync_vectors.py:43-54). Rows still in sync backoff are not
-        waited for, so one failing row cannot hold a barrier for hours. A wait
-        still due at the barrier deadline is counted (embedding_wait_timeouts)
-        and does not fail the family: a timeout is not proof that a vector was
-        lost, and the recall snapshot reads no vectors. The settle then reads
-        the counts as they are. An unreadable count still fails closed
-        (_server_call).
+        waited for, so one failing row cannot hold a barrier for hours. A read
+        that fails is "not ready yet" (embedding_wait_read_errors): the wait
+        polls on. A wait still due at the barrier deadline is counted
+        (embedding_wait_timeouts). Neither fails the family: a timeout is not
+        proof that a vector was lost, and the recall snapshot reads no vectors.
+        The settle check reads the same counts fail-closed (_workspace_db_counts).
         """
 
         started = self._clock()
         while True:
-            counts = self._workspace_db_counts()
-            if counts["embeddings_pending_due"] == 0:
+            due = self._embeddings_due_quietly()
+            if due is None:
+                self._stats.embedding_wait_read_errors += 1
+            elif due == 0:
                 self._stats.embedding_wait_s += max(0.0, self._clock() - started)
                 return
             if self._clock() >= deadline:
@@ -1851,12 +1899,13 @@ class HonchoBackend:
         """What the deriver can lose without an error, checked after settle.
 
         The LLM window is ``[first hook call, now]`` of this family. Only a
-        silent 4xx (HONCHO_SILENT_LLM_STATUSES: the structured-output path
-        stores it as an empty result) fails the family. The provider route is
-        shared by the parallel families, so the attribution by time is
-        conservative: a silent 4xx fails every family whose window covers it.
-        Other 4xx raise and reach the queue check. Server-side counts are read
-        per workspace (the family's own).
+        400 (HONCHO_SILENT_LLM_STATUSES: Honcho's structured-output path stores
+        it as an empty result) fails the family through the window, whoever
+        returned it. The provider route is shared by the parallel families, so
+        the attribution by time is conservative: a silent 400 fails every family
+        whose window covers it. Other 4xx raise and reach the queue check. Dream
+        runs that ended failed or interrupted fail the family too. Server-side
+        counts are read per workspace (the family's own).
         """
 
         window_end = self._wall()
@@ -1871,8 +1920,8 @@ class HonchoBackend:
         self._stats.llm_4xx = len(rejections)
         silent = [
             int(status)
-            for _at, status, local in rejections
-            if is_silent_llm_rejection(int(status), bool(local))
+            for _at, status in rejections
+            if is_silent_llm_rejection(int(status))
         ]
         self._stats.llm_4xx_silent = len(silent)
         if silent:
@@ -1892,11 +1941,31 @@ class HonchoBackend:
         self._stats.dreams_confirmed = counts["dreams_manual"]
         self._stats.dreams_auto = counts["dreams_auto"]
         self._stats.dreams_failed = counts["dreams_failed"]
+        self._stats.dreams_interrupted = counts["dreams_interrupted"]
         if counts["failed_items"] > 0:
             self._fail(
                 f"honcho: {counts['failed_items']} deriver queue item(s) ended in "
                 f"an error for scenario {self.scenario_id}; their messages were "
                 "not derived"
+            )
+        # A dream's specialists are caught by the dreamer (dreamer/orchestrator.py
+        # :311-316, :343-344), so the queue item completes and only the run row
+        # shows the failure. A run cut off without closing is marked interrupted
+        # by the 24-hour sweep (crud/dream_history.py:46, :547-595). Both are
+        # breakage of the family's dream, so both fail it.
+        if counts["dreams_failed"] > 0:
+            self._fail(
+                f"honcho: {counts['dreams_failed']} dream run(s) of scenario "
+                f"{self.scenario_id} ended failed: dream run failed; the dreamer "
+                "swallowed a specialist exception, so the dream's changes are "
+                "partly lost (a broken probe, not weak memory)"
+            )
+        if counts["dreams_interrupted"] > 0:
+            self._fail(
+                f"honcho: {counts['dreams_interrupted']} dream run(s) of scenario "
+                f"{self.scenario_id} ended interrupted: the run was cut off without "
+                "closing (worker crash or kill) and the 24-hour sweep marked it; its "
+                "changes are partly lost (a broken probe, not weak memory)"
             )
         # Every queued entry was delivered before this point (_flush_queue),
         # and the server stores each message it receives (create_messages
@@ -1936,6 +2005,7 @@ class HonchoBackend:
             "dreams_manual",
             "dreams_auto",
             "dreams_failed",
+            "dreams_interrupted",
             "embeddings_pending_due",
         )
         if not isinstance(value, Mapping) or any(
@@ -2180,6 +2250,7 @@ class HonchoBackend:
             "dreams_confirmed": s.dreams_confirmed,
             "dreams_auto": s.dreams_auto,
             "dreams_failed": s.dreams_failed,
+            "dreams_interrupted": s.dreams_interrupted,
             "llm_4xx": s.llm_4xx,
             "llm_4xx_silent": s.llm_4xx_silent,
             "deriver_failed_items": s.deriver_failed_items,
@@ -2193,6 +2264,7 @@ class HonchoBackend:
             "barrier_wait_s": round(s.barrier_wait_s, 3),
             "embedding_wait_s": round(s.embedding_wait_s, 3),
             "embedding_wait_timeouts": s.embedding_wait_timeouts,
+            "embedding_wait_read_errors": s.embedding_wait_read_errors,
             "extraction_calls": s.extraction_calls,
             "extraction_prompt_tokens": s.extraction_prompt_tokens,
             "extraction_completion_tokens": s.extraction_completion_tokens,

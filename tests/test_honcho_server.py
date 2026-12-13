@@ -365,12 +365,10 @@ def test_ledger_counts_only_final_provider_rejections(tmp_path):
     ]
     ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     assert server.llm_rejections_total() == 4
-    # (ts, status, local): the route's own refusals are local, the provider's are not.
-    assert server.llm_rejections_between(101.5, 104.5) == [
-        (102.0, 400, False),
-        (104.0, 401, True),
-    ]
-    assert server.llm_rejections_between(104.5, 105.5) == [(105.0, 400, True)]
+    # (ts, status). The route's own refusals keep the statuses it sends: a wrong
+    # key is 401 (rejected_auth), a streamed body is 400 (rejected_stream).
+    assert server.llm_rejections_between(101.5, 104.5) == [(102.0, 400), (104.0, 401)]
+    assert server.llm_rejections_between(104.5, 105.5) == [(105.0, 400)]
     assert server.embedding_rejections_total() == 1
     # A row still being written is read only once its newline arrives.
     with ledger.open("a", encoding="utf-8") as handle:
@@ -379,7 +377,7 @@ def test_ledger_counts_only_final_provider_rejections(tmp_path):
     with ledger.open("a", encoding="utf-8") as handle:
         handle.write("\n")
     assert server.llm_rejections_total() == 5
-    assert server.llm_rejections_between(109.0, 109.0) == [(109.0, 404, False)]
+    assert server.llm_rejections_between(109.0, 109.0) == [(109.0, 404)]
 
 
 def test_unreadable_ledger_row_is_a_failure_not_a_skip(tmp_path):
@@ -396,7 +394,7 @@ def test_unreadable_ledger_row_is_a_failure_not_a_skip(tmp_path):
 
 
 def test_workspace_counts_are_one_select_against_our_database(tmp_path):
-    docker = FakePsql("1,4,2,0,1,3\n")
+    docker = FakePsql("1,4,2,0,1,0,3\n")
     server = _server(tmp_path, docker=docker)
     counts = server.workspace_db_counts("memroi-hon-tok1-K1")
     assert counts == {
@@ -405,6 +403,7 @@ def test_workspace_counts_are_one_select_against_our_database(tmp_path):
         "dreams_manual": 2,
         "dreams_auto": 0,
         "dreams_failed": 1,
+        "dreams_interrupted": 0,
         "embeddings_pending_due": 3,
     }
     argv = docker.calls[-1]
@@ -416,7 +415,8 @@ def test_workspace_counts_are_one_select_against_our_database(tmp_path):
     assert "FROM message_embeddings WHERE workspace_name = 'memroi-hon-tok1-K1'" in sql
     assert "sync_state = 'pending'" in sql
     assert "interval '10 minutes'" in sql
-    assert "'failed', 'interrupted'" in sql
+    assert "status = 'failed'" in sql
+    assert "status = 'interrupted'" in sql
     for keyword in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE"):
         assert keyword not in sql
 

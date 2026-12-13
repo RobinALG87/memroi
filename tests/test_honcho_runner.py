@@ -124,6 +124,7 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["families_without_conclusions"] == 0
     assert extraction["conclusion_warning"] is None
     assert extraction["embedding_wait_timeouts"] == 0
+    assert extraction["embedding_wait_read_errors"] == 0
     assert extraction["embedding_wait_s"] >= 0
     assert extraction["messages_expected"] > 0
     assert extraction["messages_on_server"] == extraction["messages_expected"]
@@ -132,6 +133,7 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["dreams_confirmed"] == 0
     assert extraction["dreams_auto"] == 0
     assert extraction["dreams_failed"] == 0
+    assert extraction["dreams_interrupted"] == 0
     assert extraction["hooks_over_vendor_timeout"] == 0
 
     # Every probe read went through a recall-only fork home.

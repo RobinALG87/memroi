@@ -165,13 +165,6 @@ class FakeHonchoApi:
         }
 
 
-def _llm_row(row: tuple) -> tuple[float, int, bool]:
-    """``(ts, status)`` or ``(ts, status, local)`` as the server reports it."""
-
-    local = bool(row[2]) if len(row) > 2 else False
-    return float(row[0]), int(row[1]), local
-
-
 class ObservedFakeServer(FakeServer):
     """``FakeServer`` plus the server observations the family check reads.
 
@@ -183,23 +176,23 @@ class ObservedFakeServer(FakeServer):
 
     def __init__(self) -> None:
         super().__init__()
-        self.llm_rejections: list[tuple[float, int] | tuple[float, int, bool]] = []
+        self.llm_rejections: list[tuple[float, int]] = []
         self.embedding_rejections = 0
         self.failed_items = 0
         self.dreams_manual = 0
         self.dreams_auto = 0
         self.dreams_failed = 0
+        self.dreams_interrupted = 0
         self.embeddings_pending_due = 0
         # Successive answers of the embedding count; the default once empty.
         self.embeddings_due_script: list[int] = []
+        # The next this many workspace count reads raise, as a failed psql does.
+        self.count_read_failures = 0
         self.messages_by_workspace: dict[str, Callable[[], int]] = {}
         self.explicit_total: int | None = 1
 
-    def llm_rejections_between(
-        self, start: float, end: float
-    ) -> list[tuple[float, int, bool]]:
-        rows = [_llm_row(row) for row in self.llm_rejections]
-        return [row for row in rows if start <= row[0] <= end]
+    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
+        return [(at, status) for at, status in self.llm_rejections if start <= at <= end]
 
     def llm_rejections_total(self) -> int:
         return len(self.llm_rejections)
@@ -208,6 +201,9 @@ class ObservedFakeServer(FakeServer):
         return self.embedding_rejections
 
     def workspace_db_counts(self, workspace: str) -> dict[str, int]:
+        if self.count_read_failures > 0:
+            self.count_read_failures -= 1
+            raise RuntimeError("workspace count query failed")
         stored = self.messages_by_workspace.get(workspace)
         if self.embeddings_due_script:
             due = self.embeddings_due_script.pop(0)
@@ -219,6 +215,7 @@ class ObservedFakeServer(FakeServer):
             "dreams_manual": self.dreams_manual,
             "dreams_auto": self.dreams_auto,
             "dreams_failed": self.dreams_failed,
+            "dreams_interrupted": self.dreams_interrupted,
             "embeddings_pending_due": due,
         }
 
