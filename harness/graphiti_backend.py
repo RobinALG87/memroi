@@ -73,10 +73,12 @@ graphiti-core also swallows some edge-level failures and keeps the edge.
 A failed per-edge timestamp extraction is logged as
 ``EDGE_TIMESTAMP_WARNING``; an unparseable ``valid_at`` or ``invalid_at``
 in the extraction output is logged as ``EDGE_VALID_AT_WARNING`` or
-``EDGE_INVALID_AT_WARNING_PREFIX``, and that date is dropped. These are
-counted per family as ``edge_timestamp_failures`` and
-``edge_date_parse_failures``; they are data-quality evidence, not a
-family failure.
+``EDGE_INVALID_AT_WARNING_PREFIX``; the same drop in the per-edge timestamp
+step is logged at DEBUG (``TEMPORAL_DATE_DEBUG_MESSAGES``), and a filter
+counts it without letting the line reach any handler. The dates are dropped
+either way. These are counted per family as ``edge_timestamp_failures`` and
+``edge_date_parse_failures``; they are data-quality evidence, not a family
+failure.
 
 Reflection: graphiti-core resolves and invalidates contradicting facts
 inside ``add_episode`` itself (its temporal consolidation). Community
@@ -159,6 +161,15 @@ EDGE_TIMESTAMP_LOGGER = "graphiti_core.utils.maintenance.edge_operations"
 EDGE_TIMESTAMP_WARNING = "Failed to extract timestamps for edge %s"
 EDGE_VALID_AT_WARNING = "Error parsing valid_at date, skipping"
 EDGE_INVALID_AT_WARNING_PREFIX = "WARNING: Error parsing invalid_at date:"
+
+# apply_extracted_timestamps (temporal_edge_utils.py) drops an unparseable
+# valid_at or invalid_at string from the per-edge timestamp output and logs the
+# drop at DEBUG only. Exact templates; see _TemporalDateFilter.
+TEMPORAL_DATE_LOGGER = "graphiti_core.utils.maintenance.temporal_edge_utils"
+TEMPORAL_DATE_DEBUG_MESSAGES = (
+    "Error parsing valid_at: %s",
+    "Error parsing invalid_at: %s",
+)
 
 # Text of the start-up embedding probe (only its vector width is read).
 EMBEDDING_PROBE_TEXT = "memroi embedding width probe"
@@ -981,9 +992,25 @@ _family_edge_warning_sink: contextvars.ContextVar[Callable[[str], None] | None] 
 )
 _EDGE_WARNING_STATS = ("edge_timestamp_failures", "edge_date_parse_failures")
 
+# Arm-level counts for drops with no family in context. A leaf lock: nothing
+# else is acquired while it is held.
+_UNATTRIBUTED_LOCK = threading.Lock()
+_unattributed: dict[str, int] = dict.fromkeys(_EDGE_WARNING_STATS, 0)
+
+
+def _count_edge_warning_stat(stat: str) -> None:
+    """Count one swallowed edge drop: to the family in context, else to the arm."""
+
+    sink = _family_edge_warning_sink.get()
+    if sink is not None:
+        sink(stat)
+        return
+    with _UNATTRIBUTED_LOCK:
+        _unattributed[stat] += 1
+
 
 def _edge_warning_stat(record: logging.LogRecord) -> str | None:
-    """The stat a graphiti-core edge warning counts toward, or None for any other."""
+    """The stat an edge_operations warning counts toward, or None for any other."""
 
     if record.msg == EDGE_TIMESTAMP_WARNING:
         return "edge_timestamp_failures"
@@ -999,54 +1026,74 @@ def _edge_warning_stat(record: logging.LogRecord) -> str | None:
 
 
 class _EdgeWarningCounter(logging.Handler):
-    """Counts graphiti-core's swallowed edge warnings, per family via the sink.
+    """Counts the WARNINGs graphiti-core's edge_operations logger swallows.
 
-    ``logging.Handler.handle`` serializes ``emit``. A warning with no sink
-    in context is counted at arm level (``unattributed``), not dropped.
+    ``logging.Handler.handle`` serializes ``emit``.
     """
 
     def __init__(self) -> None:
         super().__init__(level=logging.WARNING)
-        self.unattributed = dict.fromkeys(_EDGE_WARNING_STATS, 0)
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.levelno != logging.WARNING:
             return
         stat = _edge_warning_stat(record)
-        if stat is None:
-            return
-        sink = _family_edge_warning_sink.get()
-        if sink is None:
-            self.unattributed[stat] += 1
-            return
-        sink(stat)
-
-    def snapshot(self) -> dict[str, int]:
-        with self.lock:
-            return dict(self.unattributed)
+        if stat is not None:
+            _count_edge_warning_stat(stat)
 
 
-_EDGE_WARNING_COUNTER = _EdgeWarningCounter()
+class _TemporalDateFilter(logging.Filter):
+    """Counts the date drops apply_extracted_timestamps logs at DEBUG.
+
+    It sits on that module's own logger, which the counter lowers to DEBUG so
+    the drops are emitted. Records below ``keep_from`` (the level that logger
+    had before the lowering) exist only because of it, so they are dropped
+    here and reach no handler, root ones included. Records at ``keep_from``
+    and above pass unchanged.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.keep_from = logging.DEBUG
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.msg in TEMPORAL_DATE_DEBUG_MESSAGES:
+            _count_edge_warning_stat("edge_date_parse_failures")
+        return record.levelno >= self.keep_from
+
+
+_EDGE_WARNING_HANDLER = _EdgeWarningCounter()
+_TEMPORAL_DATE_FILTER = _TemporalDateFilter()
 _COUNTER_INSTALL_LOCK = threading.Lock()
 
 
 def install_edge_warning_counter() -> None:
-    """Attach the counter to graphiti-core's edge_operations logger (idempotent)."""
+    """Attach the counters to graphiti-core's edge loggers (idempotent)."""
 
     with _COUNTER_INSTALL_LOCK:
         logger = logging.getLogger(EDGE_TIMESTAMP_LOGGER)
-        if _EDGE_WARNING_COUNTER not in logger.handlers:
-            logger.addHandler(_EDGE_WARNING_COUNTER)
+        if _EDGE_WARNING_HANDLER not in logger.handlers:
+            logger.addHandler(_EDGE_WARNING_HANDLER)
         # A logger quieter than WARNING would never emit these warnings, and the
         # counter would miss every failure without a trace.
         if not logger.isEnabledFor(logging.WARNING):
             logger.setLevel(logging.WARNING)
 
+        date_logger = logging.getLogger(TEMPORAL_DATE_LOGGER)
+        if _TEMPORAL_DATE_FILTER not in date_logger.filters:
+            date_logger.addFilter(_TEMPORAL_DATE_FILTER)
+        # The DEBUG drops are emitted only at DEBUG. Lower that one logger, never
+        # graphiti_core as a whole, and remember the level it had before.
+        if not date_logger.isEnabledFor(logging.DEBUG):
+            _TEMPORAL_DATE_FILTER.keep_from = date_logger.getEffectiveLevel()
+            date_logger.setLevel(logging.DEBUG)
+
 
 def unattributed_edge_warnings() -> dict[str, int]:
-    """Arm-level counts of edge warnings that had no family in context."""
+    """Arm-level counts of edge drops that had no family in context."""
 
-    return _EDGE_WARNING_COUNTER.snapshot()
+    with _UNATTRIBUTED_LOCK:
+        return dict(_unattributed)
 
 
 # ---------------------------------------------------------------------------
@@ -1490,6 +1537,8 @@ __all__ = [
     "GRAPHITI_INGEST_FORMAT",
     "GRAPHITI_MCP_VERSION",
     "GRAPHITI_RENDER_DEVIATION",
+    "TEMPORAL_DATE_DEBUG_MESSAGES",
+    "TEMPORAL_DATE_LOGGER",
     "Episode",
     "GraphitiBackend",
     "LiveGraphitiClient",

@@ -98,6 +98,8 @@ class FakeClient:
         self.width_probes = 0
         # (message, args) logged on graphiti-core's edge logger during add_episode.
         self.log_messages: list[tuple[str, tuple[Any, ...]]] = []
+        # (message, args) logged at DEBUG on the temporal-date logger by add_episode.
+        self.date_debug_messages: list[tuple[str, tuple[Any, ...]]] = []
 
     def add_episode(self, **kwargs: Any) -> dict[str, int]:
         if self.fail_add:
@@ -105,6 +107,8 @@ class FakeClient:
         self.episodes.append(kwargs)
         for message, args in self.log_messages:
             logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).warning(message, *args)
+        for message, args in self.date_debug_messages:
+            logging.getLogger(gb.TEMPORAL_DATE_LOGGER).debug(message, *args)
         if self.meter is not None and self.metered:
             self.meter.charge(llm=True)
         return {"nodes": 2, "edges": 1}
@@ -145,25 +149,30 @@ class FakeClient:
 
 
 class LoopBackedClient(FakeClient):
-    """Emits edge warnings from tasks on its own loop, as LiveGraphitiClient does."""
+    """Emits edge warnings from tasks on its own loop, as LiveGraphitiClient does.
 
-    def __init__(
-        self, warnings_per_episode: int, *, date_warnings: bool = False
-    ) -> None:
+    ``kind``: "timestamp" (WARNING on edge_operations), "valid_at" (WARNING on
+    edge_operations) or "debug_date" (DEBUG on temporal_edge_utils).
+    """
+
+    def __init__(self, warnings_per_episode: int, *, kind: str = "timestamp") -> None:
         super().__init__()
         self.warnings_per_episode = warnings_per_episode
-        self.date_warnings = date_warnings
+        self.kind = kind
         self.loop = gb._LoopThread("fake-graphiti-loop")
 
     async def _emit_warnings(self, name: str) -> None:
-        logger = logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER)
+        edge_logger = logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER)
+        date_logger = logging.getLogger(gb.TEMPORAL_DATE_LOGGER)
 
         async def one(index: int) -> None:
             await asyncio.sleep(0)
-            if self.date_warnings:
-                logger.warning(gb.EDGE_VALID_AT_WARNING)
+            if self.kind == "timestamp":
+                edge_logger.warning(gb.EDGE_TIMESTAMP_WARNING, f"{name}-{index}")
+            elif self.kind == "valid_at":
+                edge_logger.warning(gb.EDGE_VALID_AT_WARNING)
             else:
-                logger.warning(gb.EDGE_TIMESTAMP_WARNING, f"{name}-{index}")
+                date_logger.debug("Error parsing valid_at: %s", f"{name}-{index}")
 
         await asyncio.gather(*(one(i) for i in range(self.warnings_per_episode)))
 
@@ -545,15 +554,19 @@ def test_width_probe_reads_the_raw_vector_before_graphiti_core_slices_it() -> No
 
 
 @pytest.mark.parametrize(
-    ("date_warnings", "stat"),
-    [(False, "edge_timestamp_failures"), (True, "edge_date_parse_failures")],
+    ("kind", "stat"),
+    [
+        ("timestamp", "edge_timestamp_failures"),
+        ("valid_at", "edge_date_parse_failures"),
+        ("debug_date", "edge_date_parse_failures"),
+    ],
 )
-def test_edge_warnings_are_counted_on_their_own_family(date_warnings, stat) -> None:
+def test_edge_warnings_are_counted_on_their_own_family(kind, stat) -> None:
     # Families ingest in parallel; each warning must land on the family whose
     # add_episode caused it, through the loop task that inherits the context.
     clients = {
-        "E1": LoopBackedClient(3, date_warnings=date_warnings),
-        "E2": LoopBackedClient(1, date_warnings=date_warnings),
+        "E1": LoopBackedClient(3, kind=kind),
+        "E2": LoopBackedClient(1, kind=kind),
     }
     backends = {
         scenario: gb.GraphitiBackend(
@@ -663,6 +676,90 @@ def test_edge_date_warning_without_a_family_is_arm_level() -> None:
     assert after["edge_date_parse_failures"] == before["edge_date_parse_failures"] + 1
     assert after["edge_timestamp_failures"] == before["edge_timestamp_failures"]
     assert backend.stats()["edge_date_parse_failures"] == 0
+
+
+def test_temporal_date_drops_are_counted_on_their_own_family() -> None:
+    client = FakeClient()
+    client.date_debug_messages = [
+        ("Error parsing valid_at: %s", ("2026-13-40",)),
+        ("Error parsing invalid_at: %s", ("tomorrow",)),
+    ]
+    backend = _backend(client)
+    before = backend.stats()
+    backend.ingest_rounds([_record(1), _record(2)])
+    assert backend.stats()["edge_date_parse_failures"] == 4
+    assert backend.stats()["edge_timestamp_failures"] == 0
+    assert backend.stats_delta(before)["edge_date_parse_failures"] == 4
+
+
+class _RootRecorder(logging.Handler):
+    """Keeps every record that reaches a root handler (no level, no filter)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def _module_messages(recorder: _RootRecorder) -> list[str]:
+    return [
+        r.getMessage() for r in recorder.records if r.name == gb.TEMPORAL_DATE_LOGGER
+    ]
+
+
+def test_temporal_debug_lines_are_counted_and_never_reach_root_handlers() -> None:
+    gb.install_edge_warning_counter()
+    before = gb.unattributed_edge_warnings()
+    recorder = _RootRecorder()
+    root = logging.getLogger()
+    root.addHandler(recorder)
+    try:
+        date_logger = logging.getLogger(gb.TEMPORAL_DATE_LOGGER)
+        date_logger.debug("Error parsing valid_at: %s", "2026-13-40")
+        date_logger.debug("Error parsing invalid_at: %s", "tomorrow")
+        date_logger.debug("an unrelated debug line of the module")
+    finally:
+        root.removeHandler(recorder)
+    after = gb.unattributed_edge_warnings()
+    assert after["edge_date_parse_failures"] == before["edge_date_parse_failures"] + 2
+    assert _module_messages(recorder) == []
+
+
+def test_temporal_module_warnings_still_reach_root_handlers() -> None:
+    gb.install_edge_warning_counter()
+    before = gb.unattributed_edge_warnings()
+    recorder = _RootRecorder()
+    root = logging.getLogger()
+    root.addHandler(recorder)
+    try:
+        logging.getLogger(gb.TEMPORAL_DATE_LOGGER).warning("module warning %s", "kept")
+    finally:
+        root.removeHandler(recorder)
+    assert _module_messages(recorder) == ["module warning kept"]
+    assert gb.unattributed_edge_warnings() == before
+
+
+def test_real_apply_extracted_timestamps_drop_is_counted_and_silent() -> None:
+    # Guards the exact vendor templates; runs only where graphiti-core is installed.
+    temporal = pytest.importorskip(
+        "graphiti_core.utils.maintenance.temporal_edge_utils"
+    )
+    gb.install_edge_warning_counter()
+    before = gb.unattributed_edge_warnings()
+    recorder = _RootRecorder()
+    root = logging.getLogger()
+    root.addHandler(recorder)
+    edge = SimpleNamespace(fact="memroi fact", valid_at=None, invalid_at=None)
+    try:
+        temporal.apply_extracted_timestamps(edge, "not a date", None, None)
+    finally:
+        root.removeHandler(recorder)
+    after = gb.unattributed_edge_warnings()
+    assert after["edge_date_parse_failures"] == before["edge_date_parse_failures"] + 1
+    assert _module_messages(recorder) == []
+    assert edge.valid_at is None
 
 
 # -- pinned MCP checkout ----------------------------------------------------------
@@ -906,6 +1003,10 @@ def test_runner_counts_edge_date_failures_without_failing_families(tmp_path) -> 
             (gb.EDGE_VALID_AT_WARNING, ()),
             (f"{gb.EDGE_INVALID_AT_WARNING_PREFIX} ValueError. Input: soon", ()),
         ]
+        client.date_debug_messages = [
+            ("Error parsing valid_at: %s", ("2026-13-40",)),
+            ("Error parsing invalid_at: %s", ("soon",)),
+        ]
         return client
 
     config["_graphiti_client_factory"] = date_factory
@@ -915,7 +1016,7 @@ def test_runner_counts_edge_date_failures_without_failing_families(tmp_path) -> 
     extraction = metrics["memory_extraction"]
     written = sum(len(c.episodes) for c in clients.values())
     assert written > 0
-    assert extraction["edge_date_parse_failures"] == 2 * written
+    assert extraction["edge_date_parse_failures"] == 4 * written
     assert extraction["edge_date_parse_failures_unattributed"] == 0
     assert extraction["edge_timestamp_failures"] == 0
     assert extraction["family_errors"] == []

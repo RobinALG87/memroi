@@ -90,14 +90,19 @@ silently.
   in context. None are expected: the `add_episode` path has no thread
   hop, so the context reaches the warning.
 - **`edge_date_parse_failures` (per family).** graphiti-core drops an
-  unparseable `valid_at` or `invalid_at` from the extraction output and
-  keeps the edge. It logs `Error parsing valid_at date, skipping` or
-  `WARNING: Error parsing invalid_at date: ...` (`extract_edges` in
-  `edge_operations.py`); the arm counts both per family, the same way as
-  `edge_timestamp_failures`. It is a data-quality counter; the run goes on
-  and the family is not failed.
-- **`edge_date_parse_failures_unattributed` (arm).** Date warnings with no
-  family in context. None are expected.
+  unparseable `valid_at` or `invalid_at` from the LLM output and keeps the
+  edge. Four log sites record it. `extract_edges` (`edge_operations.py`)
+  logs `Error parsing valid_at date, skipping` and `WARNING: Error parsing
+  invalid_at date: ...`. `apply_extracted_timestamps`
+  (`temporal_edge_utils.py`) logs `Error parsing valid_at: ...` and
+  `Error parsing invalid_at: ...` at DEBUG, which graphiti-core's default
+  logging does not emit. The arm counts all four per family, the same way
+  as `edge_timestamp_failures`. The DEBUG lines are counted by a filter on
+  that module's logger and never reach a handler; the module's WARNING
+  records pass unchanged. It is a data-quality counter; the run goes on and
+  the family is not failed.
+- **`edge_date_parse_failures_unattributed` (arm).** Date drops from any of
+  the four sites with no family in context. None are expected.
 - **Memory injection budget.** The overlay's `memory_injection_budget_tokens`
   (4096) does not apply to this arm. Memory arms get no benchmark cap
   (owner rule, 2026-12-11; `MEMORY_ARM_INJECTION_BUDGET` is `None`, so the
