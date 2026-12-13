@@ -949,11 +949,14 @@ def _dream_summary_failed(stdout_text: str) -> bool:
     return False
 
 
-def _dream_job_error(stdout_text: str) -> str | None:
-    """The first line of a dream answer that is no summary title, else None.
+def _dream_job_error(stdout_text: str, exit_code: int | None) -> str | None:
+    """Why a dream run is a job error, or None when its answer is a summary.
 
-    A job error answers with the step's exception text or with nothing, so its
-    first line is no title. An empty answer gives "".
+    A job error has no summary title. A process that exits non-zero is named
+    by its exit code ("process exit unknown" when no code was seen, as after a
+    timeout or a failed spawn). Its stderr is not recorded: it can carry the
+    environment. A clean exit with no answer is "empty answer". Otherwise this
+    is the first line of the answer, cut to ``_JOB_ERROR_CHARS``.
     """
 
     first = next(
@@ -962,6 +965,12 @@ def _dream_job_error(stdout_text: str) -> str | None:
     )
     if first.startswith((_DREAM_DONE_TITLE, _DREAM_FAILED_TITLE)):
         return None
+    if exit_code is None:
+        return "process exit unknown"
+    if exit_code != 0:
+        return f"process exit {exit_code}"
+    if not first:
+        return "empty answer"
     return first[:_JOB_ERROR_CHARS]
 
 
@@ -1944,7 +1953,7 @@ class RemeBackend:
             )
         except Exception:
             exit_code, stdout_text = None, ""
-        job_error = _dream_job_error(stdout_text)
+        job_error = _dream_job_error(stdout_text, exit_code)
         failed = (
             exit_code != 0
             or _dream_summary_failed(stdout_text)
@@ -1973,8 +1982,8 @@ class RemeBackend:
             # the arm, but the failure is counted in the run stats.
             self._stats.dream_failures += 1
         if job_error is not None:
-            # No summary came back: the product stopped at the failing step
-            # (see REME_DREAM_DEVIATION). Counted apart from failed summaries.
+            # No summary came back: a step raised or the process died (see
+            # REME_DREAM_DEVIATION). Counted apart from failed summaries.
             self._stats.dream_job_errors += 1
         if deferred:
             # Changed paths this run left unprocessed wait for a later dream

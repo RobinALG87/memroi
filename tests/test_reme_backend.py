@@ -1545,8 +1545,13 @@ def test_auto_dream_failure_is_counted_not_fatal(tmp_path, monkeypatch):
     stats = backend.stats()
     assert stats["dream_runs"] == 1
     assert stats["dream_failures"] == 1
-    # The snippet raised before it printed an answer: an empty answer.
+    # The snippet raised before it printed an answer: the process exited 1.
     assert stats["dream_job_errors"] == 1
+    record = next(r for r in backend.hook_records if r["event"] == "AutoDream")
+    assert record["exit_code"] == 1
+    assert record["job_error"] == "process exit 1"
+    # The traceback on stderr stays out of the record.
+    assert "ModuleNotFoundError" not in json.dumps(record)
 
 
 def test_auto_dream_failed_summary_counts_as_failure_and_run_goes_on(
@@ -1653,19 +1658,53 @@ def test_auto_dream_empty_answer_is_a_job_error(tmp_path, monkeypatch):
     record = next(r for r in backend.hook_records if r["event"] == "AutoDream")
     assert record["exit_code"] == 0
     assert record["failed"] is True
-    assert record["job_error"] == ""
+    assert record["job_error"] == "empty answer"
 
 
-def test_dream_job_error_is_the_first_line_of_a_non_summary_answer():
-    assert rb._dream_job_error("AutoDream completed\n- Errors: x") is None
-    assert rb._dream_job_error("\n AutoDream completed with warnings\n") is None
-    assert rb._dream_job_error("\n  AutoDream failed\n- Errors: x") is None
+def test_auto_dream_nonzero_exit_with_a_summary_is_only_a_failure(
+    tmp_path, monkeypatch
+):
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+
+    def dream_prints_summary_then_exits_3(argv, payload_text, **kwargs):
+        if "-c" in argv and argv[argv.index("-c") + 1] == rb._DREAM_SNIPPET:
+            # The summary is printed, then the process exits 3 with stderr.
+            return 3, "AutoDream completed\n\n- Date: 2026-06-27\n", "stderr text"
+        return rb._subprocess_hook_runner(argv, payload_text, **kwargs)
+
+    backend, _server, _rec, _counters = make_backend(
+        tmp_path, monkeypatch, hook, hook_runner=dream_prints_summary_then_exits_3
+    )
+    backend.ingest_rounds([complete_segment("E2-r1")])
+    stats = backend.stats()
+    assert stats["dream_runs"] == 1
+    assert stats["dream_failures"] == 1
+    assert stats["dream_job_errors"] == 0
+    record = next(r for r in backend.hook_records if r["event"] == "AutoDream")
+    assert record["exit_code"] == 3
+    assert record["failed"] is True
+    assert record["job_error"] is None
+    assert "stderr text" not in json.dumps(record)
+
+
+def test_dream_job_error_names_the_exit_or_the_first_line_of_the_answer():
+    assert rb._dream_job_error("AutoDream completed\n- Errors: x", 0) is None
+    assert rb._dream_job_error("\n AutoDream completed with warnings\n", 0) is None
+    assert rb._dream_job_error("\n  AutoDream failed\n- Errors: x", 0) is None
+    assert rb._dream_job_error("AutoDream completed\n- Errors: x", 1) is None
     assert (
-        rb._dream_job_error("\nRuntimeError: boom <- ValueError: x\nmore")
+        rb._dream_job_error("\nRuntimeError: boom <- ValueError: x\nmore", 0)
         == "RuntimeError: boom <- ValueError: x"
     )
-    assert rb._dream_job_error("") == ""
-    assert rb._dream_job_error("E" * 500) == "E" * 300
+    assert rb._dream_job_error("E" * 500, 0) == "E" * 300
+    # A non-zero exit names the code when the answer is no summary.
+    assert rb._dream_job_error("", 1) == "process exit 1"
+    assert rb._dream_job_error("RuntimeError: boom", 2) == "process exit 2"
+    assert rb._dream_job_error("", None) == "process exit unknown"
+    assert rb._dream_job_error("", 0) == "empty answer"
+    assert rb._dream_job_error(" \n\t\n", 0) == "empty answer"
 
 
 def test_auto_dream_deferred_paths_are_counted_per_run(tmp_path, monkeypatch):
