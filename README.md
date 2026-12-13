@@ -132,33 +132,53 @@ External memory systems (live only; each has a sidecar template in
   meters them and sets the run's `memory_reasoning_effort` on every chat
   call. The route changes two requests, both declared in the manifest and
   flagged per row in the ledger: a forced `tool_choice` is sent as `auto`
-  (the provider answered 400 to `required`; `tool_choice_rewritten`), and
-  `encoding_format` `base64` is sent as `float` (the local embedder accepts
-  only `float`). A forced tool call sent as `auto` can come back as text;
-  it is re-asked with the same request, up to two times; each re-ask is one
-  metered generation (`required_tool_call_reasked`; every reply without the
-  call counts in `required_tool_call_missing`).
+  (live probe on 2026-12-13: the upstream muse-ember-1.1 at
+  https://api.meta.ai/v1 answered HTTP 400 to `required`, and its error says
+  only `auto` is supported; a named `tool_choice` was not tested;
+  `tool_choice_rewritten`), and `encoding_format` `base64` is sent as `float`
+  (the local embedder accepts only `float`). A forced tool call sent as `auto`
+  can come back as text; it is re-asked with the same request, up to two
+  times; each re-ask is one metered generation (`required_tool_call_reasked`;
+  every reply without the call counts in `required_tool_call_missing`).
   429 and 502/503/504 answers are retried on the LLM leg only, on the shared
-  benchmark quota, not as product behaviour. The chat client makes no SDK
-  retries (`max_retries=0`); the embedding leg keeps the SDK's own retries,
-  which the arm does not count. The route gives up 30 s before the client's
+  benchmark quota, not as product behaviour. The chat client keeps the
+  openai SDK's default retries (`max_retries` is not overridden; the SDK
+  retries twice): each attempt is one request through the route and one
+  ledger row. A generation is one chat-model call, so `llm_extra_attempts`
+  (the route's LLM ledger rows minus the arm's generations) counts the
+  attempts beyond one per generation; it changes no flag. The embedding leg's
+  SDK retries are not counted. The route gives up 30 s before the client's
   timeout (a quarter of it at most), so the client never abandons a request
-  the route still holds; an upstream answer that arrives after the route's
-  deadline is not read and is not ledgered.
+  the route still holds. An upstream answer that arrives after the route's
+  deadline is not read, and its usage is not ledgered; the route writes that
+  request as a row with `upstream_status` 0 and no usage. Such rows (the
+  route's own timeout, a connection failure, or a deadline reached before the
+  request was sent; the row does not tell these apart) are counted in
+  `route_unanswered_calls`; any of them clears `metering_complete`, which makes
+  `cost_complete` false in the run summary, and their upstream cost is not
+  recorded.
   Failure rule: a generation that raises, and a failed store write, fail the
   round and the family unless the failure is recovered. A failure in
   trustcall's `extract_updates` node is recovered by a later success in that
-  node; a failure that leaves the turn is recovered when the turn runs again
-  and completes (`manager_max_retries`), and so is a failed store write of
-  the earlier run (`store_put_failures` still counts it). Failures in trustcall's `extract` and
-  `patch` nodes are not recovered. An invalid tool call (a validation error)
-  hits a trustcall 0.0.39 defect: its patch node raises AttributeError after
-  it answers, so the round fails loudly and nothing is stored for that turn.
-  A forced call still missing after its re-asks fails the family
-  (`required_tool_call_unrecovered`). Counters:
-  `failed_generations` (every failure), `recovered_generation_failures`,
-  `unrecovered_generation_failures`, `store_put_failures`. Counted, not
-  failed: `length_truncations`, `empty_responses`, `empty_extractions`, and
+  node. An exception in trustcall's `extract` node leaves the turn: the
+  harness runs the turn again only for transient errors (`_is_transient`), up
+  to `manager_max_retries` re-runs (`LangMemBackend._process`); the shipped
+  `configs/langmem.json` sets that to 0, so no turn is re-run and the round
+  fails. A failure in trustcall's `patch` node is not recovered: `_Patch.invoke`
+  swallows the exception and ends the branch (`trustcall/_base.py:1096-1101`),
+  so the fixable call is lost. A failed store write of the completed try fails
+  the round; one from an earlier try is superseded when the turn runs again and
+  completes (`store_put_failures` still counts it).
+  Invalid tool calls: trustcall repairs a validation error in its patch node
+  with `PatchFunctionErrors` (bound under a forced choice,
+  `trustcall/_base.py:1050`; applied at `:1458`). The re-asks cover that node.
+  If the provider answers it with text, nothing is patched; trustcall then
+  reads `tool_call_id` from a state that lacks it (`trustcall/_base.py:1106`,
+  AttributeError), and the round fails with the cause that the provider does
+  not enforce the forced tool call (`required_tool_call_unrecovered`).
+  Counters: `failed_generations` (every failure), `recovered_generation_failures`,
+  `unrecovered_generation_failures`, `store_put_failures`. Counted, not failed:
+  `length_truncations`, `empty_responses`, `empty_extractions`, and
   `trustcall_drop_warnings`, which counts WARNING/ERROR records on trustcall's
   `extraction` logger (one lost tool call can log several records), not
   dropped tool calls.

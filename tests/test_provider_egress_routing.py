@@ -1202,3 +1202,43 @@ def test_live_run_registers_the_langmem_route_and_points_both_clients_at_it(
     assert seen["langmem"].llm_base_url == seen["host"]
     assert seen["langmem"].embedder_base_url == seen["host"]
     assert shipped.llm_base_url != seen["host"]
+
+
+def test_langmem_ledger_window_counts_unanswered_attempts_and_extra_attempts(tmp_path):
+    # The arm's route facts come from its own ledger window. A row with
+    # upstream_status 0 for a request sent upstream (the route's timeout or a
+    # connection failure) is unanswered: its upstream cost is unknown, and it
+    # clears metering_complete. Rejected rows never reached the upstream, and
+    # embedding rows are another leg.
+    base = "http://127.0.0.1:1/v1"
+    config = _langmem_run_config(tmp_path, _resolved_langmem(base, base))
+    ledger = runner._egress_ledger_path(config, "langmem_proxy")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_text(json.dumps({"kind": "llm", "upstream_status": 200}) + "\n")
+    start = runner._langmem_route_ledger_offset(config)
+    rows = [
+        {"kind": "llm", "upstream_status": 502},
+        {"kind": "llm", "upstream_status": 0},
+        {"kind": "llm", "upstream_status": 0, "rejected_auth": True},
+        {"kind": "embedding", "upstream_status": 0},
+        {"kind": "llm", "upstream_status": 200},
+    ]
+    with ledger.open("a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row) + "\n")
+    window = runner._langmem_route_ledger_window(config, start)
+    assert window == {"llm_rows": 4, "unanswered": 1}
+
+    generations = [{"extraction_calls": 2, "metering_complete": True}]
+    config["_langmem_route_ledger"] = window
+    stats = runner._aggregate_langmem_stats(config, generations)
+    assert stats["route_llm_rows"] == 4
+    assert stats["llm_extra_attempts"] == 2
+    assert stats["route_unanswered_calls"] == 1
+    assert stats["metering_complete"] is False
+
+    config["_langmem_route_ledger"] = {"llm_rows": 2, "unanswered": 0}
+    assert runner._aggregate_langmem_stats(config, generations)["metering_complete"]
+    del config["_langmem_route_ledger"]
+    stats = runner._aggregate_langmem_stats(config, generations)
+    assert stats["llm_extra_attempts"] is None

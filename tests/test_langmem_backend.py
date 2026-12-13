@@ -1376,7 +1376,8 @@ def _scripted_chat_class():
 def _real_manager_backend(script, *, manager_max_retries=0):
     """LangMem's real manager over a scripted model: generation i answers
     ``script[i]`` (an AIMessage, or an exception to raise); past the script it
-    answers text. Wired as production_engine wires it."""
+    answers an empty message (no text, no tool call). Wired as production_engine
+    wires it."""
 
     ScriptedChat = _scripted_chat_class()
     _chat, FakeEmbeddings = _real_langmem_fakes()
@@ -1477,29 +1478,67 @@ def test_real_manager_update_path_fails_when_the_forced_call_never_comes():
     assert stats["required_tool_call_unrecovered"] == 1
 
 
-def test_real_manager_invalid_tool_call_fails_the_round_loudly():
-    # Pinned trustcall 0.0.39 behaviour: an invalid tool call sends the turn to
-    # the _Patch node; after that node answers (text or a call, re-asked or
-    # not), trustcall runs the node again on a state without tool_call_id and
-    # raises AttributeError. The turn is lost and the round fails loudly; no
-    # silent loss. Nothing is stored for the turn.
+PATCH_REPAIR = {
+    "name": "PatchFunctionErrors",
+    "args": {
+        "json_doc_id": "m1",
+        "planned_edits": "the content was missing; add it",
+        "patches": [{"op": "add", "path": "/content", "value": "port is 8080"}],
+    },
+    "id": "p1",
+}
+
+
+def test_real_manager_invalid_tool_call_is_repaired_after_a_text_reask():
+    # The invalid call goes to trustcall's _Patch node, which binds
+    # PatchFunctionErrors under a forced choice. Its first reply is text: the
+    # meter re-asks the same request, the re-ask answers PatchFunctionErrors,
+    # trustcall applies the patch (trustcall/_base.py:1458), and the repaired
+    # call validates and is stored. No exception.
     backend = _real_manager_backend(
         [
             _ai(tool_calls=[{"name": "Memory", "args": {}, "id": "m1"}]),
             _ai(content="I would rather not"),
-            _ai(tool_calls=[_memory("port is 8080", "m2")]),
+            _ai(tool_calls=[PATCH_REPAIR]),
         ]
     )
-    with pytest.raises(MemoryBackendError, match="AttributeError"):
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["error"] is None
+    assert stats["failed_generations"] == 0
+    assert stats["required_tool_call_missing"] == 1
+    assert stats["required_tool_call_reasked"] == 1
+    assert stats["required_tool_call_unrecovered"] == 0
+    hits = backend._engine.store.search(("memories",))
+    assert [lmb.memory_text(hit) for hit in hits] == ["port is 8080"]
+
+
+def test_real_manager_forced_call_never_answered_fails_the_round_as_provider_refusal():
+    # Three text answers in a row: the patch node's reply is re-asked twice and
+    # stays text, so nothing is repaired. trustcall then runs its patch node on
+    # a state without tool_call_id (trustcall/_base.py:1106) and raises
+    # AttributeError. The round fails with the cause: the provider does not
+    # enforce the forced tool call.
+    backend = _real_manager_backend(
+        [
+            _ai(tool_calls=[{"name": "Memory", "args": {}, "id": "m1"}]),
+            _ai(content="no"),
+            _ai(content="no"),
+            _ai(content="no"),
+        ]
+    )
+    with pytest.raises(
+        MemoryBackendError, match="provider does not enforce the forced tool call"
+    ):
         backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
     stats = backend.stats()
-    assert stats["required_tool_call_missing"] >= 1
-    assert stats["required_tool_call_reasked"] >= 1
+    assert stats["required_tool_call_unrecovered"] >= 1
+    assert stats["required_tool_call_reasked"] >= 2
     assert stats["error"].startswith("AttributeError")
     assert backend._engine.store.search(("memories",)) == []
 
 
-def test_production_chat_client_makes_no_sdk_retries(monkeypatch):
+def test_production_chat_client_does_not_override_max_retries(monkeypatch):
     pytest.importorskip("langmem")
     import langchain_openai
 
@@ -1519,4 +1558,6 @@ def test_production_chat_client_makes_no_sdk_retries(monkeypatch):
     monkeypatch.setattr(langchain_openai, "ChatOpenAI", RecordingChat)
     monkeypatch.setattr(langchain_openai, "OpenAIEmbeddings", ProbeEmbeddings)
     lmb.production_engine(resolved(), lmb.ManagerMeter(None))
-    assert seen["max_retries"] == 0
+    # max_retries is not passed: the SDK's default retries apply, and each of
+    # its attempts is a route request with its own ledger row.
+    assert "max_retries" not in seen

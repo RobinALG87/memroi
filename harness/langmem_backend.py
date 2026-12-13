@@ -55,21 +55,36 @@ through the run's own ``/langmem/`` gateway route
 route applies the run's one ``memory_reasoning_effort``, normalizes the
 ``tool_choice`` and embedding ``encoding_format`` values the upstreams
 accept, retries shared-quota 429 and 502/503/504 answers on the LLM leg
-only, and gives up before the client does. The chat client makes no SDK
-retries (``max_retries=0``), so each request the client sends is one
-metered generation. The route sends a forced ``tool_choice`` as "auto"
-(the provider answered 400 to "required", measured), so a forced call
-answered with text is re-asked with the same request
-(``ManagerMeter.generate``).
+only, and gives up before the client does (the client's timeout less 30 s,
+a quarter of it at most). The chat client keeps the openai SDK's default
+retries. Each SDK attempt is one request through the route and one ledger
+row, so the ledger can hold more LLM rows than the arm has generations; the
+runner reports the difference as ``llm_extra_attempts``. The route sends a
+forced ``tool_choice`` as "auto": the upstream answered 400 to "required"
+(live probe, 2026-12-13), so a forced call answered with text is re-asked
+with the same request (``ManagerMeter.generate``).
 
 Failures: a failed store write is recorded by ``recording_store_class``,
-because LangMem never reads its write futures. A failed generation, and a
-forced call still missing after its re-asks, is recovered when the turn
-completes anyway: trustcall re-runs its ``extract_updates`` node and a later
-generation there succeeds, or the turn is run again and completes (which
-also supersedes the store writes of the earlier run). Any other failure
-(including one in trustcall's ``extract`` or ``patch`` node), and any failed
-store write of the completed run, fails the round, and so the family.
+because LangMem never reads its write futures. A failed generation is
+recovered when its turn completes anyway: in trustcall's ``extract_updates``
+node by a later success there (for a forced request, one with a tool call),
+or by a run of the turn that completes (which also supersedes the store
+writes of the earlier run). A forced call still missing after its re-asks
+fails the round as a provider refusal (``required_tool_call_unrecovered``).
+An exception in trustcall's ``extract`` node leaves the turn (``_Extract``
+has no try). The harness runs a turn again only for transient errors
+(``_is_transient``), up to ``manager_max_retries`` times
+(``LangMemBackend._process``), and the shipped ``configs/langmem.json`` sets
+that to 0, so such a failure fails the round. A failure in trustcall's
+``patch`` node is not recovered: ``_Patch.invoke`` swallows the model
+exception and ends the branch (``trustcall/_base.py:1096-1101``), so the
+fixable call is lost. Invalid tool calls are repaired by that node
+(``PatchFunctionErrors``); a patch reply with no tool call applies nothing,
+and trustcall then reads ``tool_call_id`` from a state that lacks it
+(``trustcall/_base.py:1106``, AttributeError). The forced-call re-asks cover
+that node, so the round fails with that cause only once they are exhausted.
+Any failure left unrecovered, and any failed store write of the completed
+try, fails the round, and so the family.
 
 The heavy optional dependencies (``langmem``, ``langchain-openai``,
 ``langgraph``) are imported lazily, only inside the production factory.
@@ -709,8 +724,9 @@ def install_trustcall_observer() -> None:
 
 # A forced tool call (tool_choice required, any or a named function) that
 # comes back as text is re-asked with the same request this many times. The
-# provider answered 400 to "required" (measured), so the choice is emulated
-# here; each re-ask is one metered generation of its own.
+# provider answered 400 to "required" in a live probe on 2026-12-13 (see the
+# manifest), so the choice is emulated here; each re-ask is one metered
+# generation of its own.
 LANGMEM_REQUIRED_REASKS = 2
 
 # trustcall re-runs its extract_updates node after an error (validate_or_retry
@@ -1175,9 +1191,8 @@ def production_engine(
         "api_key": llm_key,
         "temperature": config.temperature,
         "timeout": config.timeout_s,
-        # The SDK's own retries (default 2) would send requests the meter never
-        # sees; the forced-call re-asks and trustcall's retries are metered.
-        "max_retries": 0,
+        # max_retries is not set: the SDK's default retries are separate route
+        # requests, each ledgered (see the module docstring).
     }
     chat_model = metered_chat_class(ChatOpenAI)(**chat_kwargs)
     chat_model._memroi_meter = meter
@@ -1448,11 +1463,18 @@ class LangMemBackend:
                     continue
                 # The error left the turn and no harness retry completed it.
                 meter.writes.wait_idle(self.config.timeout_s)
-                self._settle_round(False, round_writes_before)
+                outcome, _writes_failed = self._settle_round(False, round_writes_before)
                 self._error = exc
+                cause = ""
+                if outcome.required_unrecovered:
+                    cause = (
+                        " (cause: the provider does not enforce the forced tool "
+                        f"call: {outcome.required_unrecovered} forced call(s) still "
+                        f"missing after {LANGMEM_REQUIRED_REASKS} re-asks)"
+                    )
                 raise MemoryBackendError(
                     f"langmem manager failed for family {self.scenario_id} "
-                    f"record {round_id}: {type(exc).__name__}: {exc}"
+                    f"record {round_id}: {type(exc).__name__}: {exc}{cause}"
                 ) from exc
             finally:
                 _ACTIVE_METER.reset(token)
@@ -1520,7 +1542,8 @@ class LangMemBackend:
             if outcome.required_unrecovered:
                 parts.append(
                     f"{outcome.required_unrecovered} forced tool call(s) still "
-                    f"missing after {LANGMEM_REQUIRED_REASKS} re-asks"
+                    f"missing after {LANGMEM_REQUIRED_REASKS} re-asks (the provider "
+                    f"does not enforce the forced tool call)"
                 )
             if writes_failed:
                 parts.append(f"{writes_failed} store write(s) failed")
