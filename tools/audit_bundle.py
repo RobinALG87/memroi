@@ -8,8 +8,9 @@ verdicts where present) and recomputes the score-bearing evaluations
 and metrics (see ``harness/bundle_audit.py`` for exactly which keys are
 re-derived; ``costs.cost_usd`` is not one of them). It exits 0 only when
 the probe set, evaluations and re-derived metrics all match, and never
-calls a provider. A bundle whose memory calls hit a warm provider cache
-gets a ``warn:`` line under its result (cost, not score: exit code unchanged).
+calls a provider. A bundle whose memory calls hit a warm provider cache,
+or whose probes a memory or provider failure broke, gets a ``warn:`` line
+under its result (cost or comparability, not score: exit code unchanged).
 
 Usage::
 
@@ -25,6 +26,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -33,6 +35,13 @@ if str(ROOT) not in sys.path:
 from harness.bundle_audit import rescore_action_bundle  # noqa: E402
 
 DEFAULT_DATA_DIR = ROOT / "data" / "memory-lifecycle-2026-11-22"
+
+
+def _warnings(result: dict[str, Any]) -> list[str]:
+    return [
+        *(result.get("cost_warnings") or []),
+        *(result.get("broken_probe_warnings") or []),
+    ]
 
 
 def _bundles(paths: list[Path]) -> list[Path]:
@@ -74,13 +83,13 @@ def main(argv: list[str] | None = None) -> int:
                     f"ok   {bundle}: {result['probes_passed']}/{result['probes_total']}"
                     f" probes, {result['fields_correct']} fields correct"
                 )
-                for warning in result.get("cost_warnings") or []:
+                for warning in _warnings(result):
                     print(f"     warn: {warning}")
             else:
                 print(f"FAIL {bundle}")
                 for error in result["errors"]:
                     print(f"     {error}")
-                for warning in result.get("cost_warnings") or []:
+                for warning in _warnings(result):
                     print(f"     warn: {warning}")
     return 0 if all(item["ok"] for item in results.values()) else 1
 

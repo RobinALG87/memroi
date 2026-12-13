@@ -363,3 +363,163 @@ def test_warm_requires_at_least_half_cached():
     assert check(10, 10000, 5000)["warm"] is True
     # The v5 mem0 case (97.7% cached, 237/call) stays warm.
     assert check(77, 794435, 776164)["warm"] is True
+
+
+def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path):
+    from harness.run_summary import broken_probes_warning
+
+    reasons = ["model_finish", "memory_error", "provider_error", "context_overflow"]
+    mem0 = _metrics("mem0_oss", 1, 2, 0.4, termination_reasons=reasons)
+    raw = _metrics("raw_history", 2, 3, 2.0, termination_reasons=["model_finish"] * 4)
+    summary = summarize_run(_write(tmp_path / "run", raw, mem0))
+    assert summary["summary_version"] == 2
+    rows = {row["arm"]: row for row in summary["arms"]}
+    row = rows["mem0_oss"]
+    assert row["probes_broken"] == 2
+    assert row["probes_broken_by_reason"] == {"memory_error": 1, "provider_error": 1}
+    assert row["probes_broken_ids"] == ["P1", "P2"]
+    # Broken fails stay in the denominators: 1 of 4 passed, not 1 of 2.
+    assert row["probes_total"] == 4 and row["probe_accuracy"] == 0.25
+    assert row["comparable"] is False
+    assert row["vs_raw_history"]["comparable"] is False
+    assert row["vs_raw_history"]["probes_passed_delta"] == -1
+    assert rows["raw_history"]["probes_broken"] == 0
+    assert rows["raw_history"]["comparable"] is True
+    assert rows["raw_history"]["vs_raw_history"]["comparable"] is True
+    assert broken_probes_warning(mem0) == (
+        "2 probes broken (memory_error: 1, provider_error: 1): the arm is not "
+        "comparable; rerun the broken families"
+    )
+    table = render_table(summary)
+    assert "1/4b" in table
+    assert (
+        "b mem0_oss: 2 probes broken (memory_error: 1, provider_error: 1): "
+        "the arm is not comparable; rerun the broken families"
+    ) in table
+
+
+def test_context_overflow_is_a_memory_failure_not_a_broken_probe(tmp_path):
+    from harness.run_summary import broken_probes_warning
+
+    overflowed = _metrics(
+        "raw_history",
+        2,
+        3,
+        2.0,
+        termination_reasons=[
+            "context_overflow",
+            "context_overflow",
+            "model_finish",
+            "action_limit",
+        ],
+    )
+    row = summarize_run(_write(tmp_path / "run", overflowed))["arms"][0]
+    assert row["probes_broken"] == 0
+    assert row["probes_broken_ids"] == []
+    assert row["comparable"] is True
+    assert broken_probes_warning(overflowed) is None
+
+
+def test_legacy_metrics_without_termination_reasons_are_unknown_not_broken(tmp_path):
+    from harness.run_summary import broken_probes_warning
+
+    legacy = _metrics("sqlite_fts5", 1, 2, 0.5)
+    raw = _metrics("raw_history", 2, 3, 2.0)
+    summary = summarize_run(_write(tmp_path / "run", raw, legacy))
+    rows = {row["arm"]: row for row in summary["arms"]}
+    row = rows["sqlite_fts5"]
+    assert row["probes_broken"] is None
+    assert row["probes_broken_by_reason"] is None
+    assert row["probes_broken_ids"] is None
+    assert row["comparable"] is True
+    assert row["vs_raw_history"]["comparable"] is True
+    assert broken_probes_warning(legacy) is None
+    assert "b sqlite_fts5" not in render_table(summary)
+
+
+def test_broken_reference_makes_every_comparison_incomparable(tmp_path):
+    raw = _metrics(
+        "raw_history",
+        2,
+        3,
+        2.0,
+        termination_reasons=[
+            "provider_error",
+            "model_finish",
+            "model_finish",
+            "model_finish",
+        ],
+    )
+    fts = _metrics("sqlite_fts5", 1, 2, 0.5, termination_reasons=["model_finish"] * 4)
+    summary = summarize_run(_write(tmp_path / "run", raw, fts))
+    rows = {row["arm"]: row for row in summary["arms"]}
+    # The clean arm is comparable on its own row, not against a broken reference.
+    assert rows["sqlite_fts5"]["comparable"] is True
+    assert rows["sqlite_fts5"]["vs_raw_history"]["comparable"] is False
+    assert rows["sqlite_fts5"]["vs_raw_history"]["cost_ratio"] == 0.25
+    # The broken reference is not comparable with itself either.
+    assert rows["raw_history"]["comparable"] is False
+    assert rows["raw_history"]["vs_raw_history"]["comparable"] is False
+    assert "*" in render_table(summary)
+
+
+def test_broken_ids_pair_with_reasons_in_the_metrics_builder_order(tmp_path):
+    from harness import session_action_baselines as sab
+    from harness.run_summary import broken_probe_check
+
+    def trace(probe_id, reason):
+        return {
+            "probe_id": probe_id,
+            "termination_reason": reason,
+            "action_count": 0,
+            "invalid_action_count": 0,
+            "repeat_count": 0,
+            "steps": [],
+            "memory_injection_tokens": 0,
+            "memory_injected_item_count": 0,
+            "memory_injection_omitted_count": 0,
+            "context_overflow_count": 0,
+            "evaluation": {
+                "success": False,
+                "correct_field_count": 0,
+                "field_statuses": {},
+                "manual_review_fields": [],
+                "incorrect_fields": [],
+                "forbidden_current_fields": [],
+            },
+        }
+
+    # Not sorted by id: the ids must follow the trace order the builder used.
+    traces = [
+        trace("P9", "model_finish"),
+        trace("P1", "memory_error"),
+        trace("P7", "provider_error"),
+        trace("P3", "context_overflow"),
+    ]
+    metrics = sab.aggregate_metrics(arm="mem0_oss", traces=traces, mode="offline")
+    assert broken_probe_check(metrics)["ids"] == ["P1", "P7"]
+    row = summarize_run(_write(tmp_path / "run", metrics))["arms"][0]
+    assert row["probes_broken"] == 2
+    assert row["probes_broken_ids"] == ["P1", "P7"]
+    assert row["probes_broken_by_reason"] == {"memory_error": 1, "provider_error": 1}
+
+
+def test_ids_stay_unknown_when_field_statuses_do_not_pair_with_the_reasons():
+    from harness.run_summary import broken_probe_check
+
+    metrics = _metrics(
+        "langmem",
+        1,
+        1,
+        1.0,
+        termination_reasons=[
+            "memory_error",
+            "model_finish",
+            "model_finish",
+            "model_finish",
+        ],
+        field_statuses={"P1": {}, "P2": {}},
+    )
+    check = broken_probe_check(metrics)
+    assert check["probes_broken"] == 1
+    assert check["ids"] is None

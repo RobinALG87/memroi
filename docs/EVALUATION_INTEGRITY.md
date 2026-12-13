@@ -113,3 +113,40 @@ and salt later can confirm them with `heldout_commit.py verify`.
 - mem0 OSS `add()` takes no timestamp, so that arm stores messages at
   ingest time; every other arm sees each message's recorded time.
 - No second review and no held-out set have been published yet.
+
+## 6. Broken probes are not memory failures
+
+A probe is **broken** when its trace ends on `memory_error` or
+`provider_error`. The runner then replaces the probe's trace with an empty
+one: the memory backend raised an error (an ingest or search failure, for
+example), or the provider call failed (`ProviderError`). The probe is
+scored as an empty trace, so its fail says nothing about the memory. The
+runner records each probe's termination in `metrics.json`
+(`termination_reasons`), and `harness/run_summary.py` counts the broken
+probes apart: `probes_broken`, the split by reason, and `probes_broken_ids`
+where the ids can be paired with the probes.
+
+- **Why the arm is not comparable.** An arm with a broken probe has
+  `comparable: false` and is marked `b` in the summary table. Its accuracy
+  and cost describe a run that partly failed for reasons outside the
+  memory. A comparison with `raw_history` is not comparable when either
+  side has a broken probe, just as it is not when either side's cost is not
+  fully priced. Rerun the families that contain the broken probes; the arm
+  is comparable again once none are left.
+- **Why the denominators do not change.** Broken probes stay in
+  `probes_total`, `probe_accuracy` and the field accuracy as fails.
+  Leaving them out would let an arm that fails its hard probes look better,
+  which is the error this rule prevents. The broken arm is held out of the
+  comparison, not scored higher.
+- **Why `context_overflow` is a memory failure.** When the injected memory
+  does not fit the context, the probe ends on `context_overflow`. The
+  memory produced that input, so the probe is a memory failure, not a
+  broken one, and the arm stays comparable.
+- **Bundles written before the split.** Metrics without `termination_reasons`
+  report the broken count as unknown (`null`), not zero. They are not
+  counted as broken and do not block a comparison.
+
+The bundle audit (`tools/audit_bundle.py`) does not fail a bundle for
+broken probes. Their empty traces are the runner's own evidence, and the
+score re-derives from them. The audit prints a `warn:` line, so a reader
+sees that the bundle is valid but its arm is not comparable.

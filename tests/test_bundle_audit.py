@@ -451,3 +451,133 @@ def test_cli_fail_still_prints_warm_cache_warn(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "FAIL " in out
     assert "warn: memory calls hit a warm provider cache" in out
+
+
+PROVIDER_ONLY_WARNING = (
+    "1 probe broken (memory_error: 0, provider_error: 1): the arm is not "
+    "comparable; rerun the broken families"
+)
+
+
+def _run_with_failures(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    provider_fail: str | None = None,
+    memory_fail_first: bool = False,
+    **overrides,
+) -> Path:
+    """Offline no_memory run; one provider call and/or the first recall fails."""
+
+    from harness.mem0_oss_backend import MemoryBackendError
+    from harness.session_action_providers import ProviderError
+
+    original = runner.run_action_probe
+
+    def flaky(**kwargs):
+        if provider_fail is not None and kwargs["task"].get("id") == provider_fail:
+            raise ProviderError("simulated provider failure")
+        return original(**kwargs)
+
+    monkeypatch.setattr(runner, "run_action_probe", flaky)
+    if memory_fail_first:
+        recalls: list[str] = []
+
+        class FailingFirstRecall(runner.NoMemoryBackend):
+            def recall(self, query):
+                recalls.append(query)
+                if len(recalls) == 1:
+                    raise MemoryBackendError("simulated memory failure")
+                return super().recall(query)
+
+        monkeypatch.setattr(runner, "NoMemoryBackend", FailingFirstRecall)
+    return _run(tmp_path, ["no_memory"], **overrides)
+
+
+def test_provider_error_probe_is_a_warning_and_the_audit_still_passes(
+    tmp_path, monkeypatch, capsys
+):
+    run_dir = _run_with_failures(tmp_path, monkeypatch, provider_fail="P2")
+    bundle = run_dir / "no_memory"
+    rows = _rows(bundle / "probes.jsonl")
+    statuses = {row["probe_id"]: row["status"] for row in rows}
+    assert statuses["P2"] == "provider_error"
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+    assert result["cost_warnings"] == []
+    assert result["broken_probe_warnings"] == [PROVIDER_ONLY_WARNING]
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
+    assert f"warn: {PROVIDER_ONLY_WARNING}" in capsys.readouterr().out
+
+
+def test_memory_and_provider_breaks_warn_while_an_overflow_does_not(
+    tmp_path, monkeypatch, capsys
+):
+    run_dir = _run_with_failures(
+        tmp_path,
+        monkeypatch,
+        provider_fail="P2",
+        memory_fail_first=True,
+        mock_reject_probe_ids=["P3"],
+    )
+    bundle = run_dir / "no_memory"
+    rows = _rows(bundle / "probes.jsonl")
+    by_id = {row["probe_id"]: row["status"] for row in rows}
+    assert [row["status"] for row in rows].count("memory_error") == 1
+    assert by_id["P2"] == "provider_error" and by_id["P3"] == "context_overflow"
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+    assert result["broken_probe_warnings"] == [
+        "2 probes broken (memory_error: 1, provider_error: 1): the arm is not "
+        "comparable; rerun the broken families"
+    ]
+    metrics = json.loads((bundle / "metrics.json").read_text("utf-8"))
+    assert metrics["termination_reasons"].count("context_overflow") == 1
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
+    out = capsys.readouterr().out
+    assert "warn: 2 probes broken (memory_error: 1, provider_error: 1)" in out
+
+
+def test_cli_fail_still_prints_broken_warn(tmp_path, monkeypatch, capsys):
+    run_dir = _run_with_failures(tmp_path, monkeypatch, provider_fail="P2")
+    bundle = run_dir / "no_memory"
+    # Tamper a score-bearing total so the audit FAILs (not a comparability issue).
+    metrics = json.loads((bundle / "metrics.json").read_text("utf-8"))
+    metrics["probes_passed"] += 1
+    (bundle / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+    capsys.readouterr()
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL " in out
+    assert f"warn: {PROVIDER_ONLY_WARNING}" in out
+
+
+def test_bundles_without_termination_reasons_carry_no_broken_warning(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    metrics_path = bundle / "metrics.json"
+    metrics = json.loads(metrics_path.read_text("utf-8"))
+    del metrics["termination_reasons"]
+    metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+    assert result["broken_probe_warnings"] == []
+
+
+def test_early_return_carries_broken_probe_warnings(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    # Digest path: metrics are already loaded, so the warning is computed.
+    digest_case = tmp_path / "digest_case"
+    shutil.copytree(bundle, digest_case)
+    metrics_path = digest_case / "metrics.json"
+    metrics = json.loads(metrics_path.read_text("utf-8"))
+    metrics["termination_reasons"][0] = "memory_error"
+    metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
+    rubric = tmp_path / "rubric.json"
+    shutil.copy(DATA["rubric"], rubric)
+    rubric.write_text(rubric.read_text("utf-8") + "\n", encoding="utf-8")
+    result = rescore_action_bundle(digest_case, **{**DATA, "rubric": rubric})
+    assert not result["ok"]
+    assert result["broken_probe_warnings"] == [
+        "1 probe broken (memory_error: 1, provider_error: 0): the arm is not "
+        "comparable; rerun the broken families"
+    ]

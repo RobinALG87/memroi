@@ -20,6 +20,18 @@ reranker servers) is not priced in any arm. ``memory_cache_warm`` marks
 an arm whose metered memory calls came back almost entirely from the
 provider's prompt cache, left by an earlier run of the same arm; its
 memory cost is understated and it is not compared with ``raw_history``.
+
+``probes_broken`` counts the probes whose trace ended on ``memory_error``
+or ``provider_error``: the runner wrote an empty trace because the memory
+or the provider failed, so that probe's fail says nothing about the
+memory. Those fails stay in the accuracy denominators (leaving them out
+would let an arm that fails its hard probes look better). Instead an arm
+with a broken probe is not ``comparable``, and neither is a comparison
+with a broken ``raw_history``, until the broken families are rerun.
+``context_overflow`` is not broken: the memory injected more than the
+context holds, which is a memory failure. Metrics without
+``termination_reasons`` (written before this split) report ``None``:
+the count is unknown, not zero, and it does not block a comparison.
 """
 
 from __future__ import annotations
@@ -30,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 REFERENCE_ARM = "raw_history"
-SUMMARY_VERSION = 1
+SUMMARY_VERSION = 2
 COMPLETE_COST_STATUSES = frozenset(
     {
         "not_applicable",
@@ -42,6 +54,11 @@ COMPLETE_COST_STATUSES = frozenset(
 METERED_COST_STATUSES = frozenset(
     {"metered_proxy", "metered_gateway_jev_telemetry", "metered_generation_gate"}
 )
+# Termination reasons of the traces the runner writes in place of the agent
+# loop when the memory or the provider failed (tools/run_session_baselines.py
+# _memory_error_trace and _provider_error_trace). context_overflow is not one
+# of them: a memory injection that does not fit is a memory failure.
+BROKEN_PROBE_REASONS = ("memory_error", "provider_error")
 
 
 # Warm provider cache on memory calls. The provider caches prompt
@@ -127,6 +144,61 @@ def memory_cache_warning(metrics: Mapping[str, Any]) -> str | None:
     )
 
 
+def _broken_reason(reason: Any) -> bool:
+    return isinstance(reason, str) and reason in BROKEN_PROBE_REASONS
+
+
+def broken_probe_check(metrics: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Probes a memory or provider failure broke, counted apart from the rest.
+
+    Reads ``termination_reasons``, one entry per trace in the order the
+    metrics builder used for ``field_statuses``. ``metrics.json`` keeps key
+    order, so the ``field_statuses`` keys pair with the reasons; ``ids`` is
+    ``None`` unless there is exactly one key per reason. Returns ``None``
+    when the metrics carry no ``termination_reasons`` (bundles written
+    before the split): the count is unknown there, not zero.
+    """
+
+    reasons = metrics.get("termination_reasons")
+    if not isinstance(reasons, list):
+        return None
+    by_reason = {reason: 0 for reason in BROKEN_PROBE_REASONS}
+    for reason in reasons:
+        if _broken_reason(reason):
+            by_reason[reason] += 1
+    ids = None
+    statuses = metrics.get("field_statuses")
+    if isinstance(statuses, Mapping) and len(statuses) == len(reasons):
+        ids = [
+            str(probe_id)
+            for probe_id, reason in zip(statuses, reasons)
+            if _broken_reason(reason)
+        ]
+    return {
+        "probes_broken": sum(by_reason.values()),
+        "by_reason": by_reason,
+        "ids": ids,
+    }
+
+
+def _broken_text(count: int, by_reason: Mapping[str, int]) -> str:
+    noun = "probe" if count == 1 else "probes"
+    detail = ", ".join(
+        f"{reason}: {by_reason[reason]}" for reason in BROKEN_PROBE_REASONS
+    )
+    return (
+        f"{count} {noun} broken ({detail}): the arm is not comparable; "
+        "rerun the broken families"
+    )
+
+
+def broken_probes_warning(metrics: Mapping[str, Any]) -> str | None:
+    check = broken_probe_check(metrics)
+    if check is None or not check["probes_broken"]:
+        return None
+    return _broken_text(check["probes_broken"], check["by_reason"])
+
+
 def _ratio(value: float | None, base: float | None) -> float | None:
     if value is None or base in (None, 0):
         return None
@@ -194,6 +266,16 @@ def arm_row(metrics: Mapping[str, Any]) -> dict[str, Any]:
     cache = memory_cache_check(metrics)
     row["memory_cache"] = cache
     row["memory_cache_warm"] = bool(cache and cache["warm"])
+    broken = broken_probe_check(metrics)
+    row["probes_broken"] = None if broken is None else broken["probes_broken"]
+    row["probes_broken_by_reason"] = None if broken is None else broken["by_reason"]
+    row["probes_broken_ids"] = None if broken is None else broken["ids"]
+    # A None count (legacy metrics) is unknown and does not block comparison.
+    row["comparable"] = bool(
+        row["cost_complete"]
+        and not row["memory_cache_warm"]
+        and not row["probes_broken"]
+    )
     judge = metrics.get("judge")
     if isinstance(judge, Mapping):
         row["judge_upgraded_fields"] = judge.get("upgraded")
@@ -220,12 +302,9 @@ def summarize_run(run_dir: str | Path) -> dict[str, Any]:
             ),
             "probes_passed_delta": row["probes_passed"] - reference["probes_passed"],
             "cost_ratio": _ratio(row["cost_agent_usd"], reference["cost_agent_usd"]),
-            "comparable": bool(
-                row["cost_complete"]
-                and reference["cost_complete"]
-                and not row["memory_cache_warm"]
-                and not reference["memory_cache_warm"]
-            ),
+            # Each side must be comparable on its own: cost complete, cache not
+            # warm, no broken probe (see arm_row).
+            "comparable": bool(row["comparable"] and reference["comparable"]),
         }
     return {
         "summary_version": SUMMARY_VERSION,
@@ -253,9 +332,12 @@ def render_table(summary: Mapping[str, Any]) -> str:
         cost_text = _fmt(row["cost_usd"], ".4f")
         if row.get("memory_cache_warm"):
             cost_text += "w"
+        probes_text = f"{row['probes_passed']:>4}/{row['probes_total']}"
+        if row.get("probes_broken"):
+            probes_text += "b"
         lines.append(
             f"{row['arm']:<14}"
-            f"{row['probes_passed']:>4}/{row['probes_total']:<4}"
+            f"{probes_text:<9}"
             f"{row['fields_correct']:>4}/{row['fields_total']:<4}"
             f"{cost_text:>11}"
             f"{_fmt(row['cost_per_passed_probe_usd'], '.4f'):>11}"
@@ -271,4 +353,10 @@ def render_table(summary: Mapping[str, Any]) -> str:
             "w memory calls hit a warm provider cache from an earlier run; "
             "memory cost is understated, rerun once the cache has expired"
         )
+    for row in summary["arms"]:
+        if row.get("probes_broken"):
+            lines.append(
+                f"b {row['arm']}: "
+                + _broken_text(row["probes_broken"], row["probes_broken_by_reason"])
+            )
     return "\n".join(lines)

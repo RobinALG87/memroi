@@ -46,7 +46,11 @@ bundle, and their content is the one thing the audit cannot re-derive.
 It reports, without failing the score, a cost warning when the arm's
 memory calls came back almost entirely from a warm provider cache
 (``cost_warnings``; see ``harness.run_summary.memory_cache_check``).
-It likewise does not re-derive ``costs.cost_usd`` -- that is the runner's
+It likewise reports the probes that a memory or provider failure broke
+(``broken_probe_warnings``; see ``harness.run_summary.broken_probe_check``):
+the bundle stays valid evidence, but its arm is not comparable until those
+families are rerun.
+It does not re-derive ``costs.cost_usd`` -- that is the runner's
 ``BudgetGuard`` total, which also settles judge and memory-backend spend
 that never enters ``calls.jsonl`` -- or any per-probe judge spend/usage;
 ``metrics.judge.cost_usd`` is checked only as the sum of the per-probe
@@ -72,7 +76,7 @@ from .session_action_baselines import (
     load_json,
     verify_action_bundle,
 )
-from .run_summary import memory_cache_warning
+from .run_summary import broken_probes_warning, memory_cache_warning
 from .session_action_judge import apply_semantic_judge
 
 HOOK_BLOCK_CODES = frozenset({"hook_blocked", "hook_error"})
@@ -455,7 +459,12 @@ def rescore_action_bundle(
     layout = verify_action_bundle(target)
     errors: list[str] = list(layout.get("errors") or [])
     if not layout.get("ok"):
-        return {"ok": False, "errors": errors, "cost_warnings": []}
+        return {
+            "ok": False,
+            "errors": errors,
+            "cost_warnings": [],
+            "broken_probe_warnings": [],
+        }
     manifest = load_json(target / "manifest.json")
     metrics = load_json(target / "metrics.json")
     traces = _read_jsonl(target / "probes.jsonl")
@@ -491,10 +500,12 @@ def rescore_action_bundle(
             )
     if errors:
         warning = memory_cache_warning(metrics)
+        broken = broken_probes_warning(metrics)
         return {
             "ok": False,
             "errors": errors,
             "cost_warnings": [warning] if warning else [],
+            "broken_probe_warnings": [broken] if broken else [],
         }
     index = _probe_index(
         load_json(paths["corpus"]),
@@ -601,10 +612,14 @@ def rescore_action_bundle(
     # provider cache on memory calls understates the arm's memory cost
     # (see ``harness.run_summary.memory_cache_check``).
     cost_warnings = [warning for warning in (memory_cache_warning(metrics),) if warning]
+    broken_probe_warnings = [
+        warning for warning in (broken_probes_warning(metrics),) if warning
+    ]
     return {
         "ok": not errors,
         "errors": errors,
         "cost_warnings": cost_warnings,
+        "broken_probe_warnings": broken_probe_warnings,
         "probes_total": expected_metrics["probes_total"],
         "probes_passed": expected_metrics["probes_passed"],
         "fields_correct": expected_metrics["fields_correct"],

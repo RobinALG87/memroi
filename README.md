@@ -228,6 +228,20 @@ so its memory cost is understated and it is not compared with
 cached prefixes across keys. `tools/audit_bundle.py` prints the same
 finding as a `warn:` line without failing the score audit.
 
+A probe whose trace ended on `memory_error` or `provider_error` is
+broken, not a memory failure: the runner replaced its trace with an empty
+one because the memory or the provider failed. The summary counts broken
+probes apart (`probes_broken`, by reason, and their ids in
+`probes_broken_ids` where they pair with the probes). They stay in the
+accuracy denominators as fails. An arm with a broken probe is marked `b`
+and is not `comparable`, and neither is any comparison with it, including
+a broken `raw_history`; rerun the broken families. The audit prints the
+same finding as a `warn:` line and does not fail the bundle, which stays
+valid evidence. `context_overflow` is not broken: the injected memory did
+not fit the context, which is a memory failure. Bundles written before
+`termination_reasons` was recorded report the broken count as unknown
+(`null`), not zero. See `docs/EVALUATION_INTEGRITY.md`, section 6.
+
 Launching is always `--config <one file>` — there are no other CLI
 arguments. Ten canonical scenario configs are shipped, all of them
 live:
