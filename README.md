@@ -154,9 +154,10 @@ External memory systems (live only; each has a sidecar template in
   request as a row with `upstream_status` 0 and no usage. Such rows (the
   route's own timeout, a connection failure, or a deadline reached before the
   request was sent; the row does not tell these apart) are counted in
-  `route_unanswered_calls`; any of them clears `metering_complete`, which makes
-  `cost_complete` false in the run summary, and their upstream cost is not
-  recorded.
+  `route_unanswered_calls` and, as every failed LLM call of every route, in
+  `extraction_upstream_failures`; they change no completeness flag. The upstream
+  cost of a request that reached the upstream and got no answer is not recorded:
+  this holds for every route, not only LangMem.
   Failure rule: a generation that raises, and a failed store write, fail the
   round and the family unless the failure is recovered. A failure in
   trustcall's `extract_updates` node is recovered by a later success in that

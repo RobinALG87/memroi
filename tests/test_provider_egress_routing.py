@@ -1207,9 +1207,9 @@ def test_live_run_registers_the_langmem_route_and_points_both_clients_at_it(
 def test_langmem_ledger_window_counts_unanswered_attempts_and_extra_attempts(tmp_path):
     # The arm's route facts come from its own ledger window. A row with
     # upstream_status 0 for a request sent upstream (the route's timeout or a
-    # connection failure) is unanswered: its upstream cost is unknown, and it
-    # clears metering_complete. Rejected rows never reached the upstream, and
-    # embedding rows are another leg.
+    # connection failure) is unanswered: its upstream cost is not recorded, and
+    # it changes no completeness flag, as for every route. Rejected rows never
+    # reached the upstream, and embedding rows are another leg.
     base = "http://127.0.0.1:1/v1"
     config = _langmem_run_config(tmp_path, _resolved_langmem(base, base))
     ledger = runner._egress_ledger_path(config, "langmem_proxy")
@@ -1235,10 +1235,42 @@ def test_langmem_ledger_window_counts_unanswered_attempts_and_extra_attempts(tmp
     assert stats["route_llm_rows"] == 4
     assert stats["llm_extra_attempts"] == 2
     assert stats["route_unanswered_calls"] == 1
-    assert stats["metering_complete"] is False
+    assert stats["metering_complete"] is True
 
     config["_langmem_route_ledger"] = {"llm_rows": 2, "unanswered": 0}
     assert runner._aggregate_langmem_stats(config, generations)["metering_complete"]
     del config["_langmem_route_ledger"]
     stats = runner._aggregate_langmem_stats(config, generations)
     assert stats["llm_extra_attempts"] is None
+
+
+def test_langmem_route_failure_counts_reach_the_arm_metrics(tmp_path, monkeypatch):
+    # The shared route mechanism: the route's counters at the arm's start
+    # (baseline) and at its end (delta) are stamped on the arm's rows and read
+    # by the aggregate, as the other single-proxy arms do. A row with
+    # upstream_status 0 is a failed LLM call of the route: it reaches the arm's
+    # metrics and leaves metering_complete alone.
+    monkeypatch.setenv(LANGMEM_LLM_ENV, LANGMEM_LLM_KEY)
+    monkeypatch.setenv(LANGMEM_EMB_ENV, LANGMEM_EMB_KEY)
+    base = "http://127.0.0.1:1/v1"
+    config = _langmem_run_config(tmp_path, _resolved_langmem(base, base))
+    route = runner._make_langmem_route_proxy(config, None)
+    baseline0 = runner._route_baseline(route)
+    ledger = runner._egress_ledger_path(config, "langmem_proxy")
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    route._record({"ts": 1.0, "kind": "llm", "upstream_status": 0})
+    counts = runner._route_failure_counts(route, baseline0)
+    assert counts["extraction_upstream_failures"] == 1
+    assert counts["embedding_upstream_failures"] == 0
+
+    row = {"scenario_id": "S1", "extraction_calls": 1, "metering_complete": True}
+    runner._stamp_route_failure_counts({0: ({}, [], row)}, counts)
+    config["_langmem_route_ledger"] = runner._langmem_route_ledger_window(config, 0)
+    stats = runner._aggregate_langmem_stats(config, [row])
+    assert stats["extraction_upstream_failures"] == 1
+    assert stats["route_unanswered_calls"] == 1
+    assert stats["metering_complete"] is True
+
+    failed = dict(row, metering_complete=False)
+    stats = runner._aggregate_langmem_stats(config, [failed])
+    assert stats["metering_complete"] is False

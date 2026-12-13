@@ -1392,10 +1392,10 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "timeout_s": resolved_langmem.timeout_s,
             "egress_route": "langmem",
             "deviations": [
-                "own gateway route /langmem/ instead of the shared runner route: the manager's LLM calls and its embedding calls both go through it (the embedding endpoint used to be reached directly); the route ledger (langmem_proxy/ledger.jsonl) is read at the arm's end for llm_extra_attempts and route_unanswered_calls (see the retries item), and the manager generations' money still settles through the arm guard and the counting-only manager gate, as before; the route's request timeout is the client's timeout less 30 s (a quarter of it at most), so the route answers before the client gives up; an upstream answer that arrives after the route's deadline is not read, so its usage is not ledgered, and the route writes the request as a row with upstream_status 0 and no usage",
+                "own gateway route /langmem/ instead of the shared runner route: the manager's LLM calls and its embedding calls both go through it (the embedding endpoint used to be reached directly); the route ledger (langmem_proxy/ledger.jsonl) is read at the arm's end for llm_extra_attempts and route_unanswered_calls (see the retries item), and the route's counters are read as the other single-proxy arms read theirs (arm-wide deltas from the route's baseline at the arm's start), and the manager generations' money still settles through the arm guard and the counting-only manager gate, as before; the route's request timeout is the client's timeout less 30 s (a quarter of it at most), so the route answers before the client gives up; an upstream answer that arrives after the route's deadline is not read, so its usage is not ledgered, and the route writes the request as a row with upstream_status 0 and no usage",
                 'tool_choice rewritten to "auto" on the LLM leg (forced): the Meta upstream (muse-ember-1.1) answered HTTP 400 to "required" in a live probe on 2026-12-13 at https://api.meta.ai/v1 (the error says only "auto" is supported; a named tool_choice was not tested). langchain_openai sends trustcall\'s "any" as "required". With enable_inserts=True (the langmem default, which this arm keeps) extract, extract_updates and patch bind "any"; a named PatchDoc is bound only with enable_inserts=False and enable_deletes=False. Every rewrite is flagged per row in the ledger as tool_choice_rewritten/tool_choice_original. The forced choice is emulated: a reply to a forced request that carries no tool call is re-asked with the same request, up to 2 times, each re-ask one metered generation (required_tool_call_reasked; every such reply counts in required_tool_call_missing). A forced call still missing after the re-asks fails the family (required_tool_call_unrecovered), and the round error names the cause: the provider does not enforce the forced tool call. A later generation of the same turn can still complete the call first: the turn runs again, or trustcall\'s extract_updates node answers with a call',
                 "embedding encoding_format base64 rewritten to float on the embedding leg (forced): the openai SDK sends base64 by default and the local Nemotron endpoint accepts float only; every rewrite is flagged per row in the ledger as encoding_format_rewritten",
-                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the LLM leg only, on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled. The embedding leg gets no route retries; the openai SDK's built-in retries there (default 2) are separate requests the arm does not count. The chat client keeps the openai SDK's default retries (max_retries is not overridden): each SDK attempt is one request through the route and one ledger row. A generation is one chat-model call; llm_extra_attempts is the langmem route's LLM ledger rows minus the arm's generations (extraction_calls), i.e. the attempts beyond one per generation, absorbed route retries and SDK retries together, answered non-2xx attempts included; it changes no flag. A row with upstream_status 0 and no usage (the route's own timeout, a connection failure, or a deadline reached before the request was sent: the row does not tell these apart) is counted in route_unanswered_calls, and any of them clears metering_complete (cost_complete in the run summary); the upstream cost of a request that reached the upstream and then timed out is not recorded",
+                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the LLM leg only, on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled. The embedding leg gets no route retries; the openai SDK's built-in retries there (default 2) are separate requests the arm does not count. The chat client keeps the openai SDK's default retries (max_retries is not overridden): each SDK attempt is one request through the route and one ledger row. A generation is one chat-model call; llm_extra_attempts is the langmem route's LLM ledger rows minus the arm's generations (extraction_calls), i.e. the attempts beyond one per generation, absorbed route retries and SDK retries together, answered non-2xx attempts included; it changes no flag. A row with upstream_status 0 and no usage (the route's own timeout, a connection failure, or a deadline reached before the request was sent: the row does not tell these apart) is counted in route_unanswered_calls and, as every failed LLM call of every route, in extraction_upstream_failures; such rows change no completeness flag. The upstream cost of a request that reached the upstream and got no answer is not recorded: this holds for every route, not only LangMem",
                 "memory_reasoning_effort (provider.json) is set on every LLM call by the route, in the upstream's request style; the chat model sends no effort of its own, and the ledger keeps reasoning_effort_original per row",
                 "a generation that raises fails the round and so the family (memory_error) unless it is recovered: a failure in trustcall's extract_updates node is recovered when a later generation of that node succeeds (for a forced request, with a tool call). An exception in trustcall's extract node leaves the turn (trustcall/_base.py, _Extract has no try), and the harness runs the turn again only for transient errors ('_is_transient'), up to limits.manager_max_retries times (LangMemBackend._process, harness/langmem_backend.py); the shipped configs/langmem.json sets manager_max_retries to 0, so with the shipped setting such a failure fails the round. A failure in trustcall's patch node is not recovered: trustcall's _Patch.invoke swallows the exception and ends the branch (trustcall/_base.py:1096-1101), so the fixable call is lost and the round fails. Invalid tool calls: trustcall repairs a validation error in its patch node with PatchFunctionErrors (the node binds it with tool_choice 'any', trustcall/_base.py:1050; a call of that name applies the repair, :1458; a call of any other name applies nothing, :1479-1480). The forced-call re-asks cover that node. If the provider still answers it with text, no message op is produced (_tear_down, :1054-1064), the error ToolMessage stays last, validate_or_repatch (:408-413) sends the turn to the patch node with a state without tool_call_id, and trustcall reads that attribute outside its try (:1106): AttributeError ('ExtractionState' object has no attribute 'tool_call_id'). The round fails with that error and the cause 'the provider does not enforce the forced tool call'. failed_generations counts every failure; recovered_generation_failures and unrecovered_generation_failures split it. A failed store write (store_put_failures) fails the round, unless the turn runs again and that run completes (the earlier run's writes are superseded): LangMem never reads its store-write futures, so the store records failed writes",
                 "counted, not failed: length_truncations (finish_reason length), empty_responses (no text and no tool call), empty_extractions (a manager turn that wrote no memory), trustcall_drop_warnings (WARNING/ERROR records on trustcall's logger 'extraction' for dropped tool calls; one lost call can produce several records, so this counts log records, not dropped calls)",
@@ -4985,6 +4985,7 @@ def run_arm(
             generation_gate,
             quota_limiter=quota_limiter,
             proxy_limiter=proxy_limiter,
+            gateway=gateway,
         )
     if _workers_of(config) > 1:
         return _run_arm_parallel(
@@ -5330,6 +5331,7 @@ def _run_arm_parallel(
             generation_gate,
             quota_limiter=quota_limiter,
             proxy_limiter=proxy_limiter,
+            gateway=gateway,
         )
     limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
     thread_state = threading.local()
@@ -6327,10 +6329,8 @@ def _aggregate_langmem_stats(
     # Complete only when every family's metering is complete (same
     # fail-closed shape as the cognee/hindsight aggregates); a family
     # row without the flag counts as incomplete.
-    metering_complete = (
-        bool(arm_memory_stats)
-        and all(bool(row.get("metering_complete")) for row in arm_memory_stats)
-        and route_unanswered == 0
+    metering_complete = bool(arm_memory_stats) and all(
+        bool(row.get("metering_complete")) for row in arm_memory_stats
     )
     return {
         "manager_calls": total("manager_calls"),
@@ -6367,9 +6367,10 @@ def _aggregate_langmem_stats(
         "required_tool_call_unrecovered": total("required_tool_call_unrecovered"),
         "trustcall_drop_warnings": total("trustcall_drop_warnings"),
         "unparsed_generations": total("unparsed_generations"),
-        # Route facts from this arm's ledger window (_langmem_route_ledger_window).
-        # route_unanswered_calls clears metering_complete: the upstream cost of
-        # those requests is unknown. llm_extra_attempts changes no flag.
+        # Route facts: this arm's ledger window (_langmem_route_ledger_window)
+        # and the arm-wide route deltas (_route_failure_metrics). None of them
+        # changes metering_complete; every route counts its failed calls alike.
+        **_route_failure_metrics(arm_memory_stats),
         "route_llm_rows": route_rows if route is not None else None,
         "llm_extra_attempts": (
             route_rows - total("extraction_calls") if route is not None else None
@@ -6399,6 +6400,7 @@ def _run_langmem_family_parallel(
     generation_gate: GenerationGate | None = None,
     quota_limiter: Any | None = None,
     proxy_limiter: Any | None = None,
+    gateway: Any | None = None,
 ) -> dict[str, Any]:
     """Continuous family LangMem execution (one store + manager per scenario).
 
@@ -6412,6 +6414,8 @@ def _run_langmem_family_parallel(
     """
 
     route_ledger_start = _langmem_route_ledger_offset(config)
+    route_proxy = gateway.routes.get("langmem") if gateway is not None else None
+    route_baseline0 = _route_baseline(route_proxy)
     workers = _workers_of(config)
     families = _scenario_families(jobs, part2_full_round=False)
     expected_calls = _langmem_expected_calls(families)
@@ -6616,6 +6620,11 @@ def _run_langmem_family_parallel(
                     close()
                 except Exception:
                     pass
+    # Arm-wide route deltas of the langmem route, taken after the arm's last
+    # call: the same stamp the other single-proxy arms write on their rows.
+    _stamp_route_failure_counts(
+        results, _route_failure_counts(route_proxy, route_baseline0)
+    )
     config["_langmem_route_ledger"] = _langmem_route_ledger_window(
         config, route_ledger_start
     )
