@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **LedgerMind: pin core release 5.6.0:** `configs/ledgermind.json` moves to `ledgermind-5.6.0` with `bundle_sha256` `0478983f348f6ef686ee55f30de57f36247124e2a9a8bc0d5d72eb22b9823569`; no other config changes.
+
 - **Honcho: silent losses fail the family; deriver, dream and embedding work is
   checked at the barrier:** the proxy hop waits the provider's `timeout_s` (300
   s; it was a fixed 180 s, `HONCHO_PROXY_REQUEST_TIMEOUT_S` in

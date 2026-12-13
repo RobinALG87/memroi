@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "hook_binary": "${LEDGERMIND_RELEASE_DIR:-~/.cache/memroi/ledgermind-5.5.4}/memroi-bin/ledgermind-integrations",
-  "local_python": "${LEDGERMIND_RELEASE_DIR:-~/.cache/memroi/ledgermind-5.5.4}/memroi-bin/python",
-  "core_binary": "${LEDGERMIND_RELEASE_DIR:-~/.cache/memroi/ledgermind-5.5.4}/bundle/bin/ledgermind-core",
+  "hook_binary": "${LEDGERMIND_RELEASE_DIR:-~/.cache/memroi/ledgermind-5.6.0}/memroi-bin/ledgermind-integrations",
+  "local_python": "${LEDGERMIND_RELEASE_DIR:-~/.cache/memroi/ledgermind-5.6.0}/memroi-bin/python",
+  "core_binary": "${LEDGERMIND_RELEASE_DIR:-~/.cache/memroi/ledgermind-5.6.0}/bundle/bin/ledgermind-core",
   "generation": {
     "profile": "memory_write_v5",
     "model": null,
@@ -40,9 +40,9 @@
   "generation_concurrency": 50,
   "semantic_language": "en",
   "release": {
-    "version": "5.5.4",
-    "source": "https://github.com/sl4m3/ledgermind/releases/tag/v5.5.4",
-    "bundle_sha256": "c85e1f996fc8ae28f6b2fe38c808501dccde38ed74d839dfb4a08a8e25e46cee"
+    "version": "5.6.0",
+    "source": "https://github.com/sl4m3/ledgermind/releases/tag/v5.6.0",
+    "bundle_sha256": "0478983f348f6ef686ee55f30de57f36247124e2a9a8bc0d5d72eb22b9823569"
   },
   "limits": {
     "max_rounds_per_probe": 240,

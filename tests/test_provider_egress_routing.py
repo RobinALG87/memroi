@@ -645,10 +645,10 @@ def test_ledgermind_generation_inherits_the_memory_reasoning_effort():
     assert cfg.generation_reasoning_effort == "minimal"
 
 
-def test_shipped_ledgermind_config_pins_release_554():
+def test_shipped_ledgermind_config_pins_release_560():
     raw = json.loads((ROOT / "configs" / "ledgermind.json").read_text(encoding="utf-8"))
     assert raw["generation"]["reasoning_effort"] is None
-    assert raw["release"]["version"] == "5.5.4"
+    assert raw["release"]["version"] == "5.6.0"
     assert len(raw["release"]["bundle_sha256"]) == 64
     assert raw["core_binary"].endswith("/bundle/bin/ledgermind-core")
     assert raw["hook_binary"].endswith("/memroi-bin/ledgermind-integrations")
@@ -659,7 +659,7 @@ def test_shipped_ledgermind_config_pins_release_554():
         run_reasoning_effort="minimal",
         run_language="en",
     )
-    assert cfg.redacted_dict()["release"]["version"] == "5.5.4"
+    assert cfg.redacted_dict()["release"]["version"] == "5.6.0"
 
 
 def test_ledgermind_release_block_is_strict():
