@@ -425,7 +425,8 @@ def test_workspace_counts_are_one_select_against_our_database(tmp_path):
     assert "status = 'running'" in sql
     assert "FROM documents WHERE workspace_name = 'memroi-hon-tok1-K1'" in sql
     assert "sync_state = 'failed'" in sql
-    assert "task_type IN ('representation', 'summary', 'dream')" in sql
+    assert "AND processed AND error IS NOT NULL)," in sql
+    assert "task_type" not in sql
     for keyword in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE"):
         assert keyword not in sql
 

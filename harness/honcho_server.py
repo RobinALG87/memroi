@@ -682,8 +682,8 @@ class HonchoServer:
         """Counts only the server's own Postgres can show (one SELECT).
 
         ``failed_items``: queue items of the workspace processed with an error
-        (the cleanup keeps those for the retention window), of the queue's
-        tracked types representation, summary and dream (crud/deriver.py:699).
+        (the cleanup keeps those for the retention window), of any task type
+        (representation, summary, dream and the rest).
         ``messages``: stored, not deleted. ``dreams_manual`` and ``dreams_auto``:
         ``dream_runs`` rows by trigger reason (manual is the ``schedule_dream``
         trigger; the other rows are the product's own). ``dreams_failed``,
@@ -708,8 +708,7 @@ class HonchoServer:
         sql = (
             "SELECT"
             f" (SELECT count(*) FROM queue WHERE workspace_name = {literal}"
-            " AND processed AND error IS NOT NULL"
-            " AND task_type IN ('representation', 'summary', 'dream')),"
+            " AND processed AND error IS NOT NULL),"
             f" (SELECT count(*) FROM messages WHERE workspace_name = {literal}"
             " AND deleted_at IS NULL),"
             f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"

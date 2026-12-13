@@ -640,6 +640,19 @@ def test_failed_queue_items_fail_the_family(tmp_path):
     assert backend.stats()["deriver_failed_items"] == 2
 
 
+def test_an_errored_item_of_another_task_type_fails_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    # The count covers every task type: the server's queue subquery has no type
+    # filter (test_workspace_counts_are_one_select_against_our_database). A scope
+    # or reconciler item that ended with an error is as much a loss as a
+    # representation, summary or dream one.
+    server.failed_items = 1
+    with pytest.raises(MemoryBackendError, match="ended in an error"):
+        backend._check_family()
+    assert backend.stats()["deriver_failed_items"] == 1
+
+
 def test_family_without_explicit_conclusions_warns_and_is_not_failed(tmp_path, capsys):
     server = ObservedFakeServer()
     server.explicit_total = 0

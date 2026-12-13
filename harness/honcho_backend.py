@@ -245,7 +245,9 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "(embedding_wait_read_errors); the wait polls on, and a wait still due at the "
     "barrier deadline is counted as embedding_wait_timeouts. Neither fails the "
     "family. The pre-dream wait does not shorten the dream: the dream gate's deadline "
-    "moves by the time that wait took. A vector the vendor gave up on (sync_state "
+    "moves by the time that wait took. So the barrier can run up to "
+    "barrier_timeout_s plus the pre-dream embedding wait. A vector the vendor "
+    "gave up on (sync_state "
     "'failed' after MAX_SYNC_ATTEMPTS=20, reconciler/sync_vectors.py:40, :222, :245) "
     "is a proven loss and fails the family (embedding_sync_failed). The settle check "
     "reads the same counts fail-closed, and embedding calls made after the settle are "
@@ -274,9 +276,9 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "workspace when the item ends with an error; 408, 409 and 429 are retried by the "
     "SDK and do not fail the window. llm_4xx counts every final 4xx in the window, the "
     "route's own refusals included",
-    "deriver_failed_items counts the workspace's queue items of the tracked types "
-    "representation, summary and dream that ended with an error "
-    "(img:/app/src/crud/deriver.py:699); any such item fails the family by workspace",
+    "deriver_failed_items counts a queue item of the family's workspace that ended "
+    "with an error, of any task type (representation, summary, dream and the rest); "
+    "any such item fails the family by workspace",
     "extraction_length_truncated: a cut that still has explicit facts is counted; "
     "a cut with none is refused by the deriver (`refuse_degraded_empty`, "
     "img:/app/src/deriver/deriver.py:171-191), retried, and its queue item ends "
