@@ -125,9 +125,19 @@ class FakeServer:
         self.proxy_baseline0 = self.proxy.snapshot()
         self.started = False
         self.closed = False
+        # The process dies after this many alive() checks (None: never).
+        self.die_after_checks: int | None = None
+        self.alive_checks = 0
 
     def start(self) -> None:
         self.started = True
+
+    def alive(self) -> bool:
+        self.alive_checks += 1
+        if self.die_after_checks is not None:
+            if self.alive_checks > self.die_after_checks:
+                return False
+        return not self.closed
 
     def manifest(self) -> dict[str, Any]:
         return {"binary_version": "0.0.9", "binary_sha256": "f" * 64}
@@ -145,7 +155,8 @@ class FakePlugin:
         self.calls: list[dict[str, Any]] = []
         # One entry per Stop call, in order: "saved" (cursor commits, marker
         # printed), "empty" (cursor commits, no marker, nothing stored),
-        # "missed" (POST not accepted, cursor stays), "crash" (hook exits 1).
+        # "missed" (POST not accepted, cursor stays), "crash" (hook exits 1),
+        # "crash_after_save" (POST accepted, cursor moves, then hook exits 1).
         # Default "saved".
         self.stop_script: list[str] = []
         # (document status, linked memory count) per status poll.
@@ -209,6 +220,8 @@ class FakePlugin:
                 ),
                 encoding="utf-8",
             )
+            if action == "crash_after_save":
+                return 1, "", "boom"
             if action == "empty":
                 return 0, "", ""
             # The local server's memory LLM runs on the saved document.
@@ -527,17 +540,13 @@ def _resolved_barrier(tmp_path: Path, **limits: Any) -> smb.ResolvedSupermemoryC
     )
 
 
-def test_ingest_fires_one_stop_per_answered_segment_and_waits_for_ready(
+def test_ingest_fires_one_stop_per_answered_segment_and_holds_the_window(
     tmp_path: Path,
 ) -> None:
     plugin = FakePlugin()
-    plugin.status_script = [
-        ("404", 0),
-        ("queued", 0),
-        ("done", 0),
-        ("done", 1),
-        ("done", 1),
-    ]
+    # Done at the first poll: the window is held in full anyway, because no
+    # completion signal exists (status=done precedes the memory agent).
+    plugin.status_script = [("done", 1)]
     backend = _backend(
         tmp_path,
         plugin,
@@ -555,11 +564,11 @@ def test_ingest_fires_one_stop_per_answered_segment_and_waits_for_ready(
     assert stats["captures"] == 3
     assert stats["capture_missing"] == 0
     assert stats["barrier_waits"] == 1
-    assert stats["barrier_polls"] == 5
+    # 1800 s after the last Stop, polled every 5 s, both ends included.
+    assert stats["barrier_polls"] == 361
+    assert stats["barrier_wait_s"] == pytest.approx(1800.0)
     assert stats["documents_done"] == 1
-    assert stats["documents_unfinished_at_deadline"] == 0
-    # Polls 5 s apart until the first ready poll, then the 30 s confirmation.
-    assert stats["ready_after_last_stop_s"] == 45.0
+    assert stats["documents_unfinished"] == 0
     assert plugin.status_calls[-1]["url"] == (
         "http://127.0.0.1:6767/ns/memroi_sm_tok12345_S1/document/"
         "memroi-sm-S1-tok12345-seed?include=memories"
@@ -672,13 +681,37 @@ def test_no_saved_stop_fails_the_family(tmp_path: Path) -> None:
     assert backend.stats()["error"]
 
 
-def test_hook_crash_counts_as_a_missed_stop(tmp_path: Path) -> None:
+def test_hook_crash_fails_the_family_at_once(tmp_path: Path) -> None:
     plugin = FakePlugin()
     plugin.stop_script = ["crash", "crash"]
     backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="hook_failures=2"):
+    with pytest.raises(MemoryBackendError, match="Stop hook failed"):
         backend.ingest_rounds(_segments(1))
-    assert backend.stats()["hook_failures"] == 2
+    # One Stop only: a failed hook process is not retried by the extra Stop.
+    flushes = [call for call in plugin.calls if call["entry"] == "flush.js"]
+    assert len(flushes) == 1
+    stats = backend.stats()
+    assert stats["hook_failures"] == 1
+    assert stats["stop_retries"] == 0
+    assert stats["captures"] == 0
+    assert stats["capture_missing"] == 0
+
+
+def test_hook_failure_after_the_cursor_moved_is_still_a_memory_error(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    # The POST went through and the cursor moved, then the hook exited 1.
+    plugin.stop_script = ["crash_after_save"]
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="Stop hook failed"):
+        backend.ingest_rounds(_segments(1))
+    assert plugin.store["memroi_sm_tok12345_S1"] == ["user said: fact number 0"]
+    stats = backend.stats()
+    assert stats["hook_failures"] == 1
+    assert stats["captures"] == 0
+    assert stats["capture_missing"] == 0
+    assert stats["error"] and "Stop hook failed" in stats["error"]
 
 
 def test_partial_capture_fails_the_stage_loud(tmp_path: Path) -> None:
@@ -696,31 +729,58 @@ def test_partial_capture_fails_the_stage_loud(tmp_path: Path) -> None:
 
 def test_failed_document_is_a_product_result_not_an_error(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    plugin.status_script = [("failed", 0)]
-    backend = _backend(tmp_path, plugin)
+    plugin.status_script = [("failed", 0)] * 10_000
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
     stats = backend.ingest_rounds(_segments(1))
     assert stats["documents_failed"] == 1
     assert stats["documents_done"] == 0
-    assert stats["barrier_polls"] == 1
+    assert stats["documents_unfinished"] == 0
+    # A failed document does not end the window early.
+    assert stats["barrier_polls"] == 361
+    assert stats["barrier_wait_s"] == pytest.approx(1800.0)
     assert not stats.get("error")
 
 
-@pytest.mark.parametrize("status", [("queued", 0), ("done", 0)])
-def test_document_not_ready_at_deadline_is_unfinished_not_an_error(
-    tmp_path: Path, status: tuple[str, int]
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [
+        (("queued", 0), "documents_unfinished"),
+        (("processing", 0), "documents_unfinished"),
+        (("done", 0), "documents_done"),
+    ],
+)
+def test_window_end_status_is_the_stage_product_result(
+    tmp_path: Path, status: tuple[str, int], outcome: str
 ) -> None:
     plugin = FakePlugin()
     plugin.status_script = [status] * 10_000
-    backend = _backend(tmp_path, plugin)
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
     stats = backend.ingest_rounds(_segments(1))
-    assert stats["documents_unfinished_at_deadline"] == 1
-    assert stats["documents_done"] == 0
-    # The test limits cap the barrier at barrier_timeout_s (5 s).
-    assert stats["barrier_wait_s"] == pytest.approx(5.0)
+    assert stats[outcome] == 1
+    # The three counters are disjoint: one outcome per stage.
+    assert (
+        stats["documents_done"]
+        + stats["documents_failed"]
+        + stats["documents_unfinished"]
+        == 1
+    )
+    assert stats["barrier_wait_s"] == pytest.approx(1800.0)
     assert not stats.get("error")
 
 
-def test_barrier_stage_deadline_counts_from_the_last_stop(tmp_path: Path) -> None:
+def test_stage_window_runs_stage_deadline_after_the_last_stop(tmp_path: Path) -> None:
     resolved = _resolved(tmp_path)
     limits = dataclasses.replace(
         resolved.limits,
@@ -733,38 +793,51 @@ def test_barrier_stage_deadline_counts_from_the_last_stop(tmp_path: Path) -> Non
     plugin.status_script = [("queued", 0)] * 100
     backend = _backend(tmp_path, plugin, resolved=resolved)
     stats = backend.ingest_rounds(_segments(1))
-    assert stats["documents_unfinished_at_deadline"] == 1
+    assert stats["documents_unfinished"] == 1
     assert stats["barrier_wait_s"] == pytest.approx(60.0)
+    # Polls at 0, 10, ..., 60 seconds after the Stop.
+    assert stats["barrier_polls"] == 7
 
 
-def test_barrier_status_unreadable_all_along_is_memory_error(tmp_path: Path) -> None:
+def test_barrier_timeout_caps_the_window(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("queued", 0)] * 100
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=90.0, poll_interval_s=10.0
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_unfinished"] == 1
+    assert stats["barrier_wait_s"] == pytest.approx(90.0)
+
+
+def test_barrier_status_unreadable_is_memory_error(tmp_path: Path) -> None:
     plugin = FakePlugin()
     plugin.status_script = [("boom", 0)] * 10_000
     backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="could not be read"):
+    with pytest.raises(MemoryBackendError, match="document status request failed"):
         backend.ingest_rounds(_segments(1))
-    assert backend.stats()["barrier_polls"] > 1
+    assert backend.stats()["barrier_polls"] == 1
 
 
-def test_barrier_transport_error_after_one_read_is_unfinished(tmp_path: Path) -> None:
+def test_barrier_transport_error_mid_window_is_memory_error(tmp_path: Path) -> None:
     plugin = FakePlugin()
     plugin.status_script = [("queued", 0)] + [("boom", 0)] * 10_000
     backend = _backend(tmp_path, plugin)
-    stats = backend.ingest_rounds(_segments(1))
-    assert stats["documents_unfinished_at_deadline"] == 1
-    assert not stats.get("error")
+    with pytest.raises(MemoryBackendError, match="document status request failed"):
+        backend.ingest_rounds(_segments(1))
+    stats = backend.stats()
+    # One read, then a transport error: the window never ends as unfinished.
+    assert stats["barrier_polls"] == 2
+    assert stats["documents_unfinished"] == 0
 
 
-def test_barrier_done_streak_resets_on_failed_poll(tmp_path: Path) -> None:
+def test_barrier_server_error_is_memory_error(tmp_path: Path) -> None:
     plugin = FakePlugin()
-    # Ready poll, then a 5xx poll (no state), then two ready polls: the error
-    # poll breaks the streak, so readiness takes four polls.
-    plugin.status_script = [
-        ("done", 1),
-        ("500", 0),
-        ("done", 1),
-        ("done", 1),
-    ]
+    plugin.status_script = [("done", 1), ("500", 0), ("done", 1)]
     backend = _backend(
         tmp_path,
         plugin,
@@ -772,10 +845,62 @@ def test_barrier_done_streak_resets_on_failed_poll(tmp_path: Path) -> None:
             tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
         ),
     )
-    stats = backend.ingest_rounds(_segments(1))
-    assert stats["captures"] == 1
-    assert stats["barrier_polls"] == 4
-    assert stats["documents_done"] == 1
+    with pytest.raises(MemoryBackendError, match="HTTP 500"):
+        backend.ingest_rounds(_segments(1))
+    assert backend.stats()["barrier_polls"] == 2
+
+
+def test_document_missing_after_a_saved_stop_is_memory_error(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("404", 0)]
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="although a Stop of it was saved"):
+        backend.ingest_rounds(_segments(1))
+    assert backend.stats()["captures"] == 1
+
+
+def test_dead_server_is_memory_error_before_any_status_read(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.server.die_after_checks = 0
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="local server process is not running"):
+        backend.ingest_rounds(_segments(1))
+    assert plugin.status_calls == []
+
+
+def test_server_death_mid_window_fails_on_the_next_poll(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("queued", 0)] * 100
+    plugin.server.die_after_checks = 2
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="local server process is not running"):
+        backend.ingest_rounds(_segments(1))
+    assert len(plugin.status_calls) == 2
+    assert backend.stats()["documents_unfinished"] == 0
+
+
+def test_second_stage_holds_its_own_window_on_the_same_document(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
+    backend.ingest_rounds(_segments(1))
+    second = [
+        dict(segment, round_id="S2-" + segment["round_id"])
+        for segment in _segments(2)[1:]
+    ]
+    stats = backend.ingest_rounds(second)
+    # The second stage's Stop posts the same document id; its window is not
+    # shortened by the first stage's done status.
+    assert stats["barrier_waits"] == 2
+    assert stats["barrier_wait_s"] == pytest.approx(3600.0)
+    assert stats["documents_done"] == 2
 
 
 def test_round_cap_per_run(tmp_path: Path) -> None:
@@ -808,7 +933,7 @@ def test_recall_returns_profile_and_recall_blocks_verbatim(tmp_path: Path) -> No
     assert diag["container_tag"] == "memroi_sm_tok12345_S1"
     assert diag["document_status"] == "done"
     assert diag["document_memories"] == 1
-    assert diag["barrier_outcome"] == "ready"
+    assert diag["barrier_outcome"] == "done"
     fork_calls = [
         call
         for call in plugin.calls

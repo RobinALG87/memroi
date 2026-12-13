@@ -37,20 +37,26 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   ``<private>`` content and re-serializes the records (so it is not the
   raw rollout) and POSTs the result to ``/ns/{containerTag}/document``
   with ``id`` = the Codex session id. The Stop POST carries ``content``,
-  ``id`` and ``metadata`` only: no ``dreaming`` field. The POST has a
+  ``id``, ``metadata`` and ``supportingContext`` (the plugin's fixed
+  user-entity context: flush.js:8002, body built at 6921), and no
+  ``dreaming`` field. The POST has a
   25 s timeout and no retry; the plugin's cursor moves only when the
   server accepts it, so the next Stop resends what was not accepted. The
   rollout rows carry the corpus' real recorded times; the plugin's own
   ``metadata.timestamp`` is its wall clock (product behaviour, kept).
-- consolidation: the server's memory agent runs by itself once a document
-  is processed. A document is ready when ``system.status`` is ``done`` and
-  at least one memory is linked to it (``memories`` in
-  ``GET .../document/{id}?include=memories``), seen on two polls 30 s
-  apart. The local server 0.0.9 reports no ``dreamingStatus``, so none is
-  awaited. The stage barrier waits until ``stage_deadline_s`` after the
-  stage's last Stop; a document still queued or processing then, or
-  ``failed``, is a product result (``documents_unfinished_at_deadline`` /
-  ``documents_failed``), and the probe reads whatever memory exists.
+- consolidation: Supermemory 0.0.9 exposes no completion signal for its
+  memory agent: the v5 document GET has no ``dreamingStatus``, and
+  ``status=done`` is set before the memory agent runs. Readiness cannot be
+  observed, so each stage is probed a fixed window after its last Stop: the
+  window ends at ``stage_deadline_s`` (1800 s) after the stage's last Stop,
+  or at ``barrier_timeout_s`` after the barrier starts, whichever comes
+  first. The window is held in full whatever the status says. Every poll
+  (``poll_interval_s``) reads ``GET .../document/{id}?include=memories`` and
+  checks that the server process is alive; a failed check fails the family
+  at once. The status at the window's end is the stage's product result:
+  ``done`` (``documents_done``), ``failed`` (``documents_failed``), or any
+  other status (``documents_unfinished``). The probe reads whatever memory
+  exists.
 - memory model: the server's own OpenAI-compatible LLM slot
   (``OPENAI_BASE_URL``/``OPENAI_MODEL``) points at the run's metering
   proxy, which forwards to the run's provider model and sets the run's
@@ -136,9 +142,6 @@ _PLACEHOLDER_RE = re.compile(r"<[^>]+>")
 _SAVED_MARKER = "saved this turn"
 _DONE = "done"
 _FAILED = "failed"
-# Gap between the two polls that confirm a ready document (stage barrier).
-_CONFIRM_INTERVAL_S = 30.0
-
 _TOP_KEYS = frozenset(
     {"schema_version", "plugin", "server", "llm", "plugin_config", "limits"}
 )
@@ -768,7 +771,7 @@ class _Counters:
     barrier_wait_s: float = 0.0
     documents_done: int = 0
     documents_failed: int = 0
-    documents_unfinished_at_deadline: int = 0
+    documents_unfinished: int = 0
     cap_exceeded: bool = False
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
@@ -798,7 +801,7 @@ _STATS_INT_KEYS = (
     "barrier_waits",
     "documents_done",
     "documents_failed",
-    "documents_unfinished_at_deadline",
+    "documents_unfinished",
     "extraction_calls",
     "extraction_prompt_tokens",
     "extraction_completion_tokens",
@@ -901,7 +904,6 @@ class SupermemoryBackend:
         self._unflushed_rows = 0
         self._document_state: tuple[str, int] = ("", 0)
         self._last_stop_at: float | None = None
-        self._last_ready_after_s: float | None = None
         self._barrier_outcome = ""
 
     # -- paths / ids --------------------------------------------------------
@@ -1293,7 +1295,9 @@ class SupermemoryBackend:
         ``"empty"`` when a cursor moved without the marker (the delta had
         nothing left after the ``<private>`` filter: normal); ``"missed"``
         when no cursor moved: the POST did not go through, and the next Stop
-        resends the same rows.
+        resends the same rows. A hook process that fails (non-zero exit,
+        timeout, unreadable output) fails the family at once, whatever the
+        cursor did.
         """
 
         before = self._cursor_state()
@@ -1311,6 +1315,11 @@ class SupermemoryBackend:
             timeout=self.config.limits.stop_timeout_s,
         )
         self._last_stop_at = self._clock()
+        if not ok:
+            self._fail(
+                f"supermemory: the Stop hook failed for scenario {self.scenario_id} "
+                f"(turn {turn_id}): the hook process did not finish cleanly"
+            )
         if self._cursor_state() == before:
             return "missed"
         self._unflushed_rows = 0
@@ -1413,7 +1422,25 @@ class SupermemoryBackend:
         doc_id = urllib.parse.quote(self._seed_session_id(), safe="")
         return f"{self.base_url}/ns/{namespace}/document/{doc_id}?include=memories"
 
-    def _fetch_state(self) -> tuple[str, int] | None:
+    def _poll_document(self) -> tuple[str, int]:
+        """Check the server process, then read the document."""
+
+        if self.server is None or not self.server.alive():
+            self._fail(
+                f"supermemory: the local server process is not running for scenario "
+                f"{self.scenario_id} (it exited, or was never started)"
+            )
+        return self._fetch_state()
+
+    def _fetch_state(self) -> tuple[str, int]:
+        """``(status, linked memory count)`` of the family's session document.
+
+        The barrier runs only after a saved Stop of its stage, so the document
+        exists. Any answer other than a readable 2xx document is a harness
+        failure: a connection error, a refused key, a missing document (404)
+        or a server error.
+        """
+
         try:
             http_status, body = self._status_fetcher(
                 self._document_url(),
@@ -1424,39 +1451,52 @@ class SupermemoryBackend:
                 },
                 timeout=self.config.limits.status_timeout_s,
             )
-        except Exception:
-            return None
-        if int(http_status) == 404:
-            return ("", 0)
-        if int(http_status) in (401, 403):
+        except Exception as exc:
             self._fail(
-                f"supermemory: document status refused ({http_status}) for "
-                f"scenario {self.scenario_id}; the local server refused its own key"
+                f"supermemory: document status request failed for scenario "
+                f"{self.scenario_id} ({type(exc).__name__}: {exc})",
+                exc,
             )
-        if int(http_status) >= 400 or not isinstance(body, Mapping):
-            return None
+        code = int(http_status)
+        if code in (401, 403):
+            self._fail(
+                f"supermemory: document status refused ({code}) for scenario "
+                f"{self.scenario_id}; the local server refused its own key"
+            )
+        if code == 404:
+            self._fail(
+                f"supermemory: session document missing for scenario "
+                f"{self.scenario_id} although a Stop of it was saved (HTTP 404)"
+            )
+        if not 200 <= code < 300 or not isinstance(body, Mapping):
+            self._fail(
+                f"supermemory: document status unreadable for scenario "
+                f"{self.scenario_id} (HTTP {code})"
+            )
         return _document_state(body)
 
     def _wait_barrier(self) -> str:
-        """Wait for the stage's session document; return its outcome.
+        """Hold the stage window; return the document's status at its end.
 
-        ``GET .../document/{id}?include=memories`` reports ``system.status``
-        and the memories the server's memory agent linked to the document.
-        The document is ``ready`` when its status is ``done`` and at least
-        one memory is linked, seen on two consecutive polls
-        ``_CONFIRM_INTERVAL_S`` apart. The wait ends at the earlier of
-        ``stage_deadline_s`` after the stage's last Stop and
-        ``barrier_timeout_s`` after the barrier starts. A document that ends
-        ``failed`` ends the wait at once; one still queued or processing at
-        the deadline is ``unfinished``. Both are product results: they are
-        counted, and the probe reads whatever memory exists. Only a status
-        that could not be read at all is a harness error.
+        Supermemory 0.0.9 exposes no completion signal for its memory agent:
+        the v5 document GET has no ``dreamingStatus``, and ``status=done`` is
+        set before the memory agent runs. Readiness cannot be observed, so
+        the window is fixed and held in full, whatever the status says. It
+        ends ``stage_deadline_s`` after the stage's last Stop, or
+        ``barrier_timeout_s`` after the barrier starts, whichever comes first.
+        Every poll (``poll_interval_s``) also checks that the server process
+        is alive; a failed check fails the family at once.
+
+        The status at the window's end is the stage's product result: ``done``
+        (``documents_done``), ``failed`` (``documents_failed``), or any other
+        status (``documents_unfinished``). The probe reads whatever memory
+        exists.
         """
 
         limits = self.config.limits
         started = self._clock()
         last_stop = self._last_stop_at if self._last_stop_at is not None else started
-        deadline = min(
+        window_end = min(
             last_stop + limits.stage_deadline_s, started + limits.barrier_timeout_s
         )
         self._stats.barrier_waits += 1
@@ -1464,54 +1504,29 @@ class SupermemoryBackend:
             remaining = self._last_flush_at + limits.settle_s - self._clock()
             if remaining > 0:
                 self._sleep(remaining)
-        confirmed = 0
-        polls_ok = 0
-        last_state: tuple[str, int] = ("", 0)
-        outcome = "unfinished"
+        state: tuple[str, int] = ("", 0)
         try:
             while True:
                 self._stats.barrier_polls += 1
-                state = self._fetch_state()
-                pause = limits.poll_interval_s
-                if state is None:
-                    # A failed poll breaks the streak: the two ready polls
-                    # must be back to back.
-                    confirmed = 0
-                else:
-                    polls_ok += 1
-                    last_state = state
-                    status, memories = state
-                    if status == _FAILED:
-                        outcome = "failed"
-                        break
-                    if status == _DONE and memories > 0:
-                        confirmed += 1
-                        if confirmed >= 2:
-                            outcome = "ready"
-                            break
-                        pause = _CONFIRM_INTERVAL_S
-                    else:
-                        confirmed = 0
+                state = self._poll_document()
+                self._document_state = state
                 now = self._clock()
-                if now >= deadline:
+                if now >= window_end:
                     break
-                self._sleep(min(pause, deadline - now))
+                self._sleep(min(limits.poll_interval_s, window_end - now))
         finally:
-            self._document_state = last_state
             self._stats.barrier_wait_s += self._clock() - started
-        self._barrier_outcome = outcome
-        if outcome == "ready":
+        status = state[0]
+        if status == _DONE:
+            outcome = "done"
             self._stats.documents_done += 1
-            self._last_ready_after_s = round(self._clock() - last_stop, 3)
-        elif outcome == "failed":
+        elif status == _FAILED:
+            outcome = "failed"
             self._stats.documents_failed += 1
         else:
-            if polls_ok == 0:
-                self._fail(
-                    f"supermemory: document status could not be read for scenario "
-                    f"{self.scenario_id} (no successful poll before the stage deadline)"
-                )
-            self._stats.documents_unfinished_at_deadline += 1
+            outcome = "unfinished"
+            self._stats.documents_unfinished += 1
+        self._barrier_outcome = outcome
         return outcome
 
 
@@ -1797,9 +1812,7 @@ class SupermemoryBackend:
             "barrier_wait_s": round(s.barrier_wait_s, 3),
             "documents_done": s.documents_done,
             "documents_failed": s.documents_failed,
-            "documents_unfinished_at_deadline": s.documents_unfinished_at_deadline,
-            # Seconds from the stage's last Stop to ready (the last ready stage).
-            "ready_after_last_stop_s": self._last_ready_after_s,
+            "documents_unfinished": s.documents_unfinished,
             # The local server's memory model goes through the run's
             # metering proxy; settled per family by the telescope.
             "extraction_calls": s.extraction_calls,
@@ -1834,14 +1847,6 @@ class SupermemoryBackend:
             float(after.get("barrier_wait_s") or 0.0)
             - float(before.get("barrier_wait_s") or 0.0),
             3,
-        )
-        # The readiness time belongs to this stage only when its barrier made
-        # the document ready; otherwise the stage row carries no value.
-        stage_ready = int(after.get("documents_done") or 0) > int(
-            before.get("documents_done") or 0
-        )
-        row["ready_after_last_stop_s"] = (
-            after.get("ready_after_last_stop_s") if stage_ready else None
         )
         row["rounds_submitted"] = row["captures"]
         row["extraction_cost_usd"] = float(

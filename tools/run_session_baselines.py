@@ -1073,7 +1073,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "plugin config = installer defaults (recallMode=direct, captureEveryNTurns=0) plus the plugin README's local REST settings (baseUrl=local server, apiVersion=v5, key in SUPERMEMORY_CODEX_API_KEY) and projectContainerTag=memroi_sm_{run_token}_{scenario_id} (the plugin's documented override) so each scenario family is its own container",
                 "Stop (flush.js) fires once per answered Codex turn (the plugin's own 25 s POST, no retry inside the plugin); the plugin moves its cursor only on an accepted POST, so a delta it did not save is resent by the next Stop; at the end of a stage one extra Stop of the same turn is sent only when the last Stop left its delta unsaved (it stands in for the user's next Stop); an empty delta after the plugin's <private> filter is normal; the installer registers Stop async — the stage barrier waits either way",
                 "seed turns fire no UserPromptSubmit: recall only reads and its output would be discarded",
-                "stage barrier = the family's session document (GET /ns/{containerTag}/document/{session id}?include=memories): ready when status=done with at least one linked memory on two polls 30 s apart; the local server 0.0.9 reports no dreamingStatus, so none is awaited; the wait ends stage_deadline_s (1800 s) after the stage's last Stop: a document still queued or processing then is counted in documents_unfinished_at_deadline, a failed one in documents_failed; both are product results and the probe reads whatever memory exists; only an unreadable status is a harness error (ready_after_last_stop_s = seconds from the last Stop to ready)",
+                "stage barrier = a fixed window, not a readiness wait: Supermemory 0.0.9 exposes no completion signal for its memory agent (no dreamingStatus in the v5 GET; status=done precedes the memory agent), so each stage is probed a fixed stage_deadline_s (1800 s) after its last Stop, whatever the status says (barrier_timeout_s caps the window); every poll reads the family's session document (GET /ns/{containerTag}/document/{session id}?include=memories) and checks that the server process is alive; the status at the window's end is the stage's product result: documents_done (done), documents_failed (failed) or documents_unfinished (any other status), and the probe reads whatever memory exists; a dead server, an unreadable status or a document missing after a saved Stop is a harness error",
                 "UserPromptSubmit (recall.js) runs with a 75 s harness timeout, above the plugin's own 60 s self-hosted recall timeout, so its graceful 'recall unavailable' exit arrives first; the installer's hooks.json registration keeps its 60 s installer default",
                 "the recall block ends with a hint to call the plugin's search_memory MCP tool (formatRecall); the benchmark agent has no MCP tools, so that hint cannot be followed: the same general rule as for every MCP-backed hint in this harness",
                 "one shared server per arm serves all families in parallel with SUPERMEMORY_INGEST_CONCURRENCY=12 (vendor default 2) and SUPERMEMORY_EMBEDDING_RAM_LIMIT=2gb (vendor default 1gb): the vendor defaults are sized for one user while 12 independent families share this server, and a server per family does not fit the machine's RAM; the server's own startup log names SUPERMEMORY_EMBEDDING_RAM_LIMIT as the setting to change; the ingest slot timeout (SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS, 45 min), the embedding pool and the embedding model stay at vendor defaults",
@@ -4329,17 +4329,7 @@ def _aggregate_supermemory_stats(
         ),
         "documents_done": total("documents_done"),
         "documents_failed": total("documents_failed"),
-        "documents_unfinished_at_deadline": total(
-            "documents_unfinished_at_deadline"
-        ),
-        "ready_after_last_stop_max_s": max(
-            (
-                float(row["ready_after_last_stop_s"])
-                for row in arm_memory_stats
-                if row.get("ready_after_last_stop_s") is not None
-            ),
-            default=None,
-        ),
+        "documents_unfinished": total("documents_unfinished"),
         "extraction_calls": total("extraction_calls"),
         "extraction_prompt_tokens": total("extraction_prompt_tokens"),
         "extraction_completion_tokens": total("extraction_completion_tokens"),

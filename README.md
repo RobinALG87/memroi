@@ -106,10 +106,10 @@ External memory systems (live only; each has a sidecar template in
 - `supermemory` — Supermemory Local (`supermemory-server` 0.0.9, pinned
   by version and sha256) with the official `codex-supermemory` plugin
   (1.2.1, pinned hook digests) talking to it over local REST v5: the
-  plugin's own Stop hook saves each turn, the stage barrier waits until
-  the family's session document is processed and has linked memories
-  (at most 1800 s after the stage's last Stop; a document still in
-  progress then is counted, not failed), and each probe reads the
+  plugin's own Stop hook saves each turn, the stage window holds until
+  1800 s after the stage's last Stop and then reads the family's session
+  document (a document still processing then is counted as unfinished,
+  not failed; see the stage rules below), and each probe reads the
   plugin's SessionStart profile and UserPromptSubmit recall in a fresh
   session (`configs/supermemory.json`). The server's memory model is the
   run's model through the metering proxy, with `memory_reasoning_effort`;
@@ -373,20 +373,31 @@ plugin's own 25 s timeout and no retry inside the plugin. The plugin
 moves its cursor only when the server accepts the POST, so an unsaved
 delta is resent by the next Stop. At the end of a stage one extra Stop
 of the same turn is sent only when the last Stop left its delta unsaved;
-it stands in for the user's next Stop. An empty delta (everything was
-`<private>`) is normal. The probe's UserPromptSubmit has a 75 s harness
-timeout, above the plugin's own 60 s recall timeout. The recall block
-ends with a hint to call the plugin's `search_memory` MCP tool; the
+it stands in for the user's next Stop. A hook process that fails
+(non-zero exit, timeout, unreadable output) fails the family at once,
+whatever the cursor did. An empty delta (everything was `<private>`) is
+normal. Supermemory 0.0.9 exposes no completion signal for its memory
+agent (no `dreamingStatus` in the v5 GET; `status=done` precedes the
+memory agent), so each stage is probed a fixed `stage_deadline_s`
+(1800 s) after its last Stop: the window polls the session document
+every `poll_interval_s` and holds to its end (`barrier_timeout_s` caps
+it), whatever the status says. The probe's UserPromptSubmit has a 75 s
+harness timeout, above the plugin's own 60 s recall timeout. The recall
+block ends with a hint to call the plugin's `search_memory` MCP tool; the
 agent has no MCP tools, so that hint cannot be followed (the same rule
 as for every MCP-backed hint in this harness).
 
-Each stage row and the arm totals count `documents_done`,
-`documents_failed` and `documents_unfinished_at_deadline`, and the stage
-row carries `ready_after_last_stop_s` (seconds from the last Stop to
-readiness). A failed or unfinished document is a product result: the
-probe reads whatever memory exists. A family fails only on a harness
-error: a status that cannot be read, a failed hook, a lost server, or a
-POST that stays unsaved after the extra Stop.
+Each stage row and the arm totals count `documents_done` (status `done`
+at the window's end), `documents_failed` (`failed`) and
+`documents_unfinished` (any other status): one outcome per stage. The
+`capture_missing` counter counts every Stop whose delta was not
+delivered, including a delta that the next Stop recovered. A document's
+product result (done, failed or unfinished) is not an error: the probe
+reads whatever memory exists. A family fails at once on a harness error:
+a status that cannot be read (transport error, non-2xx answer, malformed
+body) or refused, a document missing after a saved Stop (404), a dead
+server process, or a failed hook process. A POST that stays unsaved after
+the extra Stop also fails the family.
 
 ## Hooks
 

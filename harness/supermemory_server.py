@@ -404,6 +404,13 @@ class SupermemoryLocalServer:
     def snapshot(self) -> dict[str, Any]:
         return self.proxy.snapshot() if self.proxy is not None else {}
 
+    def alive(self) -> bool:
+        """True while the server process runs; the stage barrier checks it per poll."""
+
+        if self.closed or self._process is None:
+            return False
+        return self._process.poll() is None
+
     def manifest(self) -> dict[str, Any]:
         return {
             "binary_version": self.config.server_version,

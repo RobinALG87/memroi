@@ -56,22 +56,27 @@
   missing or its sha256 differs. The probe injection does not include the
   `<available_skills>` list that Letta Code adds to the system prompt.
 
-- **Supermemory: stage barrier on linked memories; one Stop per turn; vendor
-  knobs for one shared server:** the barrier waited for Supermemory's
-  "dreaming" (`dreamingStatus`), which the pinned server 0.0.9 does not
-  report. It now waits for the family's session document to read `done` with
-  at least one linked memory on two polls 30 s apart, and for at most
-  `stage_deadline_s` (1800 s) after the stage's last Stop. A document still
-  queued or processing then, or one that failed, is a product result: it is
-  counted as `documents_unfinished_at_deadline` or `documents_failed`, and the
-  probe reads whatever memory exists. Only an unreadable status, a failed hook,
-  a lost server or a POST that stays unsaved after the extra Stop fails the
-  family. `ready_after_last_stop_s` gives the time from the last Stop to
-  readiness per stage. Each Codex turn fires one Stop (the plugin's 25 s POST,
-  no retry inside the plugin). The plugin moves its cursor only on an accepted
-  POST, so a missed delta is resent by the next Stop; at the end of a stage one
-  extra Stop of the same turn runs only when the last delta is still unsaved.
-  An empty delta (all `<private>`) is normal. `stop_attempts` is removed. The
+- **Supermemory: fixed stage window; one Stop per turn; vendor knobs for one
+  shared server:** Supermemory 0.0.9 exposes no completion signal for its
+  memory agent (no `dreamingStatus` in the v5 GET; `status=done` precedes the
+  memory agent), so each stage is probed a fixed `stage_deadline_s` (1800 s)
+  after its last Stop, whatever the status says. The barrier used to wait for
+  "dreaming" and for a ready document; both are gone. The window polls the
+  family's session document (`GET .../document/{id}?include=memories`) every
+  `poll_interval_s` and holds to its end; `barrier_timeout_s` caps it. The
+  status at the end is the stage's product result: `documents_done`,
+  `documents_failed` or `documents_unfinished` (any other status). The probe
+  reads whatever memory exists. Every poll checks that the server process is
+  alive; a dead process, an unreadable or refused status, a document missing
+  after a saved Stop (404) or a failed hook process fails the family at once.
+  Each Codex turn fires one Stop (the plugin's 25 s POST, no retry inside the
+  plugin). The plugin moves its cursor only on an accepted POST, so a missed
+  delta is resent by the next Stop; at the end of a stage one extra Stop of
+  the same turn runs only when the last delta is still unsaved, and a POST
+  that stays unsaved after it fails the family. `capture_missing` counts every
+  Stop whose delta was not delivered, including a delta the next Stop
+  recovered. An empty delta (all `<private>`) is normal. `stop_attempts` is
+  removed. The
   probe's UserPromptSubmit has a 75 s harness timeout
   (`user_prompt_hook_timeout_s`), above the plugin's own 60 s recall timeout.
   The recall block's hint to call the plugin's `search_memory` MCP tool is
@@ -85,10 +90,13 @@
   the embedding model keep their vendor defaults.
 
 - **Proxy: 502, 503 and 504 retried on the LLM leg of opted-in routes:**
-  routes with `retry_rate_limited` (cognee, honcho, hindsight, letta, reme,
-  supermemory, memobase and the runner's memory routes) retry an upstream
-  overload three times on fixed pauses of 2, 5 and 15 s, within the route
-  timeout. Retries are counted apart as `upstream_overload_retries` (metric:
+  routes with `retry_rate_limited` retry an upstream overload three times on
+  fixed pauses of 2, 5 and 15 s, within the route timeout. The flag is set on
+  the memory servers cognee, honcho, hindsight, letta, reme, supermemory and
+  memobase, and on the runner's memory routes of ledgermind-core, mem0,
+  graphiti and claude-mem. The runner's agent and judge calls do not set it:
+  their client already retries transient provider errors (commit 3130f97).
+  Retries are counted apart as `upstream_overload_retries` (metric:
   `extraction_upstream_overload_retries`), so a retry that succeeds is not a
   failure. A call that still fails is counted once, as before. Without the
   flag, 502 to 504 pass through unchanged.
