@@ -485,60 +485,90 @@ def test_real_plugin_against_fake_api(tmp_path):
         api.stop()
 
 
-def test_llm_timeout_must_match_the_provider_timeout():
+def test_proxy_hop_timeout_is_the_run_provider_timeout():
     raw = load_raw()
-    assert raw["llm"]["request_timeout_s"] == 300
+    assert "request_timeout_s" not in raw["llm"]
     run = {"run_base_url": RUN_BASE_URL, "run_model": RUN_MODEL}
-    resolved = hb.validate_honcho_config(raw, run_timeout_s=300.0, **run)
+    resolved = hb.validate_honcho_config(raw, run_timeout_s=300, **run)
     assert resolved.llm_request_timeout_s == 300.0
+    other = hb.validate_honcho_config(raw, run_timeout_s=180, **run)
+    assert other.llm_request_timeout_s == 180.0
+    # No run timeout gives no hop timeout; the server refuses to start then.
+    assert hb.validate_honcho_config(raw, **run).llm_request_timeout_s is None
+    with pytest.raises(SessionActionError, match="timeout_s must be > 0"):
+        hb.validate_honcho_config(raw, run_timeout_s=0, **run)
+    # The template has no timeout of its own any more.
+    raw["llm"]["request_timeout_s"] = 300
     with pytest.raises(SessionActionError, match="request_timeout_s"):
-        hb.validate_honcho_config(raw, run_timeout_s=180.0, **run)
-    raw["llm"].pop("request_timeout_s")
-    with pytest.raises(SessionActionError, match="request_timeout_s"):
-        hb.validate_honcho_config(raw, run_timeout_s=300.0, **run)
+        hb.validate_honcho_config(raw, run_timeout_s=300, **run)
 
 
-def test_embedding_gate_passes_on_a_fresh_measurement_with_no_due_work(tmp_path):
+def test_embedding_gate_passes_once_the_workspace_has_no_due_work(tmp_path):
     ticker = _Ticker()
     server = ObservedFakeServer()
-    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1000.0)
+    backend = _backend(tmp_path, server=server)
     backend._clock = ticker
     backend._sleep = ticker.sleep
-    server.metrics_script = [
-        # Measured before the wait began: not evidence of the present.
-        {"embeddings_pending": 9, "embeddings_pending_due": 0, "measured_at": 999.0},
-        # Rows in sync backoff count as pending, not as due: the gate passes.
-        {"embeddings_pending": 9, "embeddings_pending_due": 0, "measured_at": 1001.0},
-    ]
+    # Two live counts of the family's workspace: rows still due, then none.
+    # Rows in sync backoff are not due, so they never appear in this count.
+    server.embeddings_due_script = [2, 0]
     backend._wait_embeddings(deadline=3600.0)
-    assert server.metrics_calls == 2
+    assert server.embeddings_due_script == []
     stats = backend.stats()
     assert stats["embedding_wait_timeouts"] == 0
     assert stats["embedding_wait_s"] == round(ticker.now, 3) > 0
 
 
-def test_embedding_wait_past_the_deadline_fails_the_family(tmp_path):
+def test_embedding_wait_past_the_deadline_is_counted_not_failed(tmp_path):
     ticker = _Ticker()
     server = ObservedFakeServer()
-    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1000.0)
+    backend = _backend(tmp_path, server=server)
     backend._clock = ticker
     backend._sleep = ticker.sleep
-    server.metrics_pending_due = 4
-    with pytest.raises(MemoryBackendError, match="embedding work still due"):
-        backend._wait_embeddings(deadline=600.0)
+    server.embeddings_pending_due = 4
+    backend._wait_embeddings(deadline=600.0)  # no MemoryBackendError
     stats = backend.stats()
     assert stats["embedding_wait_timeouts"] == 1
     assert stats["embedding_wait_s"] >= 600.0
+    assert stats["error"] is None
 
 
-def test_llm_4xx_inside_the_family_window_fails_the_family(tmp_path):
+def test_silent_400_inside_the_family_window_fails_the_family(tmp_path):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
     backend._window_start_wall = 1000.0
-    server.llm_rejections = [(900.0, 400), (1100.0, 429), (1300.0, 400)]
-    with pytest.raises(MemoryBackendError, match="HTTP 429"):
+    server.llm_rejections = [(900.0, 400), (1100.0, 400)]
+    with pytest.raises(MemoryBackendError, match="HTTP 400") as raised:
         backend._check_family()
-    assert backend.stats()["llm_4xx"] == 1
+    assert "fails every family whose window covers it" in str(raised.value)
+    stats = backend.stats()
+    assert stats["llm_4xx"] == 1
+    assert stats["llm_4xx_silent"] == 1
+
+
+def test_non_silent_4xx_inside_the_window_is_counted_not_failed(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
+    backend._window_start_wall = 1000.0
+    # These raise inside the deriver; a family fails for them only through its
+    # own queue item (test_failed_queue_items_fail_the_family).
+    server.llm_rejections = [(1100.0, 429), (1150.0, 404)]
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["llm_4xx"] == 2
+    assert stats["llm_4xx_silent"] == 0
+    assert stats["error"] is None
+
+
+def test_a_400_the_route_refuses_itself_is_not_a_vendor_answer(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
+    backend._window_start_wall = 1000.0
+    server.llm_rejections = [(1100.0, 400, True)]
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["llm_4xx"] == 1
+    assert stats["llm_4xx_silent"] == 0
 
 
 def test_llm_4xx_outside_the_family_window_is_not_attributed(tmp_path):
@@ -548,6 +578,7 @@ def test_llm_4xx_outside_the_family_window_is_not_attributed(tmp_path):
     server.llm_rejections = [(900.0, 400), (1300.0, 400)]
     backend._check_family()
     assert backend.stats()["llm_4xx"] == 0
+    assert backend.stats()["llm_4xx_silent"] == 0
 
 
 def test_failed_queue_items_fail_the_family(tmp_path):
@@ -559,15 +590,22 @@ def test_failed_queue_items_fail_the_family(tmp_path):
     assert backend.stats()["deriver_failed_items"] == 2
 
 
-def test_family_without_explicit_conclusions_fails_only_after_captures(tmp_path):
+def test_family_without_explicit_conclusions_warns_and_is_not_failed(tmp_path, capsys):
     server = ObservedFakeServer()
     server.explicit_total = 0
     backend = _backend(tmp_path, server=server)
     backend._check_family()  # nothing captured, nothing to conclude
+    assert backend.stats()["conclusion_warning"] is None
     backend._stats.captures = 3
-    with pytest.raises(MemoryBackendError, match="no explicit conclusions"):
-        backend._check_family()
-    assert backend.stats()["families_without_conclusions"] == 1
+    backend._check_family()  # zero conclusions after captures: a warning only
+    stats = backend.stats()
+    assert stats["families_without_conclusions"] == 1
+    assert stats["explicit_conclusions"] == 0
+    assert "no explicit conclusions" in stats["conclusion_warning"]
+    assert stats["error"] is None
+    assert "WARNING honcho: no explicit conclusions" in capsys.readouterr().err
+    backend._check_family()  # the warning is printed once per family
+    assert capsys.readouterr().err == ""
 
 
 def test_unknown_conclusion_total_fails_closed(tmp_path, monkeypatch):
@@ -583,11 +621,15 @@ def test_dream_requests_stay_apart_from_confirmed_and_auto_dreams(tmp_path):
     backend = _backend(tmp_path, server=server)
     server.dreams_manual = 2
     server.dreams_auto = 3
+    server.dreams_failed = 1
     backend._check_family()
     stats = backend.stats()
     assert stats["dream_requests"] == 0
     assert stats["dreams_confirmed"] == 2
     assert stats["dreams_auto"] == 3
+    # A failed dream is counted, not failed: its queue item completed.
+    assert stats["dreams_failed"] == 1
+    assert stats["error"] is None
 
 
 def test_messages_short_of_the_plugin_split_fail_and_extra_ones_are_counted(tmp_path):

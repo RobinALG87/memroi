@@ -99,12 +99,13 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _final_llm_rejection(row: Mapping[str, Any]) -> int | None:
-    """The HTTP status of a provider-leg answer the container got as final 4xx.
+def _final_llm_rejection(row: Mapping[str, Any]) -> tuple[int, bool] | None:
+    """(status, local) of a provider-leg answer the container got as final 4xx.
 
     Route retries (429 and 502/503/504) are rows of their own, flagged as
     retries, and a call that succeeded after them is a 200 row. A local
-    rejection (wrong key, streamed body) is the route's own 401/400 answer.
+    rejection (wrong key, streamed body) is the route's own 401/400 answer,
+    never the provider's: ``local`` is True for it.
     """
 
     if row.get("kind") != "llm":
@@ -112,12 +113,12 @@ def _final_llm_rejection(row: Mapping[str, Any]) -> int | None:
     if row.get("rate_limited_retry") or row.get("upstream_overload_retry"):
         return None
     if row.get("rejected_auth"):
-        return 401
+        return 401, True
     if row.get("rejected_stream"):
-        return 400
+        return 400, True
     status = row.get("upstream_status")
     if isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 500:
-        return status
+        return status, False
     return None
 
 
@@ -198,7 +199,7 @@ class HonchoServer:
         self._ledger_path: Path | None = None
         self._ledger_offset = 0
         self._ledger_lock = threading.Lock()
-        self._ledger_llm_rejections: list[tuple[float, int]] = []
+        self._ledger_llm_rejections: list[tuple[float, int, bool]] = []
         self._ledger_embedding_rejections = 0
 
     # -- identity / urls ------------------------------------------------------
@@ -313,6 +314,11 @@ class HonchoServer:
     def start(self) -> None:
         if self._started:
             return
+        if self.config.llm_request_timeout_s is None:
+            raise SessionActionError(
+                "honcho server: the proxy hop needs the run provider's timeout_s; "
+                "without it no call has a bounded hop timeout"
+            )
         cfg = self.config
         llm_key = resolve_secret(cfg.llm_api_key_env, cfg.llm_api_key_token_file, "llm")
         embedding_key = resolve_secret(
@@ -330,9 +336,8 @@ class HonchoServer:
             rates=self._rates,
             ledger_path=ledger_path,
             limiter=self._limiter,
-            # The provider's own timeout (configs/honcho.json, checked
-            # against provider.json): a call the provider may finish is not
-            # cut at the hop.
+            # The run provider's timeout_s (validate_honcho_config): a call
+            # the provider may finish is not cut at the hop.
             request_timeout_s=cfg.llm_request_timeout_s,
             embedded=embedded,
             # Honcho picks encoding_format="float" itself for hosts it
@@ -670,34 +675,6 @@ class HonchoServer:
         status, _body = self._request_json("POST", path, body_obj=body_obj)
         return status in (200, 202, 204)
 
-    def deriver_metrics(self) -> dict[str, Any] | None:
-        """The server's deriver snapshot (``/deriver/metrics``; None until measured).
-
-        ``embeddings_pending`` counts message-embedding rows still pending
-        (including rows in sync backoff); ``embeddings_pending_due`` the ones
-        eligible for a sync now. ``measured_at`` is wall-clock seconds.
-        """
-
-        if self._api_port is None:
-            return None
-        try:
-            status, body = self._request_json("GET", "/deriver/metrics")
-        except Exception:
-            return None
-        if status != 200 or not isinstance(body, Mapping):
-            return None
-        out: dict[str, Any] = {}
-        for key in ("embeddings_pending", "embeddings_pending_due"):
-            value = body.get(key)
-            if not isinstance(value, int) or isinstance(value, bool):
-                return None
-            out[key] = int(value)
-        measured = body.get("measured_at")
-        if not isinstance(measured, (int, float)) or isinstance(measured, bool):
-            return None
-        out["measured_at"] = float(measured)
-        return out
-
     def workspace_db_counts(self, workspace: str) -> dict[str, int]:
         """Counts only the server's own Postgres can show (one SELECT).
 
@@ -706,12 +683,18 @@ class HonchoServer:
         ``messages``: stored, not deleted. ``dreams_manual`` and
         ``dreams_auto``: ``dream_runs`` rows by trigger reason (manual is the
         ``schedule_dream`` trigger; the other rows are the product's own).
+        ``dreams_failed``: ``dream_runs`` rows of any trigger with status
+        ``failed`` or ``interrupted`` (crud/dream_history.py:131 and 595).
+        ``embeddings_pending_due``: the workspace's ``message_embeddings`` rows
+        that are pending and backoff-eligible (reconciler/sync_vectors.py:43-54),
+        counted live.
         """
 
         name = str(workspace)
         if not _WORKSPACE_RE.fullmatch(name):
             raise SessionActionError(f"honcho server: unsafe workspace name {name!r}")
         literal = f"'{name}'"
+        # The backoff window is the reconciler's SYNC_BACKOFF (10 minutes).
         sql = (
             "SELECT"
             f" (SELECT count(*) FROM queue WHERE workspace_name = {literal}"
@@ -721,7 +704,13 @@ class HonchoServer:
             f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
             " AND trigger_reason = 'manual'),"
             f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
-            " AND trigger_reason IS DISTINCT FROM 'manual')"
+            " AND trigger_reason IS DISTINCT FROM 'manual'),"
+            f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
+            " AND status IN ('failed', 'interrupted')),"
+            " (SELECT count(*) FILTER (WHERE sync_state = 'pending'"
+            " AND (last_sync_at IS NULL"
+            " OR last_sync_at < now() - interval '10 minutes'))"
+            f" FROM message_embeddings WHERE workspace_name = {literal})"
         )
         code, stdout, stderr = self._docker(
             [
@@ -751,16 +740,20 @@ class HonchoServer:
                 f"{(stderr or stdout).strip()[:400]}"
             )
         fields = stdout.strip().split(",")
-        if len(fields) != 4 or not all(field.isdigit() for field in fields):
+        if len(fields) != 6 or not all(field.isdigit() for field in fields):
             raise SessionActionError(
                 f"honcho server: unreadable workspace counts {stdout.strip()[:200]!r}"
             )
-        failed, messages, manual, auto = (int(field) for field in fields)
+        failed, messages, manual, auto, dreams_failed, due = (
+            int(field) for field in fields
+        )
         return {
             "failed_items": failed,
             "messages": messages,
             "dreams_manual": manual,
             "dreams_auto": auto,
+            "dreams_failed": dreams_failed,
+            "embeddings_pending_due": due,
         }
 
     # -- provider-leg answers (proxy ledger) ---------------------------------------
@@ -779,7 +772,7 @@ class HonchoServer:
         cut = data.rfind(b"\n")
         if cut < 0:
             return
-        llm: list[tuple[float, int]] = []
+        llm: list[tuple[float, int, bool]] = []
         embedding = 0
         for raw in data[: cut + 1].splitlines():
             if not raw.strip():
@@ -794,26 +787,31 @@ class HonchoServer:
                 ) from exc
             if not isinstance(row, Mapping):
                 continue
-            status = _final_llm_rejection(row)
-            if status is not None:
-                llm.append((float(row.get("ts") or 0.0), status))
+            answer = _final_llm_rejection(row)
+            if answer is not None:
+                code, local = answer
+                llm.append((float(row.get("ts") or 0.0), code, local))
             elif _final_embedding_rejection(row) is not None:
                 embedding += 1
         self._ledger_offset += cut + 1
         self._ledger_llm_rejections.extend(llm)
         self._ledger_embedding_rejections += embedding
 
-    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
+    def llm_rejections_between(
+        self, start: float, end: float
+    ) -> list[tuple[float, int, bool]]:
         """Final LLM 4xx answers stamped by the ledger inside ``[start, end]``.
 
-        Wall-clock seconds, the same clock as the ledger's ``ts``.
+        Each is ``(ts, status, local)``; ``local`` marks the route's own
+        refusals (see ``_final_llm_rejection``). Wall-clock seconds, the same
+        clock as the ledger's ``ts``.
         """
 
         with self._ledger_lock:
             self._scan_ledger_locked()
             return [
-                (stamp, status)
-                for stamp, status in self._ledger_llm_rejections
+                (stamp, status, local)
+                for stamp, status, local in self._ledger_llm_rejections
                 if start <= stamp <= end
             ]
 

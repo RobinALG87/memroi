@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import re
 import threading
-import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,8 +30,6 @@ class FakeHonchoApi:
         self.queue: dict[str, dict[str, int]] = {}
         self.conclusions: dict[tuple[str, str], int] = {}
         self.dreams: list[dict[str, Any]] = []
-        # /deriver/metrics body; None answers 503 (no measurement yet).
-        self.deriver_metrics: dict[str, Any] | None = None
         self.fail_messages = False
         self._lock = threading.Lock()
         api = self
@@ -88,10 +85,6 @@ class FakeHonchoApi:
             return 200, {"status": "ok"}
         if bare == "/openapi.json":
             return 200, {"info": {"version": "3.8.0"}}
-        if bare == "/deriver/metrics":
-            if self.deriver_metrics is None:
-                return 503, {"detail": "No deriver measurement available yet"}
-            return 200, dict(self.deriver_metrics)
         if method == "POST" and bare == "/v3/workspaces":
             return 200, self._obj(body.get("id"))
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/(peers|sessions)", bare)
@@ -172,32 +165,41 @@ class FakeHonchoApi:
         }
 
 
+def _llm_row(row: tuple) -> tuple[float, int, bool]:
+    """``(ts, status)`` or ``(ts, status, local)`` as the server reports it."""
+
+    local = bool(row[2]) if len(row) > 2 else False
+    return float(row[0]), int(row[1]), local
+
+
 class ObservedFakeServer(FakeServer):
     """``FakeServer`` plus the server observations the family check reads.
 
     Defaults describe a healthy run: no provider 4xx rows, no failed queue
     items, every queued entry stored (``messages_by_workspace`` gives each
-    workspace's stored count), one explicit conclusion, no embedding work
-    due, and fresh deriver measurements. Tests change the attributes.
+    workspace's stored count), one explicit conclusion, and no embedding work
+    due in the family's workspace. Tests change the attributes.
     """
 
     def __init__(self) -> None:
         super().__init__()
-        self.llm_rejections: list[tuple[float, int]] = []
+        self.llm_rejections: list[tuple[float, int] | tuple[float, int, bool]] = []
         self.embedding_rejections = 0
-        self.metrics_script: list[dict[str, Any]] = []
-        self.metrics_pending = 0
-        self.metrics_pending_due = 0
-        self.metrics_measured_at: float | None = None
-        self.metrics_calls = 0
         self.failed_items = 0
         self.dreams_manual = 0
         self.dreams_auto = 0
+        self.dreams_failed = 0
+        self.embeddings_pending_due = 0
+        # Successive answers of the embedding count; the default once empty.
+        self.embeddings_due_script: list[int] = []
         self.messages_by_workspace: dict[str, Callable[[], int]] = {}
         self.explicit_total: int | None = 1
 
-    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
-        return [(at, status) for at, status in self.llm_rejections if start <= at <= end]
+    def llm_rejections_between(
+        self, start: float, end: float
+    ) -> list[tuple[float, int, bool]]:
+        rows = [_llm_row(row) for row in self.llm_rejections]
+        return [row for row in rows if start <= row[0] <= end]
 
     def llm_rejections_total(self) -> int:
         return len(self.llm_rejections)
@@ -205,24 +207,19 @@ class ObservedFakeServer(FakeServer):
     def embedding_rejections_total(self) -> int:
         return self.embedding_rejections
 
-    def deriver_metrics(self) -> dict[str, Any]:
-        self.metrics_calls += 1
-        if self.metrics_script:
-            return dict(self.metrics_script.pop(0))
-        measured = self.metrics_measured_at
-        return {
-            "embeddings_pending": self.metrics_pending,
-            "embeddings_pending_due": self.metrics_pending_due,
-            "measured_at": measured if measured is not None else time.time(),
-        }
-
     def workspace_db_counts(self, workspace: str) -> dict[str, int]:
         stored = self.messages_by_workspace.get(workspace)
+        if self.embeddings_due_script:
+            due = self.embeddings_due_script.pop(0)
+        else:
+            due = self.embeddings_pending_due
         return {
             "failed_items": self.failed_items,
             "messages": int(stored()) if stored is not None else 0,
             "dreams_manual": self.dreams_manual,
             "dreams_auto": self.dreams_auto,
+            "dreams_failed": self.dreams_failed,
+            "embeddings_pending_due": due,
         }
 
     def explicit_conclusion_total(self, workspace: str) -> int | None:

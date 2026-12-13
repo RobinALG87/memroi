@@ -78,10 +78,20 @@ def secrets(monkeypatch):
     monkeypatch.setenv("LEDGERMIND_INFERENCE_TOKEN", "emb-test-key")
 
 
-def _server(tmp_path, *, docker=None, embed_url="http://127.0.0.1:9/v1", effort="minimal"):
+def _server(
+    tmp_path,
+    *,
+    docker=None,
+    embed_url="http://127.0.0.1:9/v1",
+    effort="minimal",
+    timeout_s=300.0,
+):
+    # timeout_s is the run provider's timeout_s (the proxy hop); resolved_shipped
+    # has none of its own.
     resolved = dataclasses.replace(
         resolved_shipped(),
         embedding_upstream_base_url=embed_url,
+        llm_request_timeout_s=timeout_s,
         limits=dataclasses.replace(resolved_shipped().limits, startup_timeout_s=5),
     )
     return hs.HonchoServer(
@@ -332,6 +342,12 @@ def test_proxy_hop_waits_for_the_provider_timeout(tmp_path, monkeypatch, secrets
     assert not hasattr(hs, "HONCHO_PROXY_REQUEST_TIMEOUT_S")
 
 
+def test_start_refuses_a_run_without_a_provider_timeout(tmp_path):
+    server = _server(tmp_path, timeout_s=None)
+    with pytest.raises(SessionActionError, match="timeout_s"):
+        server.start()
+
+
 def test_ledger_counts_only_final_provider_rejections(tmp_path):
     server = _server(tmp_path)
     ledger = tmp_path / "ledger.jsonl"
@@ -349,7 +365,12 @@ def test_ledger_counts_only_final_provider_rejections(tmp_path):
     ]
     ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     assert server.llm_rejections_total() == 4
-    assert server.llm_rejections_between(101.5, 104.5) == [(102.0, 400), (104.0, 401)]
+    # (ts, status, local): the route's own refusals are local, the provider's are not.
+    assert server.llm_rejections_between(101.5, 104.5) == [
+        (102.0, 400, False),
+        (104.0, 401, True),
+    ]
+    assert server.llm_rejections_between(104.5, 105.5) == [(105.0, 400, True)]
     assert server.embedding_rejections_total() == 1
     # A row still being written is read only once its newline arrives.
     with ledger.open("a", encoding="utf-8") as handle:
@@ -358,7 +379,7 @@ def test_ledger_counts_only_final_provider_rejections(tmp_path):
     with ledger.open("a", encoding="utf-8") as handle:
         handle.write("\n")
     assert server.llm_rejections_total() == 5
-    assert server.llm_rejections_between(109.0, 109.0) == [(109.0, 404)]
+    assert server.llm_rejections_between(109.0, 109.0) == [(109.0, 404, False)]
 
 
 def test_unreadable_ledger_row_is_a_failure_not_a_skip(tmp_path):
@@ -374,37 +395,8 @@ def test_unreadable_ledger_row_is_a_failure_not_a_skip(tmp_path):
         server.llm_rejections_total()
 
 
-def test_deriver_metrics_reads_the_snapshot_or_none(tmp_path, monkeypatch):
-    api = FakeHonchoApi().start()
-    monkeypatch.setattr(hs, "_free_port", lambda: api.port)
-    server = _server(tmp_path)
-    server._api_port = api.port
-    try:
-        # 503 until the server's first measurement.
-        assert server.deriver_metrics() is None
-        api.deriver_metrics = {
-            "embeddings_pending": 7,
-            "embeddings_pending_due": 0,
-            "measured_at": 1_765_400_000.5,
-        }
-        assert server.deriver_metrics() == {
-            "embeddings_pending": 7,
-            "embeddings_pending_due": 0,
-            "measured_at": 1_765_400_000.5,
-        }
-        api.deriver_metrics = {
-            "embeddings_pending": "7",
-            "embeddings_pending_due": 0,
-            "measured_at": 1.0,
-        }
-        assert server.deriver_metrics() is None
-    finally:
-        server._api_port = None
-        api.stop()
-
-
 def test_workspace_counts_are_one_select_against_our_database(tmp_path):
-    docker = FakePsql("1,4,2,0\n")
+    docker = FakePsql("1,4,2,0,1,3\n")
     server = _server(tmp_path, docker=docker)
     counts = server.workspace_db_counts("memroi-hon-tok1-K1")
     assert counts == {
@@ -412,18 +404,25 @@ def test_workspace_counts_are_one_select_against_our_database(tmp_path):
         "messages": 4,
         "dreams_manual": 2,
         "dreams_auto": 0,
+        "dreams_failed": 1,
+        "embeddings_pending_due": 3,
     }
     argv = docker.calls[-1]
     assert argv[:4] == ["docker", "exec", server._name("db"), "psql"]
     sql = argv[-1]
     assert sql.startswith("SELECT")
     assert "memroi-hon-tok1-K1" in sql
+    # The embedding count is the workspace's own rows, backoff-eligible only.
+    assert "FROM message_embeddings WHERE workspace_name = 'memroi-hon-tok1-K1'" in sql
+    assert "sync_state = 'pending'" in sql
+    assert "interval '10 minutes'" in sql
+    assert "'failed', 'interrupted'" in sql
     for keyword in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE"):
         assert keyword not in sql
 
 
 def test_workspace_counts_refuse_unsafe_names_and_odd_output(tmp_path):
-    server = _server(tmp_path, docker=FakePsql("1,4,2\n"))
+    server = _server(tmp_path, docker=FakePsql("1,4,2,0,0\n"))
     with pytest.raises(SessionActionError, match="unsafe workspace"):
         server.workspace_db_counts("x'; DROP TABLE queue; --")
     with pytest.raises(SessionActionError, match="unreadable workspace counts"):

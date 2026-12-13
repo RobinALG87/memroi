@@ -116,10 +116,13 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["extraction_calls"] > 0
     assert extraction["mcp_tool_calls"] == 0
     assert extraction["llm_4xx"] == 0
+    assert extraction["llm_4xx_silent"] == 0
     assert extraction["embedding_4xx"] == 0
     assert extraction["extraction_length_truncated"] == 0
     assert extraction["deriver_failed_items"] == 0
+    assert extraction["explicit_conclusions"] > 0
     assert extraction["families_without_conclusions"] == 0
+    assert extraction["conclusion_warning"] is None
     assert extraction["embedding_wait_timeouts"] == 0
     assert extraction["embedding_wait_s"] >= 0
     assert extraction["messages_expected"] > 0
@@ -128,6 +131,7 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["dream_requests"] >= 0
     assert extraction["dreams_confirmed"] == 0
     assert extraction["dreams_auto"] == 0
+    assert extraction["dreams_failed"] == 0
     assert extraction["hooks_over_vendor_timeout"] == 0
 
     # Every probe read went through a recall-only fork home.
@@ -144,7 +148,8 @@ def test_runner_reports_provider_4xx_per_arm_and_fails_only_covering_families(tm
     def server_factory(resolved, **kw):
         server = FakeRunServer(resolved, **kw)
         # Stamped before any family's window opened: counted for the arm,
-        # attributed to no family, so the families still pass.
+        # attributed to no family, so the families still pass even though the
+        # 400 is the silent kind.
         server.llm_rejections = [(1.0, 400)]
         server.embedding_rejections = 2
         return server
@@ -155,5 +160,6 @@ def test_runner_reports_provider_4xx_per_arm_and_fails_only_covering_families(tm
     metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
     extraction = metrics["memory_extraction"]
     assert extraction["llm_4xx"] == 1
+    assert extraction["llm_4xx_silent"] == 1
     assert extraction["embedding_4xx"] == 2
     assert extraction["deriver_failed_items"] == 0

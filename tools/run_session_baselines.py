@@ -150,6 +150,7 @@ from harness.honcho_backend import (  # noqa: E402
     HONCHO_INGEST_FORMAT,
     HONCHO_RENDER_DEVIATION,
     HonchoBackend,
+    is_silent_llm_rejection,
     validate_honcho_config,
 )
 from harness.honcho_server import HonchoServer  # noqa: E402
@@ -4130,10 +4131,20 @@ def _stamp_honcho_route_rejections(
     """
 
     llm_total = getattr(server, "llm_rejections_total", None)
+    llm_between = getattr(server, "llm_rejections_between", None)
     embedding_total = getattr(server, "embedding_rejections_total", None)
-    if not callable(llm_total) or not callable(embedding_total):
+    if not (callable(llm_total) and callable(llm_between) and callable(embedding_total)):
         return
-    counts = {"llm_4xx": int(llm_total()), "embedding_4xx": int(embedding_total())}
+    silent = sum(
+        1
+        for _at, status, local in llm_between(float("-inf"), float("inf"))
+        if is_silent_llm_rejection(status, local)
+    )
+    counts = {
+        "llm_4xx": int(llm_total()),
+        "llm_4xx_silent": silent,
+        "embedding_4xx": int(embedding_total()),
+    }
     for _trace, _calls, row in results.values():
         if isinstance(row, dict):
             for name, value in counts.items():
@@ -4161,6 +4172,15 @@ def _aggregate_honcho_stats(
     def total_cost(key: str) -> float:
         return sum(float(row.get(key) or 0.0) for row in arm_memory_stats)
 
+    families_without = total("families_without_conclusions")
+    conclusion_warning = (
+        f"WARNING: {families_without} famil"
+        f"{'y' if families_without == 1 else 'ies'} without explicit conclusions "
+        "(families_without_conclusions); counted, not failed"
+        if families_without
+        else None
+    )
+
     return {
         "captures": total("captures"),
         "capture_missing": total("capture_missing"),
@@ -4178,17 +4198,21 @@ def _aggregate_honcho_stats(
         "dream_requests": total("dream_requests"),
         "dreams_confirmed": total("dreams_confirmed"),
         "dreams_auto": total("dreams_auto"),
+        "dreams_failed": total("dreams_failed"),
         "barrier_wait_s": round(total_cost("barrier_wait_s"), 3),
         "embedding_wait_s": round(total_cost("embedding_wait_s"), 3),
         "embedding_wait_timeouts": total("embedding_wait_timeouts"),
         "deriver_failed_items": total("deriver_failed_items"),
-        "families_without_conclusions": total("families_without_conclusions"),
+        "explicit_conclusions": total("explicit_conclusions"),
+        "families_without_conclusions": families_without,
+        "conclusion_warning": conclusion_warning,
         "hooks_over_vendor_timeout": total("hooks_over_vendor_timeout"),
         "messages_on_server": total("messages_on_server"),
         "messages_expected": total("messages_expected"),
         "duplicate_messages": total("duplicate_messages"),
         # Arm-wide route counts (one proxy), stamped on every row.
         "llm_4xx": _honcho_route_count(arm_memory_stats, "llm_4xx"),
+        "llm_4xx_silent": _honcho_route_count(arm_memory_stats, "llm_4xx_silent"),
         "embedding_4xx": _honcho_route_count(arm_memory_stats, "embedding_4xx"),
         # Deriver answers cut at max_tokens (finish_reason "length"): counted,
         # not a failure (see the metering route's finish_reason ledger field).
