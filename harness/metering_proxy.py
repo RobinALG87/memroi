@@ -58,6 +58,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -95,6 +96,178 @@ def _usage_int(usage: Mapping[str, Any], *names: str) -> int:
         if isinstance(value, (int, float)):
             return int(value)
     return 0
+
+
+# -- Byte-preserving prompt_cache_key insertion -----------------------------
+# The gateway cache-key injection must change the forwarded body ONLY by
+# the added/replaced ``prompt_cache_key`` field: re-serializing the parsed
+# body would rewrite number formatting, unicode escapes and whitespace of
+# every other field the memory product sent. These helpers scan the raw
+# JSON text instead (on bytes, so UTF-8 content passes through untouched)
+# and splice the new field into the top-level object in place, leaving
+# every other byte exactly as sent. Anything the scanner cannot prove is
+# a plain top-level object yields ``None`` and the body is forwarded
+# unchanged -- safety over coverage.
+_JSON_WS_BYTES = (0x20, 0x09, 0x0A, 0x0D)  # space, tab, LF, CR
+
+
+def _skip_json_ws(raw: bytes, pos: int) -> int:
+    while pos < len(raw) and raw[pos] in _JSON_WS_BYTES:
+        pos += 1
+    return pos
+
+
+def _scan_json_string_end(raw: bytes, pos: int) -> int | None:
+    """Index just past the closing quote of the string at ``pos``."""
+
+    i = pos + 1
+    while i < len(raw):
+        byte = raw[i]
+        if byte == 0x5C:  # backslash escape: skip the escaped byte too
+            i += 2
+            continue
+        if byte == 0x22:  # "
+            return i + 1
+        i += 1
+    return None
+
+
+def _scan_json_value_end(raw: bytes, pos: int) -> int | None:
+    """Exclusive end index of the JSON value starting at ``pos``."""
+
+    if pos >= len(raw):
+        return None
+    byte = raw[pos]
+    if byte == 0x22:
+        return _scan_json_string_end(raw, pos)
+    if byte in (0x7B, 0x5B):  # { or [
+        depth = 0
+        i = pos
+        while i < len(raw):
+            current = raw[i]
+            if current == 0x22:
+                end = _scan_json_string_end(raw, i)
+                if end is None:
+                    return None
+                i = end
+                continue
+            if current in (0x7B, 0x5B):
+                depth += 1
+            elif current in (0x7D, 0x5D):
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        return None
+    # Number / true / false / null: runs to the next structural delimiter.
+    i = pos
+    while i < len(raw) and raw[i] not in (0x2C, 0x7D, *_JSON_WS_BYTES):
+        i += 1
+    return i if i > pos else None
+
+
+def _top_level_object_scan(
+    raw: bytes,
+) -> tuple[int, bool, tuple[int, int] | None] | None:
+    """Scan a top-level JSON object in ``raw``.
+
+    Returns ``(insert_pos, is_empty, key_value_span)``: ``insert_pos`` is
+    the index just after the opening brace, ``is_empty`` whether the
+    object has no members, and ``key_value_span`` the ``(start, end)``
+    byte span of the LAST top-level ``prompt_cache_key`` value (keys are
+    compared decoded, so an escaped ``"prompt\\u005fcache_key"`` token
+    still matches; the span is ``None`` when the key is absent). The
+    object must be COMPLETE: a closing ``}`` at top level, after which
+    only trailing whitespace may follow to EOF. Returns ``None`` when
+    ``raw`` is not a scannable complete top-level object (truncated
+    text, trailing garbage, ...).
+    """
+
+    pos = _skip_json_ws(raw, 0)
+    if pos >= len(raw) or raw[pos] != 0x7B:  # {
+        return None
+    brace_pos = pos
+    pos = _skip_json_ws(raw, pos + 1)
+    if pos < len(raw) and raw[pos] == 0x7D:  # }
+        if _skip_json_ws(raw, pos + 1) != len(raw):
+            return None
+        return (brace_pos + 1, True, None)
+    span: tuple[int, int] | None = None
+    while pos < len(raw):
+        if raw[pos] != 0x22:
+            return None
+        key_end = _scan_json_string_end(raw, pos)
+        if key_end is None:
+            return None
+        try:
+            decoded_key = json.loads(raw[pos:key_end])
+        except ValueError:
+            return None
+        pos = _skip_json_ws(raw, key_end)
+        if pos >= len(raw) or raw[pos] != 0x3A:  # :
+            return None
+        pos = _skip_json_ws(raw, pos + 1)
+        value_end = _scan_json_value_end(raw, pos)
+        if value_end is None:
+            return None
+        if decoded_key == "prompt_cache_key":
+            span = (pos, value_end)
+        pos = _skip_json_ws(raw, value_end)
+        if pos < len(raw) and raw[pos] == 0x2C:  # ,
+            pos = _skip_json_ws(raw, pos + 1)
+            continue
+        if pos < len(raw) and raw[pos] == 0x7D:  # }
+            if _skip_json_ws(raw, pos + 1) != len(raw):
+                return None
+            break
+        return None
+    else:
+        # The loop ended by running out of text (truncated body: ``{``
+        # alone, or a trailing comma with no closing brace), never by
+        # the closing-brace break above.
+        return None
+    return (brace_pos + 1, False, span)
+
+
+def _inject_prompt_cache_key(raw: bytes, cache_key: str) -> bytes | None:
+    """Splice ``cache_key`` into the top-level object in ``raw`` in place.
+
+    When a top-level ``prompt_cache_key`` member exists only its value
+    span is replaced; otherwise the field is inserted right after the
+    opening brace. Every other byte of ``raw`` is preserved verbatim.
+    Returns ``None`` (forward unchanged) when the text is not a
+    scannable complete top-level object.
+    """
+
+    scanned = _top_level_object_scan(raw)
+    if scanned is None:
+        return None
+    insert_pos, is_empty, span = scanned
+    encoded_key = json.dumps(cache_key).encode("utf-8")
+    if span is not None:
+        start, end = span
+        return raw[:start] + encoded_key + raw[end:]
+    field = b'"prompt_cache_key":' + encoded_key
+    if is_empty:
+        return raw[:insert_pos] + field + raw[insert_pos:]
+    return raw[:insert_pos] + field + b"," + raw[insert_pos:]
+
+
+def _ledger_safe_cache_key(value: str) -> str:
+    """Ledger-only copy of a prompt cache key: UTF-8-safe, truncated.
+
+    A client-supplied key can carry lone surrogates (``"bad\\ud800key"``
+    in JSON text parses to a str Python cannot encode as UTF-8); the
+    ledger writer dumps with ``ensure_ascii=False`` into a UTF-8 file
+    and would raise ``UnicodeEncodeError`` AFTER a 200 upstream answer,
+    killing the client response. Backslash-replacing unencodable code
+    points keeps the value auditable and the write infallible. The
+    wire value is never touched -- this sanitizes only the copy that
+    lands in ledger rows, truncated like ``tool_choice_original``.
+    """
+
+    safe = value.encode("utf-8", "backslashreplace").decode("utf-8")
+    return safe[:512]
 
 
 # Chat request keys that cap the reply length (``max_tokens`` first).
@@ -320,6 +493,10 @@ class MeteringProxy:
         self._retry_rate_limited = bool(retry_rate_limited)
         self._sleep = sleep
         self._route_name: str | None = None
+        # Base of this run's gateway prompt-cache keys, pushed in by
+        # GatewayProxy.register_route (None for a standalone proxy with
+        # its own listener: no gateway, no cache-key injection).
+        self._gateway_cache_key_base: str | None = None
         self._gateway_container_base_url: str | None = None
         self._gateway_host_base_url: str | None = None
         self._lock = threading.Lock()
@@ -649,12 +826,20 @@ class MeteringProxy:
             return
         length = int(handler.headers.get("Content-Length") or 0)
         raw = handler.rfile.read(length) if length > 0 else b""
-        try:
-            request_body: dict[str, Any] = json.loads(raw) if raw else {}
-        except (ValueError, UnicodeDecodeError):
-            request_body = {}
-        if not isinstance(request_body, dict):
-            request_body = {}
+        # Whether the raw body really parsed as a JSON object. Scoped
+        # patches below may re-serialize it, but the cache-key injection
+        # (and only it) is gated on this: a non-JSON, non-object or empty
+        # body is forwarded byte-for-byte, never "repaired" into one.
+        request_body_is_json_object = False
+        request_body: dict[str, Any] = {}
+        if raw:
+            try:
+                parsed_body = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                parsed_body = None
+            if isinstance(parsed_body, dict):
+                request_body = parsed_body
+                request_body_is_json_object = True
 
         auth = handler.headers.get("Authorization") or ""
         presented_key = auth[len("Bearer ") :] if auth.startswith("Bearer ") else ""
@@ -807,6 +992,50 @@ class MeteringProxy:
                 ).encode("utf-8")
                 max_tokens_floor_applied = True
 
+        # Gateway prompt-cache key (LLM leg, gateway-registered routes
+        # only): memory products send no prompt_cache_key, so the
+        # provider's content-addressed prefix cache hits their
+        # extraction/dream prompts across runs (measured live: a fresh
+        # mem0 run's first extraction call came back ~99% cached). A
+        # route behind GatewayProxy carries that gateway instance's
+        # per-run base (minted in GatewayProxy.__init__, one instance per
+        # runner invocation), so every call of this run shares one
+        # per-run unique key per route. Whether a fresh key actually
+        # isolates runs on this provider is NOT guaranteed here (repo
+        # history: a fresh v5 mem0 run key still drew 2420/2431 cached
+        # tokens): provider prefix-cache behaviour is measured live
+        # separately — see run_summary warm detection. An existing
+        # STRING key (the agent leg's per-task key)
+        # is never overwritten; only an absent / null / false value is
+        # replaced. The splice is byte-preserving (see
+        # _inject_prompt_cache_key): the forwarded body differs from
+        # the client's by this field alone, whatever the scoped patches
+        # above already did to it. Applied once, here, before the retry
+        # loop: ``raw`` is reused by every attempt, so absorbed-429 /
+        # overload retries of one logical request carry the same key.
+        # Non-JSON bodies and standalone (non-gateway) proxies are
+        # forwarded exactly as sent.
+        prompt_cache_key_used: str | None = None
+        if kind == "llm" and request_body_is_json_object:
+            existing_cache_key = request_body.get("prompt_cache_key")
+            if isinstance(existing_cache_key, str):
+                prompt_cache_key_used = _ledger_safe_cache_key(existing_cache_key)
+            elif self._gateway_cache_key_base is not None and (
+                "prompt_cache_key" not in request_body
+                or existing_cache_key is None
+                or existing_cache_key is False
+            ):
+                route_label = self._route_name or "route"
+                candidate = f"memroi-gw-{self._gateway_cache_key_base}-{route_label}"
+                injected_raw = _inject_prompt_cache_key(raw, candidate)
+                if injected_raw is not None:
+                    raw = injected_raw
+                    request_body = {
+                        **request_body,
+                        "prompt_cache_key": candidate,
+                    }
+                    prompt_cache_key_used = _ledger_safe_cache_key(candidate)
+
         # Real deadline for retrying routes: every attempt — the first
         # included — must finish within this route's own request
         # timeout counted from the first attempt. Non-retry routes and
@@ -871,8 +1100,12 @@ class MeteringProxy:
                 "retry_delay_s": round(delay, 3),
             }
             pending_retry_row[
-                "upstream_overload_retry" if pending_is_overload else "rate_limited_retry"
+                "upstream_overload_retry"
+                if pending_is_overload
+                else "rate_limited_retry"
             ] = True
+            if prompt_cache_key_used is not None:
+                pending_retry_row["prompt_cache_key"] = prompt_cache_key_used
             last_status, last_content_type, last_response_body = (
                 status,
                 content_type,
@@ -909,6 +1142,8 @@ class MeteringProxy:
             row["upstream_overload_retries"] = overload_forwarded
         if encoding_format_rewritten:
             row["encoding_format_rewritten"] = True
+        if prompt_cache_key_used is not None:
+            row["prompt_cache_key"] = prompt_cache_key_used
         if kind == "llm" and self._reasoning_effort is not None:
             row["reasoning_effort"] = self._reasoning_effort
             row["reasoning_effort_original"] = reasoning_effort_original
@@ -999,10 +1234,22 @@ class GatewayProxy:
     are never forwarded. All routes share the one run-wide token
     bucket object they were constructed with; per-route ledgers and
     snapshots stay separate (route-tagged rows).
+
+    The gateway also owns the run's prompt-cache-key base: routes
+    registered here stamp key-less LLM bodies with
+    ``memroi-gw-<base>-<route>`` (see ``MeteringProxy._handle``).
     """
 
     def __init__(self, routes: Mapping[str, MeteringProxy] | None = None) -> None:
         self._routes: dict[str, MeteringProxy] = {}
+        # One cache-key base per gateway instance (= one runner
+        # invocation: run() builds a fresh GatewayProxy per run). Every
+        # route proxy registered here receives it and stamps LLM bodies
+        # that carry no string prompt_cache_key of their own with
+        # ``memroi-gw-<base>-<route>`` -- stable within the run, unique
+        # across runs (provider cache isolation is not guaranteed;
+        # see MeteringProxy._handle).
+        self._cache_key_base = uuid.uuid4().hex[:12]
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -1033,6 +1280,7 @@ class GatewayProxy:
             )
         proxy._embedded = True
         proxy._route_name = name
+        proxy._gateway_cache_key_base = self._cache_key_base
         proxy.ledger_path.parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             self._routes[name] = proxy
