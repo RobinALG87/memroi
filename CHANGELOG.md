@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **claude-mem observer output cap 16384 (was the product default 4096):** a
+  reply cut at the cap keeps only its complete blocks and loses the unfinished
+  tail; claude-mem's own log advises raising
+  `CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS` when it repeats. The cap is
+  `llm.max_output_tokens` in `configs/claude_mem.json` (16384, the ceiling
+  LedgerMind's memory route uses). It reaches the worker as
+  `CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS`, which overrides the settings file.
+  The manifest declares it; the docs give the vendor line references.
+
 - **ReMe Auto Dream runs in each stage that writes a day:** the harness
   dreamed each transcript day once for the whole family run. A probe that cuts
   a day in two left the later stage's notes for that day out of its dream.

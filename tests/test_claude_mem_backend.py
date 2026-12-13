@@ -1295,6 +1295,7 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
         "/api/health",
         "barrier_timeout_s",
         "egress ledger",
+        "CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS=16384",
     ):
         assert phrase in declared
     # Active memory only: the probe agent is offered the task's own

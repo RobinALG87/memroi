@@ -7425,6 +7425,10 @@ def _load_claude_mem_overlay(
             "and its own non-streaming fallback is used",
             "auto-update off (CLAUDE_MEM_AUTO_UPDATE=false, product default "
             "true): the pinned version does not change during a run",
+            "observer output cap CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS=16384 "
+            "(llm.max_output_tokens; claude-mem's product default is 4096): a "
+            "reply cut at the cap loses its unfinished tail, and LedgerMind's "
+            "memory route uses the same ceiling",
             "replay paced to the observer: before each PostToolUse and Stop hook "
             "the adapter waits until queueDepth in /api/processing-status is at "
             "most observer_backlog_max (see the pacing block), as a live session's "
