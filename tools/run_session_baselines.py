@@ -184,6 +184,7 @@ from harness.graphiti_backend import (  # noqa: E402
     GraphitiBackend,
     make_live_client_factory,
     resolve_graphiti_secrets,
+    unattributed_edge_timestamp_failures,
     validate_graphiti_config,
 )
 from harness.supermemory_server import SupermemoryLocalServer  # noqa: E402
@@ -6921,8 +6922,42 @@ def _load_graphiti_overlay(
             "communities: not built (MCP add_memory default update_communities=false; "
             "the server's search tools never read communities)",
             "embeddings via the family metering route to the local Nemotron "
-            "(openai_compatible, 2048d); proxy normalizes encoding_format to float",
+            "(openai_compatible, embedding.dimensions 2048); proxy normalizes "
+            "encoding_format to float. Start check: one embedding request per "
+            "family through the arm's own client; the raw vector width must equal "
+            "embedding.dimensions before any ingest, or the run stops (graphiti-core "
+            "would keep the first embedding.dimensions values of a wider vector "
+            "without an error; the server's shipped default is 1536). Its call and "
+            "cost settle into the family's cumulative stats and the budget guard "
+            "before the first stage baseline, so the per-stage rows and the arm "
+            "totals do not include it",
             "one FalkorDB graph per family (Graphiti FalkorDB group_id = graph)",
+            "sampling and output limits are graphiti-core's values, declared as "
+            "shipped: temperature null (server schema default, sent as JSON null; "
+            "the provider accepts it, live probe 2026-12-13); max_tokens: edge "
+            "extraction 16384 (hard-coded in graphiti-core), node deduplication "
+            "min(client max_tokens, 16384) = 4096 (the server default "
+            "llm.max_tokens); the provider accepts both values (live probe "
+            "2026-12-13)",
+            "retries are graphiti-core's, not the benchmark's: tenacity, 4 attempts, "
+            "on RateLimitError, EmptyResponseError, JSONDecodeError and httpx 5xx "
+            "errors (is_server_or_retry_error); other errors fail at once; the "
+            "OpenAI SDK's own retries apply below that",
+            "ingest is synchronous: each add_episode is awaited before the next "
+            "episode and before ingest returns (the stage barrier). The server "
+            "answers add_memory once the episode is queued, and its worker logs a "
+            "failed episode and moves on; here a failed episode fails the family, "
+            "so no ingest failure is only a log line",
+            "edge timestamps: graphiti-core catches a failed per-edge timestamp "
+            "extraction (warning 'Failed to extract timestamps for edge %s', "
+            "edge_operations.py) and keeps the edge without valid_at/invalid_at. "
+            "The warning is counted per family as edge_timestamp_failures (a "
+            "data-quality counter; the run goes on). Warnings with no family in "
+            "context are counted as edge_timestamp_failures_unattributed (expected 0)",
+            "memory_injection_budget_tokens in the overlay does not apply to graphiti: "
+            "the arm gets budget_tokens=None under the owner rule for memory arms "
+            "(MEMORY_ARM_INJECTION_BUDGET, 2026-12-11); the field stays in the "
+            "overlay as the shared template's",
         ],
     }
 
@@ -6981,6 +7016,7 @@ def _aggregate_graphiti_stats(
     arm_memory_stats: list[dict[str, Any]],
 ) -> dict[str, Any]:
     resolved = config["_graphiti_config"]
+    continuous = (config.get("graphiti") or {}).get("continuous") or {}
 
     def total(key: str) -> int:
         return sum(int(row.get(key) or 0) for row in arm_memory_stats)
@@ -7006,6 +7042,10 @@ def _aggregate_graphiti_stats(
         "logical_reference_times": total("logical_reference_times"),
         "nodes_written": total("nodes_written"),
         "edges_written": total("edges_written"),
+        "edge_timestamp_failures": total("edge_timestamp_failures"),
+        "edge_timestamp_failures_unattributed": int(
+            continuous.get("edge_timestamp_failures_unattributed") or 0
+        ),
         "community_builds": total("community_builds"),
         "search_calls": total("search_calls"),
         "extraction_calls": total("extraction_calls"),
@@ -7070,6 +7110,7 @@ def _run_graphiti_family_parallel(
     test_factory = config.get("_graphiti_client_factory")
     test_meter_factory = config.get("_graphiti_meter_factory")
     secrets: tuple[str, str] | None = None
+    unattributed_start = unattributed_edge_timestamp_failures()
 
     thread_state = threading.local()
     created_providers: list[Any] = []
@@ -7304,6 +7345,13 @@ def _run_graphiti_family_parallel(
                     close()
                 except Exception:
                     pass
+    # Edge-timestamp warnings with no family in context: arm-level delta.
+    graphiti_block = config.get("graphiti")
+    if isinstance(graphiti_block, dict):
+        continuous = graphiti_block.setdefault("continuous", {})
+        continuous["edge_timestamp_failures_unattributed"] = (
+            unattributed_edge_timestamp_failures() - unattributed_start
+        )
     return _assemble_and_write_arm_bundle(
         config, arm, jobs, hashes, derived, guard, generation_gate, results
     )

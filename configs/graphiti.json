@@ -6,7 +6,7 @@
   "mcp_server": {
     "version": "1.1.5",
     "commit": "231ebdcf6409c7e9bcf57bea328108cd64297777",
-    "root": "${GRAPHITI_MCP_ROOT:-~/Проекты/graphiti-mcp-1.1.5/mcp_server}",
+    "root": "${GRAPHITI_MCP_ROOT:-~/Проекты/memroi-env/graphiti-mcp-1.1.5/mcp_server}",
     "file_sha256": {
       "config/config.yaml": "7d5f6ba566f81cd9a8e2b6267c59967f280fa149e6de739f1aeab77892e67885",
       "docs/cursor_rules.md": "32f5beca3028c47732a76463b409fe486fdf7b14883109c09c23a11c3eb993c2",

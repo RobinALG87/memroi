@@ -17,7 +17,9 @@ from a pinned checkout wherever the server has code for it:
   ``config.schema`` models. For an OpenAI-compatible endpoint that is
   not api.openai.com the factory picks ``OpenAIGenericClient`` with
   the configured ``structured_output_mode`` -- exactly what the server
-  does for such endpoints. Temperature is the server default (unset).
+  does for such endpoints. Temperature is the server default, null: the
+  request carries ``"temperature": null`` (the provider accepts it; live
+  probe 2026-12-13).
 - **Entity types.** The ten entity types listed in the server's
   shipped ``config/config.yaml`` (Preference, Requirement, Procedure,
   ...), built by the server's ``utils.type_config.build_entity_types``
@@ -27,7 +29,9 @@ from a pinned checkout wherever the server has code for it:
   sequential per ``group_id``, ``update_communities=False`` (tool
   default), no ``previous_episode_uuids`` (core picks the context
   episodes itself). ``reference_time`` is the real recorded time of
-  the round (shared benchmark setting; the tool accepts it).
+  the round (shared benchmark setting; the tool accepts it). The
+  calls run synchronously, not in the server's background worker (see
+  Deviations).
 - **Reads** run facts first, then nodes (the code's actual order, not
   the ``docs/cursor_rules.md`` "search nodes ... search facts too"
   workflow order): one ``search_memory_facts`` (``Graphiti.search`` ->
@@ -54,6 +58,21 @@ Deviations from a live MCP session, all forced by the benchmark:
   ``GRAPHITI_RENDER_DEVIATION``).
 - The probe reads once, with the task text as the query, like every
   other arm.
+- Ingest is synchronous. The server answers ``add_memory`` once the
+  episode is queued; its worker logs a failed episode and moves on.
+  Here ``ingest_rounds`` awaits each ``add_episode`` before it returns
+  (the stage barrier), and an ingest error fails the family, so a
+  failure is never only a log line. Episodes and their order are the
+  server's.
+
+Start check and counters: before any ingest, one embedding request
+through the arm's own client must return vectors of
+``embedding.dimensions`` values, read before graphiti-core keeps its
+prefix (a different width would reach the graph without an error).
+graphiti-core also swallows a failed per-edge timestamp extraction: it
+logs ``EDGE_TIMESTAMP_WARNING`` and keeps the edge without ``valid_at``
+/ ``invalid_at``. That warning is counted as ``edge_timestamp_failures``
+(per family); it is data-quality evidence, not a family failure.
 
 Reflection: graphiti-core resolves and invalidates contradicting facts
 inside ``add_episode`` itself (its temporal consolidation). Community
@@ -71,9 +90,11 @@ only and never written to manifests.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import importlib
 import json
+import logging
 import re
 import sys
 import threading
@@ -122,6 +143,15 @@ _MCP_FILES = (
 # Logical clock for fixtures without recorded times (legacy mini
 # corpus): 2026-01-01T00:00:00Z + one minute per round ordinal.
 _LOGICAL_EPOCH = 1767225600.0
+
+# graphiti-core's per-edge timestamp extraction (edge_operations.py,
+# _extract_edge_timestamps): a failure there is logged with this warning,
+# swallowed, and the edge is kept without valid_at / invalid_at.
+EDGE_TIMESTAMP_LOGGER = "graphiti_core.utils.maintenance.edge_operations"
+EDGE_TIMESTAMP_WARNING = "Failed to extract timestamps for edge %s"
+
+# Text of the start-up embedding probe (only its vector width is read).
+EMBEDDING_PROBE_TEXT = "memroi embedding width probe"
 
 _GROUP_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -705,6 +735,21 @@ class _LoopThread:
         self._thread.join(timeout=10)
 
 
+async def _raw_embedding_width(embedder: Any, text: str) -> int:
+    """Width of the vector the server returns, read before any slicing.
+
+    ``OpenAIEmbedder.create`` returns ``embedding[:embedding_dim]``, so a
+    wider or narrower server is invisible through it. This sends the same
+    request ``create`` sends (same client, same model) and reads the raw
+    list.
+    """
+
+    result = await embedder.client.embeddings.create(
+        input=text, model=embedder.config.embedding_model
+    )
+    return len(result.data[0].embedding)
+
+
 class LiveGraphitiClient:
     """graphiti-core client configured exactly like the MCP server's."""
 
@@ -759,6 +804,7 @@ class LiveGraphitiClient:
         )
         llm_client = factories.LLMClientFactory.create(llm_cfg)
         embedder = factories.EmbedderFactory.create(emb_cfg)
+        self._embedder = embedder
         cross_encoder = factories.CrossEncoderFactory.create(llm_cfg, emb_cfg)
         # Cross-encoder disclosure (docs/GRAPHITI.md): with
         # provider="openai" the server factory returns graphiti-core's
@@ -810,6 +856,14 @@ class LiveGraphitiClient:
         )
         self._loop.run(
             self._graphiti.build_indices_and_constraints(), resolved.startup_timeout_s
+        )
+
+    def embedding_width(self) -> int:
+        """Raw width of one vector from the arm's embedding route."""
+
+        return self._loop.run(
+            _raw_embedding_width(self._embedder, EMBEDDING_PROBE_TEXT),
+            self.resolved.startup_timeout_s,
         )
 
     def add_episode(
@@ -904,6 +958,64 @@ class LiveGraphitiClient:
 
 
 # ---------------------------------------------------------------------------
+# Swallowed edge-timestamp failures (graphiti-core logs and continues)
+# ---------------------------------------------------------------------------
+
+# The family whose ingest is running. ``ingest_rounds`` sets it in the
+# calling thread around ``add_episode``; ``LiveGraphitiClient`` runs that call
+# as a task on the family's own loop, and asyncio tasks copy the context of
+# their creator, so the warning reaches the family that caused it while the
+# families run in parallel.
+_family_edge_timestamp_sink: contextvars.ContextVar[Callable[[], None] | None] = (
+    contextvars.ContextVar("graphiti_family_edge_timestamp_sink", default=None)
+)
+
+
+class _EdgeTimestampCounter(logging.Handler):
+    """Counts the edge-timestamp warning, attributed through the family sink.
+
+    ``logging.Handler.handle`` serializes ``emit``. A warning with no sink
+    in context is counted at arm level (``unattributed``), not dropped.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.unattributed = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.levelno != logging.WARNING or record.msg != EDGE_TIMESTAMP_WARNING:
+            return
+        sink = _family_edge_timestamp_sink.get()
+        if sink is None:
+            self.unattributed += 1
+            return
+        sink()
+
+
+_EDGE_TIMESTAMP_COUNTER = _EdgeTimestampCounter()
+_COUNTER_INSTALL_LOCK = threading.Lock()
+
+
+def install_edge_timestamp_counter() -> None:
+    """Attach the counter to graphiti-core's edge_operations logger (idempotent)."""
+
+    with _COUNTER_INSTALL_LOCK:
+        logger = logging.getLogger(EDGE_TIMESTAMP_LOGGER)
+        if _EDGE_TIMESTAMP_COUNTER not in logger.handlers:
+            logger.addHandler(_EDGE_TIMESTAMP_COUNTER)
+        # A logger quieter than WARNING would never emit the warning, and the
+        # counter would miss every failure without a trace.
+        if not logger.isEnabledFor(logging.WARNING):
+            logger.setLevel(logging.WARNING)
+
+
+def unattributed_edge_timestamp_failures() -> int:
+    """Arm-level count of edge-timestamp warnings that had no family sink."""
+
+    return _EDGE_TIMESTAMP_COUNTER.unattributed
+
+
+# ---------------------------------------------------------------------------
 # Backend
 # ---------------------------------------------------------------------------
 
@@ -919,6 +1031,7 @@ class _Stats:
     logical_reference_times: int = 0
     nodes_written: int = 0
     edges_written: int = 0
+    edge_timestamp_failures: int = 0
     community_builds: int = 0
     communities: int = 0
     search_calls: int = 0
@@ -945,6 +1058,7 @@ _ADDITIVE = (
     "logical_reference_times",
     "nodes_written",
     "edges_written",
+    "edge_timestamp_failures",
     "community_builds",
     "communities",
     "search_calls",
@@ -1000,6 +1114,7 @@ class GraphitiBackend:
         self._lock = threading.RLock()
         self._submitted: set[str] = set()
         self._closed = False
+        install_edge_timestamp_counter()
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -1021,6 +1136,40 @@ class GraphitiBackend:
                 f"graphiti: client start failed for {self.scenario_id}: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
+        try:
+            self._check_embedding_width()
+        except BaseException:
+            self.close()
+            raise
+
+    def _check_embedding_width(self) -> None:
+        """Refuse to start unless the endpoint's vectors have the configured width.
+
+        graphiti-core's OpenAIEmbedder keeps the first ``embedding_dim``
+        values of whatever the server returns, without an error, so a
+        different width would reach the graph silently. One request through
+        the family's own client reads the raw width before any slicing; it
+        is metered like every other embedding call.
+        """
+
+        expected = self.config.embedding_dimensions
+        before = self._meter_snapshot()
+        try:
+            width = int(self._client.embedding_width())
+        except Exception as exc:
+            self._settle(before)
+            raise SessionActionError(
+                f"graphiti: embedding width probe failed for {self.scenario_id}: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        self._settle(before)
+        if width != expected:
+            raise SessionActionError(
+                f"graphiti: the embedding endpoint returns {width}-dimensional "
+                f"vectors but embedding.dimensions is {expected} "
+                "(configs/graphiti.json); graphiti-core would keep a different "
+                "prefix of each vector silently, refusing to start"
+            )
 
     def close(self) -> None:
         if self._closed:
@@ -1060,6 +1209,10 @@ class GraphitiBackend:
         if cost > 0 and self.guard is not None:
             self.guard.record_cost(cost)
         return cost
+
+    def _count_edge_timestamp_failure(self) -> None:
+        with self._lock:
+            self._stats.edge_timestamp_failures += 1
 
     # -- ingest -------------------------------------------------------------
 
@@ -1123,6 +1276,7 @@ class GraphitiBackend:
             self._claim_episode()
             before = self._meter_snapshot()
             started = time.perf_counter()
+            sink_token = _family_edge_timestamp_sink.set(self._count_edge_timestamp_failure)
             try:
                 counts = self._client.add_episode(
                     name=episode.name,
@@ -1137,6 +1291,8 @@ class GraphitiBackend:
                     f"{episode.name}: {type(exc).__name__}: {exc}",
                     exc,
                 ) from exc
+            finally:
+                _family_edge_timestamp_sink.reset(sink_token)
             duration = (time.perf_counter() - started) * 1000.0
             self._settle(before)
             written += 1
@@ -1289,6 +1445,8 @@ def resolve_graphiti_secrets(resolved: ResolvedGraphitiConfig) -> tuple[str, str
 
 
 __all__ = [
+    "EDGE_TIMESTAMP_LOGGER",
+    "EDGE_TIMESTAMP_WARNING",
     "GRAPHITI_CORE_VERSION",
     "GRAPHITI_INGEST_FORMAT",
     "GRAPHITI_MCP_VERSION",
@@ -1299,9 +1457,11 @@ __all__ = [
     "ResolvedGraphitiConfig",
     "graphiti_core_installed_version",
     "group_id_for",
+    "install_edge_timestamp_counter",
     "make_live_client_factory",
     "render_episode",
     "resolve_graphiti_secrets",
+    "unattributed_edge_timestamp_failures",
     "validate_graphiti_config",
     "verify_mcp_root",
 ]

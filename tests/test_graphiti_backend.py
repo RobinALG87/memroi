@@ -8,14 +8,17 @@ the canonical runner on the mini config end to end with those seams.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import json
+import logging
 import os
 import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,14 +93,27 @@ class FakeClient:
         self.closed = False
         self.facts: list[dict[str, Any]] = []
         self.nodes: list[dict[str, Any]] = []
+        # Shipped embedding.dimensions (configs/graphiti.json).
+        self.embedding_width_value = 2048
+        self.width_probes = 0
+        # (message, args) logged on graphiti-core's edge logger during add_episode.
+        self.log_messages: list[tuple[str, tuple[Any, ...]]] = []
 
     def add_episode(self, **kwargs: Any) -> dict[str, int]:
         if self.fail_add:
             raise RuntimeError("falkordb down")
         self.episodes.append(kwargs)
+        for message, args in self.log_messages:
+            logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).warning(message, *args)
         if self.meter is not None and self.metered:
             self.meter.charge(llm=True)
         return {"nodes": 2, "edges": 1}
+
+    def embedding_width(self) -> int:
+        self.width_probes += 1
+        if self.meter is not None:
+            self.meter.charge(llm=False)
+        return self.embedding_width_value
 
     def search_facts(self, query: str, limit: int) -> list[dict[str, Any]]:
         if self.fail_search:
@@ -126,6 +142,33 @@ class FakeClient:
 
     def close(self) -> None:
         self.closed = True
+
+
+class LoopBackedClient(FakeClient):
+    """Emits the vendor warning from tasks on its own loop, as LiveGraphitiClient does."""
+
+    def __init__(self, warnings_per_episode: int) -> None:
+        super().__init__()
+        self.warnings_per_episode = warnings_per_episode
+        self.loop = gb._LoopThread("fake-graphiti-loop")
+
+    async def _extract_timestamps(self, name: str) -> None:
+        logger = logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER)
+
+        async def one(index: int) -> None:
+            await asyncio.sleep(0)
+            logger.warning(gb.EDGE_TIMESTAMP_WARNING, f"{name}-{index}")
+
+        await asyncio.gather(*(one(i) for i in range(self.warnings_per_episode)))
+
+    def add_episode(self, **kwargs: Any) -> dict[str, int]:
+        self.episodes.append(kwargs)
+        self.loop.run(self._extract_timestamps(kwargs["name"]), 5.0)
+        return {"nodes": 1, "edges": 1}
+
+    def close(self) -> None:
+        self.closed = True
+        self.loop.stop()
 
 
 class Guard:
@@ -427,6 +470,142 @@ def test_stats_delta_is_additive() -> None:
     assert delta["search_calls"] == 2
 
 
+# -- start check: embedding width ------------------------------------------------------
+
+
+@pytest.mark.parametrize("width", [1536, 4096])
+def test_embedding_width_mismatch_refuses_to_start(width) -> None:
+    meter = FakeMeter()
+    client = FakeClient(meter)
+    client.embedding_width_value = width
+    backend = _backend(client, meter=meter)
+    with pytest.raises(SessionActionError, match="embedding.dimensions is 2048"):
+        backend.prepare()
+    assert client.closed is True
+    assert client.episodes == []
+
+
+@pytest.mark.parametrize("width", [1536, 4096])
+def test_embedding_width_mismatch_runs_no_ingest(width) -> None:
+    client = FakeClient()
+    client.embedding_width_value = width
+    backend = _backend(client)
+    with pytest.raises(SessionActionError, match="embedding.dimensions is 2048"):
+        backend.ingest_rounds([_record(1), _record(2)])
+    assert client.episodes == []
+
+
+def test_matching_embedding_width_is_probed_once_and_metered() -> None:
+    meter = FakeMeter()
+    client = FakeClient(meter)
+    backend = _backend(client, meter=meter)
+    backend.prepare()
+    backend.prepare()
+    assert client.width_probes == 1
+    assert client.closed is False
+    assert backend.stats()["embedding_calls"] == 1
+
+
+def test_embedding_width_probe_failure_is_session_error() -> None:
+    client = FakeClient()
+
+    def broken() -> int:
+        raise RuntimeError("embeddings route down")
+
+    client.embedding_width = broken  # type: ignore[method-assign]
+    backend = _backend(client)
+    with pytest.raises(SessionActionError, match="width probe failed"):
+        backend.prepare()
+    assert client.closed is True
+
+
+def test_width_probe_reads_the_raw_vector_before_graphiti_core_slices_it() -> None:
+    embedder_module = pytest.importorskip("graphiti_core.embedder.openai")
+
+    async def create(*, input: Any, model: str) -> Any:
+        return SimpleNamespace(data=[SimpleNamespace(embedding=[0.5] * 4096)])
+
+    fake_openai = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+    config = embedder_module.OpenAIEmbedderConfig(
+        embedding_model="probe-model", embedding_dim=2048
+    )
+    embedder = embedder_module.OpenAIEmbedder(config=config, client=fake_openai)
+    # create() keeps the first embedding_dim values, so the width is hidden there.
+    assert len(asyncio.run(embedder.create("probe"))) == 2048
+    assert asyncio.run(gb._raw_embedding_width(embedder, "probe")) == 4096
+
+
+# -- edge timestamps (graphiti-core logs and swallows them) ---------------------------
+
+
+def test_edge_timestamp_warnings_are_counted_on_their_own_family() -> None:
+    # Families ingest in parallel; each warning must land on the family whose
+    # add_episode caused it, through the loop task that inherits the context.
+    clients = {"E1": LoopBackedClient(3), "E2": LoopBackedClient(1)}
+    backends = {
+        scenario: gb.GraphitiBackend(
+            _resolved(),
+            scenario_id=scenario,
+            budget_tokens=4096,
+            run_token="tok12345",
+            client_factory=lambda cfg, *, group_id, scenario_id: clients[scenario_id],
+        )
+        for scenario in clients
+    }
+    errors: list[BaseException] = []
+
+    def ingest(backend: gb.GraphitiBackend) -> None:
+        try:
+            backend.ingest_rounds([_record(1), _record(2)])
+        except BaseException as exc:  # reported below, never swallowed
+            errors.append(exc)
+
+    threads = [threading.Thread(target=ingest, args=(b,)) for b in backends.values()]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    try:
+        assert errors == []
+        assert backends["E1"].stats()["episodes"] == 2
+        assert backends["E1"].stats()["edge_timestamp_failures"] == 2 * 3
+        assert backends["E2"].stats()["edge_timestamp_failures"] == 2 * 1
+    finally:
+        for client in clients.values():
+            client.close()
+
+
+def test_other_graphiti_warnings_are_not_counted_as_timestamp_failures() -> None:
+    client = FakeClient()
+    client.log_messages = [
+        ("Error parsing valid_at date, skipping", ()),
+        ("Could not find source or target node for extracted edge", ()),
+    ]
+    backend = _backend(client)
+    backend.ingest_rounds([_record(1)])
+    assert backend.stats()["edge_timestamp_failures"] == 0
+
+
+def test_edge_timestamp_failures_are_additive_stage_deltas() -> None:
+    client = FakeClient()
+    client.log_messages = [(gb.EDGE_TIMESTAMP_WARNING, ("uuid",))]
+    backend = _backend(client)
+    before = backend.stats()
+    backend.ingest_rounds([_record(1), _record(2)])
+    assert backend.stats_delta(before)["edge_timestamp_failures"] == 2
+
+
+def test_edge_timestamp_warning_without_a_family_is_arm_level() -> None:
+    gb.install_edge_timestamp_counter()
+    backend = _backend(FakeClient())
+    before = gb.unattributed_edge_timestamp_failures()
+    logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).warning(
+        gb.EDGE_TIMESTAMP_WARNING, "uuid-outside"
+    )
+    assert gb.unattributed_edge_timestamp_failures() == before + 1
+    assert backend.stats()["edge_timestamp_failures"] == 0
+
+
 # -- pinned MCP checkout ----------------------------------------------------------
 
 
@@ -470,13 +649,37 @@ def test_verify_mcp_root_rejects_changed_file_and_missing_root(tmp_path) -> None
         gb.verify_mcp_root(resolved)
 
 
+def _pinned_checkout_requested() -> bool:
+    """The pin check runs when GRAPHITI_MCP_ROOT is set or the default checkout exists."""
+
+    if os.environ.get("GRAPHITI_MCP_ROOT"):
+        return True  # an explicit path is always checked; a wrong one fails loudly
+    try:
+        return Path(_resolved().mcp_root).expanduser().is_dir()
+    except SessionActionError:
+        return True
+
+
 @pytest.mark.skipif(
-    not os.environ.get("GRAPHITI_MCP_ROOT"),
-    reason="needs the pinned graphiti mcp-v1.1.5 checkout (GRAPHITI_MCP_ROOT)",
+    not _pinned_checkout_requested(),
+    reason="no pinned graphiti mcp-v1.1.5 checkout: set GRAPHITI_MCP_ROOT "
+    "(env.sh does) or clone it to ~/Проекты/memroi-env/graphiti-mcp-1.1.5",
 )
 def test_real_pinned_checkout_matches_shipped_pins() -> None:
     resolved = _resolved()
     gb.verify_mcp_root(resolved)
+
+
+def test_default_mcp_root_is_the_memroi_env_checkout(monkeypatch) -> None:
+    monkeypatch.delenv("GRAPHITI_MCP_ROOT", raising=False)
+    assert _resolved().mcp_root == str(
+        Path.home() / "Проекты" / "memroi-env" / "graphiti-mcp-1.1.5" / "mcp_server"
+    )
+
+
+def test_graphiti_mcp_root_env_overrides_the_default(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("GRAPHITI_MCP_ROOT", str(tmp_path))
+    assert _resolved().mcp_root == str(tmp_path)
 
 
 # -- runner -------------------------------------------------------------------------
@@ -555,6 +758,10 @@ def test_runner_offline_full_run_with_fake_graphiti_client(tmp_path) -> None:
     assert extraction["episodes"] == written > 0
     assert extraction["metering_complete"] is True
     assert extraction["mcp_tool_calls"] == 0
+    assert extraction["edge_timestamp_failures"] == 0
+    assert extraction["edge_timestamp_failures_unattributed"] == 0
+    assert any("temperature null" in line for line in block["deviations"])
+    assert any("budget_tokens=None" in line for line in block["deviations"])
     assert extraction["extraction_cost_usd"] == pytest.approx(written * COST_PER_EPISODE)
     probes = [
         json.loads(line)
@@ -597,3 +804,48 @@ def test_offline_graphiti_without_seam_is_rejected(tmp_path) -> None:
     config.pop("_graphiti_client_factory")
     with pytest.raises(SessionActionError, match="graphiti arm requires live mode"):
         runner.validate_config(config)
+
+
+def test_runner_counts_edge_timestamp_failures_without_failing_families(tmp_path) -> None:
+    clients: dict[str, FakeClient] = {}
+    config = _offline_graphiti_config(tmp_path, clients)
+    inner = config["_graphiti_client_factory"]
+
+    def warning_factory(resolved, *, group_id: str, scenario_id: str) -> FakeClient:
+        client = inner(resolved, group_id=group_id, scenario_id=scenario_id)
+        client.log_messages = [(gb.EDGE_TIMESTAMP_WARNING, ("uuid",))]
+        return client
+
+    config["_graphiti_client_factory"] = warning_factory
+    runner.run(config)
+    bundle_dir = tmp_path / config["name"] / "graphiti"
+    metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
+    extraction = metrics["memory_extraction"]
+    written = sum(len(c.episodes) for c in clients.values())
+    assert written > 0
+    assert extraction["edge_timestamp_failures"] == written
+    assert extraction["edge_timestamp_failures_unattributed"] == 0
+    assert extraction["family_errors"] == []
+    probes = [
+        json.loads(line)
+        for line in (bundle_dir / "probes.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert probes and all(row["status"] != "memory_error" for row in probes)
+
+
+def test_runner_refuses_to_start_on_embedding_width_mismatch(tmp_path) -> None:
+    clients: dict[str, FakeClient] = {}
+    config = _offline_graphiti_config(tmp_path, clients)
+    inner = config["_graphiti_client_factory"]
+
+    def narrow_factory(resolved, *, group_id: str, scenario_id: str) -> FakeClient:
+        client = inner(resolved, group_id=group_id, scenario_id=scenario_id)
+        client.embedding_width_value = 1536
+        return client
+
+    config["_graphiti_client_factory"] = narrow_factory
+    with pytest.raises(SessionActionError, match="embedding.dimensions is 2048"):
+        runner.run(config)
+    assert clients
+    assert all(client.episodes == [] for client in clients.values())
