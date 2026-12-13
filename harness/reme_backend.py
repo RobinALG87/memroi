@@ -867,15 +867,19 @@ REME_PLUGIN_AUTO_MEMORY_INTERVAL = 5
 # dates for the whole item (``dream_dates_triggered``). A benchmark run
 # never reaches the wall-clock 23:00 of the history's day, so the arm runs
 # the plugin's own ``execute_dream`` (scheduled origin) at each probe
-# barrier, once for every transcript day not yet dreamed in this run, in
-# day order: the nightly consolidation has happened before the user
-# comes back with a question, and a day already dreamed in an earlier
-# stage never dreams again. The service's own ``dream_cron`` is switched
-# off so no wall-clock run can fire in the middle of a run.
+# barrier, once for every transcript day the stage wrote, in day order:
+# the nightly consolidation has happened before the user comes back with a
+# question. A later stage that writes to a day dreams it again: the
+# product re-processes a daily file whose mtime differs from its
+# checkpoint, so the later notes reach the dream. The service's own
+# ``dream_cron`` is switched off so no wall-clock run can fire in the
+# middle of a run.
 REME_DREAM_DEVIATION = (
     "auto_dream: the plugin's execute_dream (origin=scheduled) runs at each "
-    "probe barrier once per transcript day not yet dreamed in this run, "
-    "in day order, never twice for the same day (ReMe's LongMemEval "
+    "probe barrier once per transcript day the stage wrote, in day order, "
+    "never twice for the same day within one stage; a later stage dreams a "
+    "day again when it writes to it, because the product re-processes daily "
+    "files whose mtime changed since their checkpoint (ReMe's LongMemEval "
     "runner dreams at every day change and dedupes dream_dates_triggered "
     "for the whole item), instead of at 23:00 wall clock; "
     "service jobs.dream_cron is disabled so the schedule is deterministic"
@@ -988,10 +992,11 @@ class RemeBackend:
         self.server = server
         self._hook_runner = hook_runner
         self._dream_seq = 0
-        # Dream days already run in this backend instance (whole family
-        # run), mirroring the LongMemEval runner's item-wide
-        # ``dream_dates_triggered`` set: a day written by two stages
-        # dreams exactly once.
+        # Dream days already run in the current stage (reset at the start
+        # of each ingest_rounds): a day written twice within one stage
+        # dreams once. A later stage that writes the same day dreams it
+        # again, because the product re-processes a daily file whose
+        # mtime changed since its checkpoint.
         self._dream_done_days: set[str] = set()
         self.run_token = run_token or uuid.uuid4().hex[:8]
         self._run_counter: dict[str, Any] = (
@@ -1576,12 +1581,15 @@ class RemeBackend:
         attempted_complete = 0
         stage_turn_ids: list[str] = []
         # Transcript days this stage wrote, in order: Auto Dream runs once
-        # per day per run (deduped across stages in ``_dream_done_days``),
-        # as ReMe's own LongMemEval runner dreams at every day change (a
-        # stage can span more days than the service's scan_days window, so
-        # one dream for the last day would miss earlier days; a segment
-        # crossing midnight contributes both days).
+        # per day per stage. The reset below lets a later stage dream a day
+        # it writes to again, since the product re-processes daily files
+        # whose mtime changed after their checkpoint. As ReMe's own
+        # LongMemEval runner dreams at every day change, a stage can span
+        # more days than the service's scan_days window, so one dream for
+        # the last day would miss earlier days; a segment crossing midnight
+        # contributes both days.
         stage_days: list[str] = []
+        self._dream_done_days = set()
         for record in records:
             turn_id = str(record["round_id"])
             built, user_text, final_text, complete, dropped = build_codex_transcript(
@@ -1707,9 +1715,9 @@ class RemeBackend:
             )
             for day in stage_days or [self._transcript_day()]:
                 if day in self._dream_done_days:
-                    # Already dreamed in an earlier stage of this run:
-                    # the duplicate day generates no dream work and the
-                    # barrier semantics are unchanged.
+                    # Already dreamed earlier in this stage (a day listed
+                    # again after another day): the duplicate generates no
+                    # dream work and the barrier semantics are unchanged.
                     continue
                 dream_before = self._proxy_snapshot()
                 self._run_auto_dream(day)
@@ -1740,10 +1748,10 @@ class RemeBackend:
     def _run_auto_dream(self, day: str | None = None) -> None:
         """Run the plugin's own scheduled consolidation (see REME_DREAM_DEVIATION).
 
-        Each calendar day dreams at most once per backend instance
-        (mirroring the LongMemEval runner's ``dream_dates_triggered``):
-        the day is recorded before the run, so a failed dream is
-        counted in the stats but never retried for the same day.
+        Each calendar day dreams at most once per stage (``_dream_done_days``
+        is reset by ``ingest_rounds``): the day is recorded before the run,
+        so a failed dream is counted in the stats and not retried within
+        the same stage.
         """
 
         day = day or self._transcript_day()
