@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- **Agent and judge calls retry transient HTTP failures exponentially;
+  protocol v8:** the Hindsight E1-P1 probe died on v7 within four seconds
+  of provider overload (three HTTP 429 attempts, pauses 1 s and 2 s, then
+  `provider_error`): a rate-limit window is a minute long, and the old
+  «3 attempts in ~4 s» policy never outlived it. A provider storm is the
+  benchmark's problem, not the memory arm's, so
+  `OpenAICompatibleChatProvider` now retries a transient HTTP failure
+  (429/502/503/504, one shared counter) up to 7 times inside the same
+  logical call (8 attempts total), on both the agent path (`act`) and the
+  judge path (`complete_json`), with exponential backoff from a 1 s base
+  (nominal pauses 1, 2, 4, 8, 16, 32, 64 s, capped at 64 s) and equal
+  jitter (`nominal/2 + uniform(0, nominal/2)`, so pauses never collapse
+  to zero and twelve workers do not wake in lockstep; the jitter source
+  is the interpreter's `random.uniform`, never seeded here — tests
+  inject a deterministic stub). A valid `Retry-After` is honoured
+  exactly as sent, never jittered, capped at 64 s; a negative or
+  non-finite header value is invalid and falls back to the backoff
+  (the metering proxy's pattern), as does an unparseable one. The
+  no-response policy keeps its own counter and limit (2 retries, same
+  backoff now with jitter: a hung attempt already cost its `timeout_s`
+  wait); both sleep classes share a combined cap of 8 absorbed retries
+  per logical call, and the one-shot reasoning-400 and length×4
+  retries (no pause) stay outside it. Context-length rejections stay
+  terminal and win over every retry; other 5xx and an answered but
+  unparseable body are never retried. Each absorbed transient attempt
+  is booked like a no-response one: a `failed` row in `calls.jsonl`
+  with `transient_retry`, `retry_attempt` and `retry_delay_s`,
+  `transient_retries` on the eventual `ok` row, and
+  `metrics.transient_retries` counting absorbed attempts only (the
+  terminal exhausted attempt carries no marker); the judge books its
+  absorbed transient retries as a diagnostic counter on the provider
+  and on `LiveSemanticJudge`. The budget guard still takes exactly one
+  slot per logical call, the quota limiter still draws on every
+  attempt, and cost still settles once over answered attempts only.
+  The metering proxy still does not retry rate-limited runner calls —
+  no double retry. Because the harness contract changed, the protocol
+  is bumped 7 → 8 (`ACTION_PROTOCOL_VERSION`/`AGENT_PROTOCOL_VERSION`
+  8, history `...-v8`): the verifier accepts {4, 5, 6, 7, 8}, rubric
+  v3 is valid under v5+, and canonical v4/v5/v6/v7 bundles verify
+  exactly as before. Arms are re-run on v8 separately; defective v7
+  bundles (E1-P1) stay as evidence. This follows the bump rule in
+  `GOVERNANCE.md`.
+
 - **Broken probes are counted apart:** a probe whose trace ended on
   `memory_error`, `provider_error` or `budget_exceeded` (the benchmark's own
   budget guard stopped it) is broken, not a memory failure. The run summary

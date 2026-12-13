@@ -244,7 +244,7 @@ def test_offline_mini_produces_three_verified_bundles(
         assert all(call.get("tool_count", 0) > 0 for call in bundle["calls"])
         first_call = bundle["calls"][0]
         assert first_call["messages"] == bundle["probes"][0]["conversation"][:2]
-        assert all(item["agent_protocol_version"] == 7 for item in bundle["calls"])
+        assert all(item["agent_protocol_version"] == 8 for item in bundle["calls"])
 
 
 def test_budget_guard_checks_before_each_call(tmp_path: Path) -> None:
@@ -917,11 +917,18 @@ def test_transient_http_error_retries_then_succeeds(monkeypatch) -> None:
     assert sleeps == [0.0]
     assert [row["status"] for row in provider.records] == ["failed", "ok"]
     assert "429" in provider.records[0]["error"]
+    assert provider.records[0]["transient_retry"] is True
+    assert provider.records[0]["retry_attempt"] == 1
+    assert provider.records[0]["retry_delay_s"] == 0.0
     assert provider.records[1]["finish_reason"] == "stop"
+    assert provider.records[1]["transient_retries"] == 1
+    # The refused attempt was never answered: only the success is priced.
+    assert len(provider.records[1]["usage_attempts"]) == 1
+    assert provider.transient_retries == 1
     assert provider.guard.calls == 1
 
 
-def test_transient_http_error_stops_after_two_retries(monkeypatch) -> None:
+def test_transient_http_error_stops_after_seven_retries(monkeypatch) -> None:
     from harness.session_action_providers import (
         OpenAICompatibleChatProvider,
         ProviderError,
@@ -961,12 +968,198 @@ def test_transient_http_error_stops_after_two_retries(monkeypatch) -> None:
     ]
     with pytest.raises(ProviderError, match="provider HTTP 503"):
         provider.act(messages, task_id="P1", step=1, output_contract=contract)
-    assert len(calls) == 3
-    assert sleeps == [0.0, 0.0]
-    assert len(provider.records) == 3
+    # 1 initial attempt + 7 retries, then the terminal ProviderError.
+    assert len(calls) == 8
+    # Retry-After: 0 is honoured exactly each time (no jitter applied).
+    assert sleeps == [0.0] * 7
+    assert len(provider.records) == 8
     assert all(row["status"] == "failed" for row in provider.records)
+    for index, row in enumerate(provider.records[:7]):
+        assert row["transient_retry"] is True
+        assert row["retry_attempt"] == index + 1
+        assert row["retry_delay_s"] == 0.0
+    # The exhausted terminal attempt carries no absorbed-retry marker.
+    assert "transient_retry" not in provider.records[7]
+    assert "retry_attempt" not in provider.records[7]
+    assert "retry_delay_s" not in provider.records[7]
     # The logical call reserved one budget slot up front; its in-call
     # retries are attempts, not separate reservations.
+    assert provider.guard.calls == 1
+    assert provider.transient_retries == 7
+
+
+def _agent_http_error(code: int, headers: dict | None = None):
+    return urllib.error.HTTPError(
+        "https://openrouter.ai/api/v1/chat/completions",
+        code,
+        "busy",
+        headers or {},
+        io.BytesIO(b'{"error":"busy"}'),
+    )
+
+
+def _scripted_provider(monkeypatch, fake_urlopen, sleeps: list[float], jitter_fn):
+    from harness.session_action_providers import OpenAICompatibleChatProvider
+
+    monkeypatch.setenv("MEMROI_TRANSIENT_TEST_KEY", "dummy-key")
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    task, contract = _mini_task_and_contract()
+    provider = OpenAICompatibleChatProvider(
+        base_url="https://openrouter.ai/api/v1",
+        model="meta/muse-ember-1.1:free",
+        api_key_env="MEMROI_TRANSIENT_TEST_KEY",
+        guard=BudgetGuard(max_calls=1, budget_cap_usd=1.0),
+        sleep_fn=sleeps.append,
+        jitter_fn=jitter_fn,
+    )
+    messages = [
+        {
+            "role": "user",
+            "content": sab.compact_json(
+                sab.first_user_payload(task, sab.NoMemoryBackend().recall(""), 12)
+            ),
+        }
+    ]
+    return provider, messages, contract
+
+
+def test_transient_backoff_sequence_without_retry_after_jitter_hi(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        raise _agent_http_error(503)
+
+    sleeps: list[float] = []
+    provider, messages, contract = _scripted_provider(
+        monkeypatch, fake_urlopen, sleeps, lambda lo, hi: hi
+    )
+    with pytest.raises(ProviderError, match="provider HTTP 503"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    assert len(calls) == 8
+    # Upper-bound jitter stub: the pauses are the nominals themselves.
+    assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+    assert provider.transient_retries == 7
+    assert provider.guard.calls == 1
+
+
+def test_transient_backoff_sequence_without_retry_after_jitter_mid(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        raise _agent_http_error(429)
+
+    sleeps: list[float] = []
+    provider, messages, contract = _scripted_provider(
+        monkeypatch, fake_urlopen, sleeps, lambda lo, hi: (lo + hi) / 2
+    )
+    with pytest.raises(ProviderError, match="provider HTTP 429"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    assert sleeps == [0.75, 1.5, 3.0, 6.0, 12.0, 24.0, 48.0]
+    # Equal jitter invariant: every pause lies in [nominal/2, nominal].
+    for nominal, delay in zip([1, 2, 4, 8, 16, 32, 64], sleeps):
+        assert nominal / 2 <= delay <= nominal
+
+
+def test_retry_after_seconds_honours_valid_header_exactly() -> None:
+    import email.utils
+    from datetime import datetime, timedelta, timezone
+
+    from harness.session_action_providers import _retry_after_seconds
+
+    hi = lambda lo, hi_: hi_  # noqa: E731
+    mid = lambda lo, hi_: (lo + hi_) / 2  # noqa: E731
+    # A valid Retry-After is exact at any jitter stub: never jittered.
+    assert _retry_after_seconds({"Retry-After": "2"}, 0, hi) == 2.0
+    assert _retry_after_seconds({"Retry-After": "2"}, 3, mid) == 2.0
+    assert _retry_after_seconds({"Retry-After": "0"}, 5, hi) == 0.0
+    # The cap is 64 s.
+    assert _retry_after_seconds({"Retry-After": "600"}, 0, hi) == 64.0
+    future = email.utils.format_datetime(
+        datetime.now(timezone.utc) + timedelta(seconds=30), usegmt=True
+    )
+    assert 20.0 < _retry_after_seconds({"Retry-After": future}, 0, hi) <= 30.0
+
+
+def test_retry_after_seconds_invalid_header_falls_back_to_backoff() -> None:
+    import email.utils
+    from datetime import datetime, timedelta, timezone
+
+    from harness.session_action_providers import _retry_after_seconds
+
+    hi = lambda lo, hi_: hi_  # noqa: E731
+    mid = lambda lo, hi_: (lo + hi_) / 2  # noqa: E731
+    # Negative / non-finite / unparseable headers are invalid, not an
+    # immediate retry (the metering proxy's pattern).
+    assert _retry_after_seconds({"Retry-After": "-3"}, 0, hi) == 1.0
+    assert _retry_after_seconds({"Retry-After": "-3"}, 2, hi) == 4.0
+    assert _retry_after_seconds({"Retry-After": "inf"}, 0, hi) == 1.0
+    assert _retry_after_seconds({"Retry-After": "nan"}, 1, hi) == 2.0
+    assert _retry_after_seconds({"Retry-After": "not a date"}, 0, hi) == 1.0
+    assert _retry_after_seconds({"Retry-After": "-3"}, 0, mid) == 0.75
+    past = email.utils.format_datetime(
+        datetime.now(timezone.utc) - timedelta(seconds=30), usegmt=True
+    )
+    assert _retry_after_seconds({"Retry-After": past}, 2, hi) == 4.0
+
+
+def test_combined_retry_cap_stops_after_eight_absorbed_retries(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        index = len(calls) - 1
+        if index in (0, 2):
+            raise TimeoutError("timed out")
+        raise _agent_http_error(429, {"Retry-After": "0"})
+
+    sleeps: list[float] = []
+    provider, messages, contract = _scripted_provider(
+        monkeypatch, fake_urlopen, sleeps, lambda lo, hi: hi
+    )
+    with pytest.raises(ProviderError, match="provider HTTP 429"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # 2 no-response + 6 transient absorbed = the combined cap of 8;
+    # the ninth attempt is terminal even though the transient class
+    # limit (7) is not exhausted.
+    assert len(calls) == 9
+    assert sleeps == [1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert provider.no_response_retries == 2
+    assert provider.transient_retries == 6
+    assert provider.guard.calls == 1
+    assert len(provider.records) == 9
+    assert provider.records[0]["no_response_retry"] is True
+    assert provider.records[1]["transient_retry"] is True
+    assert provider.records[2]["no_response_retry"] is True
+    assert all(row.get("transient_retry") for row in provider.records[3:8])
+    assert "transient_retry" not in provider.records[8]
+    assert "no_response_retry" not in provider.records[8]
+
+
+def test_transient_http_500_is_terminal_without_retry(monkeypatch) -> None:
+    from harness.session_action_providers import ProviderError
+
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        raise _agent_http_error(500)
+
+    sleeps: list[float] = []
+    provider, messages, contract = _scripted_provider(
+        monkeypatch, fake_urlopen, sleeps, lambda lo, hi: hi
+    )
+    with pytest.raises(ProviderError, match="provider HTTP 500"):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # 500 is not a transient code: one attempt, no pause, no marker.
+    assert len(calls) == 1
+    assert sleeps == []
+    assert provider.transient_retries == 0
+    assert "transient_retry" not in provider.records[0]
     assert provider.guard.calls == 1
 
 
@@ -982,6 +1175,9 @@ def _no_response_provider(monkeypatch, fake_urlopen, sleeps: list[float]):
         api_key_env="MEMROI_TRANSIENT_TEST_KEY",
         guard=BudgetGuard(max_calls=1, budget_cap_usd=1.0),
         sleep_fn=sleeps.append,
+        # Equal-jitter upper bound: delay == nominal, so the historical
+        # exact-pause assertions below stay meaningful, not weakened.
+        jitter_fn=lambda lo, hi: hi,
     )
     messages = [
         {
@@ -1416,6 +1612,49 @@ def test_aggregate_metrics_counts_absorbed_no_response_retries() -> None:
         arm="raw_history", traces=[trace], mode="live", calls=[]
     )
     assert empty["no_response_retries"] == 0
+
+
+def test_aggregate_metrics_counts_absorbed_transient_retries() -> None:
+    trace = {
+        "probe_id": "P1",
+        "evaluation": {
+            "success": True,
+            "correct_field_count": 1,
+            "field_statuses": {"f": "correct"},
+            "manual_review_fields": [],
+            "incorrect_fields": [],
+            "forbidden_current_fields": [],
+        },
+        "action_count": 1,
+        "invalid_action_count": 0,
+        "repeat_count": 0,
+        "termination_reason": "model_finish",
+        "steps": [{"payload_sha256": "x"}],
+        "memory_injection_tokens": 0,
+        "memory_injected_item_count": 0,
+        "memory_injection_omitted_count": 0,
+        "context_overflow_count": 0,
+    }
+    calls = [
+        # Two absorbed attempts (a retry followed each): counted.
+        {"status": "failed", "transient_retry": True, "retry_attempt": 1},
+        {"status": "failed", "transient_retry": True, "retry_attempt": 2},
+        # Terminal exhausted attempt: failed but no absorbed marker.
+        {"status": "failed", "error": "HTTP 503: unavailable"},
+        {"status": "ok", "transient_retries": 2, "usage": {}},
+    ]
+    metrics = sab.aggregate_metrics(
+        arm="raw_history",
+        traces=[trace],
+        mode="live",
+        calls=calls,
+        budget_guard={"calls": 1},
+    )
+    assert metrics["transient_retries"] == 2
+    empty = sab.aggregate_metrics(
+        arm="raw_history", traces=[trace], mode="live", calls=[]
+    )
+    assert empty["transient_retries"] == 0
 
 
 def test_aggregate_metrics_splits_agent_judge_and_metered_memory() -> None:

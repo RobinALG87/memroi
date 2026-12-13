@@ -1292,7 +1292,7 @@ def test_rescore_cli_semantic_requires_budget_and_model(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _judge_provider(monkeypatch, guard, sleeps):
+def _judge_provider(monkeypatch, guard, sleeps, jitter_fn=None):
     monkeypatch.setenv("TEST_JUDGE_KEY", "secret-for-test")
     return OpenAICompatibleChatProvider(
         base_url="https://example.invalid/v1",
@@ -1303,6 +1303,9 @@ def _judge_provider(monkeypatch, guard, sleeps):
         output_rate=1.0,
         reasoning_effort="low",
         sleep_fn=sleeps.append,
+        # Equal-jitter upper bound by default: delay == nominal, so
+        # the historical exact-pause assertions stay meaningful.
+        jitter_fn=(lambda lo, hi: hi) if jitter_fn is None else jitter_fn,
     )
 
 
@@ -1348,6 +1351,9 @@ def test_complete_json_retries_429_then_succeeds(monkeypatch):
     # One logical judge call: one guard slot, one settled cost.
     assert guard.calls == 1
     assert cost == pytest.approx(11 / 1_000_000)
+    assert provider.transient_retries == 1
+    # Judge traffic never enters the agent call log.
+    assert provider.records == []
 
 
 def test_complete_json_gives_up_after_transient_retries(monkeypatch):
@@ -1361,9 +1367,12 @@ def test_complete_json_gives_up_after_transient_retries(monkeypatch):
     provider._post = always_429  # type: ignore[method-assign]
     with pytest.raises(ProviderError):
         provider.complete_json([{"role": "user", "content": "x"}])
-    assert len(sleeps) == 2
+    # 7 retries under the upper-bound jitter stub: the nominal pauses.
+    assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+    assert provider.transient_retries == 7
     assert guard.calls == 1
     assert guard.spent_usd == 0.0
+    assert provider.records == []
 
 
 def test_complete_json_non_transient_http_error_not_retried(monkeypatch):
@@ -1453,6 +1462,53 @@ def test_complete_json_no_response_gives_up_after_retries(monkeypatch):
     assert provider.records == []
 
 
+def test_complete_json_transient_backoff_sequence_jitter_mid(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(
+        monkeypatch, guard, sleeps, jitter_fn=lambda lo, hi: (lo + hi) / 2
+    )
+
+    def always_503(payload):
+        raise _http_error(503)
+
+    provider._post = always_503  # type: ignore[method-assign]
+    with pytest.raises(ProviderError):
+        provider.complete_json([{"role": "user", "content": "x"}])
+    # Symmetric with the agent path: equal jitter at the midpoint stub.
+    assert sleeps == [0.75, 1.5, 3.0, 6.0, 12.0, 24.0, 48.0]
+    assert provider.transient_retries == 7
+    assert guard.calls == 1
+    assert provider.records == []
+
+
+def test_complete_json_combined_retry_cap_stops_after_eight(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(monkeypatch, guard, sleeps)
+    attempts = 0
+
+    def alternating_post(payload):
+        nonlocal attempts
+        attempts += 1
+        if attempts in (1, 3):
+            raise TimeoutError("timed out")
+        raise _http_error(429, retry_after="0")
+
+    provider._post = alternating_post  # type: ignore[method-assign]
+    with pytest.raises(ProviderError):
+        provider.complete_json([{"role": "user", "content": "x"}])
+    # 2 no-response + 6 transient absorbed = combined cap 8; the ninth
+    # attempt is terminal although the transient limit (7) is open.
+    assert attempts == 9
+    assert sleeps == [1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert provider.no_response_retries == 2
+    assert provider.transient_retries == 6
+    assert guard.calls == 1
+    assert guard.spent_usd == 0.0
+    assert provider.records == []
+
+
 def test_failed_judge_call_books_no_stale_usage_or_cost():
     # A failed call must not book the previous probe's usage/cost.
     rubric = rubric_v3({"test_status": closed(["completed"])})
@@ -1511,6 +1567,34 @@ def test_live_judge_books_absorbed_no_response_retries(monkeypatch):
     assert client.no_response_retries == 1
     assert client.records[-1]["status"] == "ok"
     assert client.records[-1]["no_response_retries"] == 1
+
+
+def test_live_judge_books_absorbed_transient_retries(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    provider = _judge_provider(monkeypatch, guard, [])
+    attempts = 0
+
+    def flaky_post(payload):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _http_error(429, retry_after="0")
+        return {
+            "choices": [
+                {"message": {"content": json.dumps(verdicts(test_status="correct"))}}
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+        }
+
+    provider._post = flaky_post  # type: ignore[method-assign]
+    client = judge.LiveSemanticJudge(provider, max_output_tokens=64)
+    rubric = rubric_v3({"test_status": closed(["completed"])})
+    _, result = apply_judge(client, rubric, {"test_status": "COMPLETE"})
+    assert result["judge"]["fields"]["test_status"]["verdict"] == "correct"
+    assert client.transient_retries == 1
+    assert client.records[-1]["status"] == "ok"
+    assert client.records[-1]["transient_retries"] == 1
+    assert client.records[-1]["no_response_retries"] == 0
 
 
 class _SharedRaceJudge:

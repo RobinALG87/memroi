@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import email.utils
 import json
+import math
 import os
+import random
 import re
 import threading
 import time
@@ -32,15 +34,30 @@ from .session_action_baselines import (
 )
 
 _TRANSIENT_HTTP_CODES = frozenset({429, 502, 503, 504})
-_MAX_TRANSIENT_RETRIES = 2
+# Transient HTTP (429/502/503/504) shares ONE counter across codes:
+# in a provider storm the codes correlate (same overload), and a single
+# budget bounds the worst case honestly. 7 retries = 8 attempts per
+# logical call; the nominal pauses 1, 2, 4, 8, 16, 32, 64 s span past
+# a full minute, so the backoff crosses the rate-limit (RPM) window
+# even when the provider sends no Retry-After.
+_MAX_TRANSIENT_RETRIES = 7
 # No-response retries (timeout / transport failure without an HTTP
-# answer) get their own counter, separate from the transient-HTTP one
-# above: the failure causes differ and the accounting must stay honest.
-# 2 retries = 3 attempts total per logical call, mirroring
-# ``_MAX_TRANSIENT_RETRIES``. Setting this to 0 restores the pre-fix
+# answer) keep their own counter and limit: every attempt already
+# cost a ``timeout_s`` wait inside ``_post``, and a hung request is
+# not a quota window the backoff can outlive. 2 retries = 3 attempts
+# total per logical call. Setting this to 0 restores the pre-fix
 # ``first no-response = terminal ProviderError`` semantics.
 _MAX_NO_RESPONSE_RETRIES = 2
-_MAX_RETRY_DELAY_S = 60.0
+# Combined cap on sleep-class retries (transient + no-response) per
+# logical call: a retry is allowed only while its class limit is not
+# exhausted AND the absorbed sleep-class retries stay below this cap,
+# so transient 7 + no-response 2 can never sum above 8. The one-shot
+# reasoning-400 and length-x4 retries carry no sleep and stay outside
+# the cap. Class counters are monotone (never reset), so the cap is a
+# testable worst-case ceiling, not a loop breaker.
+_MAX_COMBINED_RETRIES = 8
+_RETRY_BASE_DELAY_S = 1.0
+_MAX_RETRY_DELAY_S = 64.0
 
 _REASONING_BLOCK = re.compile(
     r"<(?:think|thought|analysis)\b[^>]*>.*?</(?:think|thought|analysis)>",
@@ -76,26 +93,51 @@ def parse_json_object_response(content: Any) -> dict[str, Any]:
     raise ValueError("agent provider returned a non-object answer")
 
 
-def _retry_after_seconds(headers: Any, attempt: int) -> float:
-    default_delay = min(_MAX_RETRY_DELAY_S, 1.0 * (2**attempt))
+def _retry_after_seconds(headers: Any, attempt: int, jitter_fn: Any) -> float:
+    """Delay before the next attempt of a logical call.
+
+    A valid ``Retry-After`` (seconds or HTTP date) is honoured exactly
+    as sent -- no jitter below or above the provider's instruction --
+    capped at ``_MAX_RETRY_DELAY_S``. A negative or non-finite header
+    value is invalid, not an immediate retry: it falls back to the
+    exponential backoff like a missing or unparseable header (the
+    metering proxy's pattern). The backoff itself nominally doubles
+    from ``_RETRY_BASE_DELAY_S`` and takes equal jitter through
+    ``jitter_fn``: ``nominal/2 + jitter_fn(0, nominal/2)``, so the
+    pause always lies in ``[nominal/2, nominal]`` and never collapses
+    to zero. ``jitter_fn`` is injected for deterministic tests; in
+    production it is ``random.uniform`` and is never seeded here.
+    """
+
+    nominal = min(_MAX_RETRY_DELAY_S, _RETRY_BASE_DELAY_S * (2**attempt))
+
+    def _backoff() -> float:
+        return nominal / 2 + jitter_fn(0.0, nominal / 2)
+
     if headers is None:
-        return default_delay
+        return _backoff()
     raw = headers.get("Retry-After")
     if not raw:
-        return default_delay
+        return _backoff()
     text = str(raw).strip()
     try:
-        return min(_MAX_RETRY_DELAY_S, max(0.0, float(text)))
+        value = float(text)
     except ValueError:
-        pass
+        value = None
+    if value is not None:
+        if not math.isfinite(value) or value < 0:
+            return _backoff()
+        return min(_MAX_RETRY_DELAY_S, value)
     try:
         target = email.utils.parsedate_to_datetime(text)
     except (TypeError, ValueError):
-        return default_delay
+        return _backoff()
     if target.tzinfo is None:
         target = target.replace(tzinfo=timezone.utc)
     delta = (target - datetime.now(timezone.utc)).total_seconds()
-    return min(_MAX_RETRY_DELAY_S, max(0.0, delta))
+    if not math.isfinite(delta) or delta < 0:
+        return _backoff()
+    return min(_MAX_RETRY_DELAY_S, delta)
 
 
 _LENGTH_MARKERS = (
@@ -682,6 +724,7 @@ class OpenAICompatibleChatProvider:
         prompt_cache_key: bool = False,
         prompt_cache_run_id: str | None = None,
         sleep_fn: Any = time.sleep,
+        jitter_fn: Any = None,
         generation_semaphore: threading.BoundedSemaphore | None = None,
     ) -> None:
         if not model:
@@ -713,6 +756,11 @@ class OpenAICompatibleChatProvider:
         self.quota_limiter = quota_limiter
         self.generation_semaphore = generation_semaphore
         self.sleep_fn = sleep_fn
+        # Equal-jitter source for retry backoff. ``None`` selects
+        # ``random.uniform`` (OS-seeded by the interpreter, never
+        # seeded here: a fixed seed would make every worker's pause
+        # sequence identical). Tests inject a deterministic stub.
+        self.jitter_fn = random.uniform if jitter_fn is None else jitter_fn
         self.prompt_cache_key = bool(prompt_cache_key)
         # One nonce per runner run, supplied by the runner (stable across
         # every provider instance/arm of that run) or generated here for
@@ -735,6 +783,10 @@ class OpenAICompatibleChatProvider:
         # authoritative per-call accounting is the failed-row markers in
         # ``records`` / ``calls.jsonl``.
         self.no_response_retries = 0
+        # Absorbed transient-HTTP retries across every logical call on
+        # this instance (agent and judge paths alike); diagnostic only,
+        # mirroring ``no_response_retries`` above.
+        self.transient_retries = 0
 
     def _cache_key_for(self, task_id: str) -> str | None:
         if not self.prompt_cache_key:
@@ -967,10 +1019,18 @@ class OpenAICompatibleChatProvider:
                 if (
                     exc.code in _TRANSIENT_HTTP_CODES
                     and transient_retries < _MAX_TRANSIENT_RETRIES
+                    and transient_retries + no_response_retries < _MAX_COMBINED_RETRIES
                 ):
+                    delay = _retry_after_seconds(
+                        exc.headers, transient_retries, self.jitter_fn
+                    )
+                    record["transient_retry"] = True
+                    record["retry_attempt"] = transient_retries + 1
+                    record["retry_delay_s"] = round(delay, 3)
                     self._fail(record, message)
-                    self.sleep_fn(_retry_after_seconds(exc.headers, transient_retries))
+                    self.sleep_fn(delay)
                     transient_retries += 1
+                    self.transient_retries += 1
                     record = self._base_record(
                         messages, task_id, step, output_contract, cache_key
                     )
@@ -989,14 +1049,21 @@ class OpenAICompatibleChatProvider:
                 # the quota limiter re-acquires on every loop iteration
                 # above, which is the desired per-attempt behaviour.
                 # Worst case per logical call stays bounded by the
-                # independent per-class limits (transient + length +
-                # no-response); no combined cap is imposed here.
+                # per-class limits plus the combined sleep-class cap
+                # (``_MAX_COMBINED_RETRIES``); the one-shot length and
+                # reasoning retries carry no sleep and sit outside it.
                 if is_context_length_error(exc):
                     self._fail(record, f"provider call failed: {exc}")
                     raise ProviderContextLengthError(str(exc)) from exc
                 kind = _no_response_kind(exc)
-                if kind is not None and no_response_retries < _MAX_NO_RESPONSE_RETRIES:
-                    delay = _retry_after_seconds(None, no_response_retries)
+                if (
+                    kind is not None
+                    and no_response_retries < _MAX_NO_RESPONSE_RETRIES
+                    and transient_retries + no_response_retries < _MAX_COMBINED_RETRIES
+                ):
+                    delay = _retry_after_seconds(
+                        None, no_response_retries, self.jitter_fn
+                    )
                     record["no_response_retry"] = True
                     record["retry_attempt"] = no_response_retries + 1
                     record["retry_delay_s"] = round(delay, 3)
@@ -1127,6 +1194,8 @@ class OpenAICompatibleChatProvider:
             record["length_retry"] = "x4_once"
         if no_response_retries:
             record["no_response_retries"] = no_response_retries
+        if transient_retries:
+            record["transient_retries"] = transient_retries
         self.records.append(record)
         return decision
 
@@ -1192,15 +1261,18 @@ class OpenAICompatibleChatProvider:
         )
         # Same transient-HTTP policy as agent calls (``_act_inner``): a
         # 429/502/503/504 is retried up to ``_MAX_TRANSIENT_RETRIES``
-        # times inside the one reserved call slot, honouring Retry-After.
-        # Without it a single provider 429 turned every adjudicable field
-        # of a probe into ``provider_error`` and the literal fallback
-        # scored them incorrect.
+        # times inside the one reserved call slot, honouring Retry-After
+        # exactly and otherwise backing off exponentially with equal
+        # jitter. Without it a single provider 429 turned every
+        # adjudicable field of a probe into ``provider_error`` and the
+        # literal fallback scored them incorrect.
         # The no-response policy is symmetric with agent calls: same
-        # classifier, same limit, same backoff, its own counter. There
-        # is no ``records`` accounting here (judge traffic never enters
-        # the agent ``calls.jsonl``); absorbed retries are exposed on
-        # the instance counter ``self.no_response_retries`` instead.
+        # classifier, same limit, same backoff, its own counter. Both
+        # sleep classes share the combined cap ``_MAX_COMBINED_RETRIES``.
+        # There is no ``records`` accounting here (judge traffic never
+        # enters the agent ``calls.jsonl``); absorbed retries are
+        # exposed on the instance counters ``self.transient_retries``
+        # and ``self.no_response_retries`` instead.
         transient_retries = 0
         no_response_retries = 0
         while True:
@@ -1215,9 +1287,15 @@ class OpenAICompatibleChatProvider:
                 if (
                     exc.code in _TRANSIENT_HTTP_CODES
                     and transient_retries < _MAX_TRANSIENT_RETRIES
+                    and transient_retries + no_response_retries < _MAX_COMBINED_RETRIES
                 ):
-                    self.sleep_fn(_retry_after_seconds(exc.headers, transient_retries))
+                    self.sleep_fn(
+                        _retry_after_seconds(
+                            exc.headers, transient_retries, self.jitter_fn
+                        )
+                    )
                     transient_retries += 1
+                    self.transient_retries += 1
                     continue
                 raise ProviderError(
                     f"provider HTTP {exc.code}: {details[:400]}"
@@ -1228,8 +1306,11 @@ class OpenAICompatibleChatProvider:
                 if (
                     _is_no_response_error(exc)
                     and no_response_retries < _MAX_NO_RESPONSE_RETRIES
+                    and transient_retries + no_response_retries < _MAX_COMBINED_RETRIES
                 ):
-                    self.sleep_fn(_retry_after_seconds(None, no_response_retries))
+                    self.sleep_fn(
+                        _retry_after_seconds(None, no_response_retries, self.jitter_fn)
+                    )
                     no_response_retries += 1
                     self.no_response_retries += 1
                     continue

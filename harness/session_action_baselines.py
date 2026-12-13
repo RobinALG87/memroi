@@ -31,29 +31,35 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-AGENT_HISTORY_PROTOCOL = "append-only-messages-per-action-retrieval-v7"
-AGENT_PROTOCOL_VERSION = 7
+AGENT_HISTORY_PROTOCOL = "append-only-messages-per-action-retrieval-v8"
+AGENT_PROTOCOL_VERSION = 8
 ACTION_PROTOCOL = "action_task"
-ACTION_PROTOCOL_VERSION = 7
-# Protocol v7 puts families whose recorded message times are implausible
-# as conversation time (see ``family_uses_logical_clock``) on logical
-# clocks: their recorded timestamps reach no arm. Scoring and the agent
-# wire contract are unchanged. v6 only changed the harness/provider
-# contract (agent calls retry no-response failures in-call); bundles,
-# corpus and rubric v3 scoring were unchanged then. Legacy v4 bundles
-# (corpus v1, rubric v2, pre-v5 manifests without a ``rubric_version``
-# field), v5 bundles (rubric v3, terminal no-response semantics) and v6
-# bundles (rubric v3, in-call no-response retries) remain verifiable:
-# the verifier accepts the (4, 4) pair as legacy, the (5, 5) and (6, 6)
-# pairs as previous, and the (7, 7) pair as current. Rubric v3 scoring
-# is only valid under protocol v5+; rubric v2 legacy scoring is
-# preserved.
+ACTION_PROTOCOL_VERSION = 8
+# Protocol v8 changes only the harness/provider retry policy:
+# transient HTTP (429/502/503/504) retries exponentially (7 retries,
+# 1 s base doubling, cap 64 s, equal jitter, Retry-After honoured
+# exactly) under a combined sleep-class cap of 8 per logical call,
+# symmetric on the agent and judge paths; the no-response limit is
+# unchanged. Scoring, the agent wire contract and the corpus are
+# unchanged, as they were under v7 (logical clocks for families whose
+# recorded message times are implausible as conversation time, see
+# ``family_uses_logical_clock``) and v6 (in-call no-response retries).
+# Legacy v4 bundles (corpus v1, rubric v2, pre-v5 manifests without a
+# ``rubric_version`` field), v5 bundles (rubric v3, terminal no-response
+# semantics), v6 bundles (rubric v3, in-call no-response retries) and
+# v7 bundles (rubric v3, logical clocks) remain verifiable: the
+# verifier accepts the (4, 4) pair as legacy, the (5, 5), (6, 6) and
+# (7, 7) pairs as previous, and the (8, 8) pair as current. Rubric v3
+# scoring is only valid under protocol v5+; rubric v2 legacy scoring
+# is preserved.
 LEGACY_PROTOCOL_VERSION = 4
 LEGACY_AGENT_HISTORY_PROTOCOL = "append-only-messages-per-action-retrieval-v4"
 PROTOCOL_VERSION_V5 = 5
 AGENT_HISTORY_PROTOCOL_V5 = "append-only-messages-per-action-retrieval-v5"
 PROTOCOL_VERSION_V6 = 6
 AGENT_HISTORY_PROTOCOL_V6 = "append-only-messages-per-action-retrieval-v6"
+PROTOCOL_VERSION_V7 = 7
+AGENT_HISTORY_PROTOCOL_V7 = "append-only-messages-per-action-retrieval-v7"
 # Injection cap of the sqlite_fts5 baseline only. Memory arms get no
 # benchmark cap (budget None): each memory keeps its own developer limit,
 # and a memory without one has none. raw_history injects the whole history
@@ -2389,6 +2395,13 @@ def aggregate_metrics(
         for call in call_rows
         if call.get("status") == "failed" and call.get("no_response_retry")
     )
+    # Absorbed transient-HTTP attempts, booked the same way: failed
+    # rows carrying the absorbed-retry marker only.
+    transient_retries = sum(
+        1
+        for call in call_rows
+        if call.get("status") == "failed" and call.get("transient_retry")
+    )
     agent_tokens = 0
     reasoning_values: list[int] = []
     for call in call_rows:
@@ -2437,6 +2450,7 @@ def aggregate_metrics(
         ],
         "action_count": total("action_count"),
         "no_response_retries": no_response_retries,
+        "transient_retries": transient_retries,
         "invalid_action_count": total("invalid_action_count"),
         "repeat_count": total("repeat_count"),
         "termination_reasons": [row["termination_reason"] for row in traces],
@@ -2699,8 +2713,9 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         errors.append("unexpected action-task protocol label")
     # Protocol v4 (legacy corpus v1 / rubric v2 bundles), v5 (previous:
     # rubric v3, terminal no-response semantics), v6 (previous: rubric
-    # v3, in-call no-response retries) and v7 (current: rubric v3,
-    # logical clocks for implausible recorded times) are all
+    # v3, in-call no-response retries), v7 (previous: rubric v3,
+    # logical clocks for implausible recorded times) and v8 (current:
+    # rubric v3, exponential transient-retry policy) are all
     # verifiable; rubric v3 is only valid under protocol v5+. Pre-v5
     # manifests carry no rubric_version and are read as legacy rubric
     # v2. The additive ``timestamp_clock`` manifest block is declared
@@ -2711,6 +2726,7 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         LEGACY_PROTOCOL_VERSION,
         PROTOCOL_VERSION_V5,
         PROTOCOL_VERSION_V6,
+        PROTOCOL_VERSION_V7,
         ACTION_PROTOCOL_VERSION,
     }:
         errors.append("unexpected action-task protocol version")
@@ -2720,6 +2736,7 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         LEGACY_PROTOCOL_VERSION: LEGACY_AGENT_HISTORY_PROTOCOL,
         PROTOCOL_VERSION_V5: AGENT_HISTORY_PROTOCOL_V5,
         PROTOCOL_VERSION_V6: AGENT_HISTORY_PROTOCOL_V6,
+        PROTOCOL_VERSION_V7: AGENT_HISTORY_PROTOCOL_V7,
         ACTION_PROTOCOL_VERSION: AGENT_HISTORY_PROTOCOL,
     }.get(protocol_version)  # type: ignore[arg-type]
     if (
@@ -2733,6 +2750,7 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         if protocol_version in {
             PROTOCOL_VERSION_V5,
             PROTOCOL_VERSION_V6,
+            PROTOCOL_VERSION_V7,
             ACTION_PROTOCOL_VERSION,
         }:
             errors.append("manifest missing rubric_version")
@@ -2741,6 +2759,7 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     elif rubric_version == 3 and protocol_version not in {
         PROTOCOL_VERSION_V5,
         PROTOCOL_VERSION_V6,
+        PROTOCOL_VERSION_V7,
         ACTION_PROTOCOL_VERSION,
     }:
         errors.append("rubric v3 requires protocol v5+")
@@ -2772,6 +2791,7 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     elif protocol_version in {
         PROTOCOL_VERSION_V5,
         PROTOCOL_VERSION_V6,
+        PROTOCOL_VERSION_V7,
         ACTION_PROTOCOL_VERSION,
     }:
         errors.append("metrics termination_reasons is missing (protocol v5+)")

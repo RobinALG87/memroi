@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use MemROI, please cite this software release."
 title: "MemROI: an open benchmark for current-state accuracy and lifecycle cost of agent memory"
-version: 0.3.0
-date-released: 2026-12-06
+version: 0.3.1
+date-released: 2026-12-13
 license: Apache-2.0
 license-url: https://github.com/sl4m3/memroi/blob/main/LICENSING.md
 authors:

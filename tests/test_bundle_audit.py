@@ -75,11 +75,11 @@ def _rewrite_manifest(bundle: Path, **changes) -> None:
     (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def test_v7_bundle_verifies_rescores_and_declares_timestamp_clock(tmp_path):
+def test_v8_bundle_verifies_rescores_and_declares_timestamp_clock(tmp_path):
     bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
     manifest = json.loads((bundle / "manifest.json").read_text("utf-8"))
-    assert manifest["protocol_version"] == 7
-    assert manifest["agent_protocol_version"] == 7
+    assert manifest["protocol_version"] == 8
+    assert manifest["agent_protocol_version"] == 8
     assert manifest["agent_history_protocol"] == sab.AGENT_HISTORY_PROTOCOL
     clock = manifest["timestamp_clock"]
     assert clock["rule"] == "family_uses_logical_clock"
@@ -110,11 +110,31 @@ def test_v6_legacy_bundle_still_verifies_and_rescores(tmp_path):
     assert result["ok"], result["errors"]
 
 
-def test_v7_bundle_with_v6_history_string_is_rejected(tmp_path):
+def test_v7_legacy_bundle_still_verifies_and_rescores(tmp_path):
     bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
-    forged = tmp_path / "v7_forged_history"
+    legacy = tmp_path / "v7_legacy"
+    shutil.copytree(bundle, legacy)
+    _rewrite_manifest(
+        legacy,
+        protocol_version=7,
+        agent_protocol_version=7,
+        agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V7,
+    )
+    rows = _rows(legacy / "calls.jsonl")
+    for row in rows:
+        if "agent_protocol_version" in row:
+            row["agent_protocol_version"] = 7
+    _write_rows(legacy / "calls.jsonl", rows)
+    assert sab.verify_action_bundle(legacy)["ok"]
+    result = rescore_action_bundle(legacy, **DATA)
+    assert result["ok"], result["errors"]
+
+
+def test_v8_bundle_with_v7_history_string_is_rejected(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    forged = tmp_path / "v8_forged_history"
     shutil.copytree(bundle, forged)
-    _rewrite_manifest(forged, agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V6)
+    _rewrite_manifest(forged, agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V7)
     verification = sab.verify_action_bundle(forged)
     assert not verification["ok"]
     assert any("history protocol" in e for e in verification["errors"])
@@ -562,8 +582,7 @@ def test_memory_and_provider_breaks_warn_while_an_overflow_does_not(
     assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
     out = capsys.readouterr().out
     assert (
-        "warn: 2 probes broken (memory_error: 1, provider_error: 1, "
-        "budget_exceeded: 0)"
+        "warn: 2 probes broken (memory_error: 1, provider_error: 1, budget_exceeded: 0)"
     ) in out
 
 
@@ -603,7 +622,7 @@ def _edit_metrics(bundle: Path, change) -> None:
     metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
 
 
-def test_deleted_termination_reasons_fail_the_audit_at_protocol_v7(tmp_path, capsys):
+def test_deleted_termination_reasons_fail_the_audit_at_protocol_v8(tmp_path, capsys):
     # The key is what the broken-probe gate reads: a v5+ bundle without it is
     # an edit, not a legacy bundle.
     run_dir = _run(tmp_path, ["no_memory"])
@@ -718,9 +737,7 @@ def test_legacy_metrics_without_fields_total_warn_with_the_excluded_fields(
     )
 
 
-def test_legacy_metrics_without_empty_traces_carry_no_fields_warning(
-    tmp_path, capsys
-):
+def test_legacy_metrics_without_empty_traces_carry_no_fields_warning(tmp_path, capsys):
     # Nothing is left out of a field count without empty traces, so metrics
     # that predate fields_total get no warning.
     run_dir = _run(tmp_path, ["no_memory"])
