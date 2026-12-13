@@ -8,6 +8,7 @@ the canonical runner on the mini config end to end with those seams.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import copy
 import hashlib
@@ -100,6 +101,8 @@ class FakeClient:
         self.log_messages: list[tuple[str, tuple[Any, ...]]] = []
         # (message, args) logged at DEBUG on the temporal-date logger by add_episode.
         self.date_debug_messages: list[tuple[str, tuple[Any, ...]]] = []
+        # Edges graphiti-core drops for an empty fact, counted by the LLM wrapper.
+        self.empty_fact_edges = 0
 
     def add_episode(self, **kwargs: Any) -> dict[str, int]:
         if self.fail_add:
@@ -109,6 +112,8 @@ class FakeClient:
             logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).warning(message, *args)
         for message, args in self.date_debug_messages:
             logging.getLogger(gb.TEMPORAL_DATE_LOGGER).debug(message, *args)
+        for _ in range(self.empty_fact_edges):
+            gb._count_edge_warning_stat("edges_dropped_empty_fact")
         if self.meter is not None and self.metered:
             self.meter.charge(llm=True)
         return {"nodes": 2, "edges": 1}
@@ -643,7 +648,9 @@ def test_dropped_edges_are_counted_as_edges_dropped_not_as_failures(message) -> 
     assert backend.stats()["edge_date_parse_failures"] == 0
 
 
-def test_other_edge_warnings_are_not_counted_as_drops() -> None:
+def test_another_warning_on_the_edge_logger_is_not_counted_as_a_drop() -> None:
+    # A WARNING on the same logger that does not drop an edge (the notice that
+    # dangling endpoints were materialized; the edge is kept) is not edges_dropped.
     client = FakeClient()
     client.log_messages = [
         ("Materialized %d dangling edge endpoint node(s) for group_id=%s", (1, "g")),
@@ -672,31 +679,219 @@ def test_install_lowers_only_the_temporal_logger_to_debug() -> None:
     assert not logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).isEnabledFor(logging.DEBUG)
 
 
-# Each counted text, with the logger and module that must log it at that level. A
-# graphiti-core release that changes a text would otherwise zero its counter silently.
-_COUNTED_TEXTS = [
-    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_TIMESTAMP_WARNING, "warning"),
-    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_VALID_AT_WARNING, "warning"),
-    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_INVALID_AT_WARNING_PREFIX, "warning"),
-    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_EMPTY_ENDPOINT_WARNING, "warning"),
-    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_NODE_NOT_FOUND_WARNING, "warning"),
-    (gb.TEMPORAL_DATE_LOGGER, "utils/maintenance/temporal_edge_utils.py", gb.TEMPORAL_DATE_DEBUG_MESSAGES[0], "debug"),
-    (gb.TEMPORAL_DATE_LOGGER, "utils/maintenance/temporal_edge_utils.py", gb.TEMPORAL_DATE_DEBUG_MESSAGES[1], "debug"),
+class _AnswerLLM:
+    """Stands in for the LLM: every call gets the same canned answer."""
+
+    def __init__(self, answer: dict[str, Any]) -> None:
+        self.answer = answer
+        self.calls = 0
+
+    async def generate_response(self, messages, response_model=None, **kwargs):
+        self.calls += 1
+        return self.answer
+
+
+def _edge_answer(source: str, target: str, fact: str) -> dict[str, Any]:
+    return {
+        "source_entity_name": source,
+        "target_entity_name": target,
+        "relation_type": "KNOWS",
+        "fact": fact,
+        "valid_at": None,
+        "invalid_at": None,
+    }
+
+
+def _extract_edges_from(edges: list[dict[str, Any]]) -> list[Any]:
+    """Runs graphiti-core's own extract_edges on one canned ExtractedEdges answer.
+
+    The wrapper installed on the fake LLM is the one the harness installs.
+    """
+    from graphiti_core.nodes import EntityNode, EpisodeType, EpisodicNode
+    from graphiti_core.utils.maintenance import edge_operations
+
+    now = datetime.now(timezone.utc)
+    episode = EpisodicNode(
+        name="episode",
+        group_id="g",
+        source=EpisodeType.message,
+        source_description="test",
+        content="user: Alice knows Bob",
+        valid_at=now,
+        created_at=now,
+    )
+    nodes = [
+        EntityNode(name=name, group_id="g", labels=[], created_at=now)
+        for name in ("Alice", "Bob")
+    ]
+    llm = _AnswerLLM({"edges": edges})
+    gb.install_empty_fact_counter(llm)
+    extracted, _ = asyncio.run(
+        edge_operations.extract_edges(
+            SimpleNamespace(llm_client=llm), episode, nodes, [], {}, group_id="g"
+        )
+    )
+    assert llm.calls == 1
+    return extracted
+
+
+def test_empty_fact_edges_are_counted_once_and_kept_out_of_the_graph() -> None:
+    pytest.importorskip("graphiti_core")
+    client = FakeClient()
+    backend = _backend(client)
+    answer = [
+        _edge_answer("Alice", "Bob", "Alice knows Bob"),  # kept
+        _edge_answer("Alice", "Bob", "   "),  # empty fact: counted by the wrapper
+        _edge_answer("", "Bob", ""),  # empty source: a WARNING, not a fact count
+        _edge_answer("Alice", " ", "Alice knows Bob too"),  # empty target: WARNING
+    ]
+    unattributed = gb.unattributed_edge_warnings()
+    token = gb._family_edge_warning_sink.set(backend._count_edge_warning)
+    try:
+        extracted = _extract_edges_from(answer)
+    finally:
+        gb._family_edge_warning_sink.reset(token)
+    assert [edge.fact for edge in extracted] == ["Alice knows Bob"]
+    assert backend.stats()["edges_dropped_empty_fact"] == 1
+    assert backend.stats()["edges_dropped"] == 2
+    assert gb.unattributed_edge_warnings() == unattributed
+
+
+def test_empty_fact_edge_without_a_family_is_arm_level() -> None:
+    pytest.importorskip("graphiti_core")
+    gb.install_edge_warning_counter()
+    before = gb.unattributed_edge_warnings()["edges_dropped_empty_fact"]
+    _extract_edges_from([_edge_answer("Alice", "Bob", "")])
+    assert gb.unattributed_edge_warnings()["edges_dropped_empty_fact"] == before + 1
+
+
+def test_install_raises_the_edge_logger_to_warning_when_it_is_quieter() -> None:
+    edge_logger = logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER)
+    saved = edge_logger.level
+    edge_logger.setLevel(logging.ERROR)
+    try:
+        gb.install_edge_warning_counter()
+        assert edge_logger.isEnabledFor(logging.WARNING)
+    finally:
+        edge_logger.setLevel(saved)
+
+
+def test_live_client_hands_graphiti_the_llm_client_with_the_empty_fact_counter(
+    monkeypatch,
+) -> None:
+    if not _pinned_checkout_requested():
+        pytest.skip("no pinned graphiti mcp-v1.1.5 checkout: set GRAPHITI_MCP_ROOT")
+    # The harness builds the LLM client itself, and the counter must be on that
+    # client before Graphiti receives it. Only the network call, the graph driver
+    # and Graphiti are replaced here.
+    graphiti_core = pytest.importorskip("graphiti_core")
+    from graphiti_core.driver import falkordb_driver
+    from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+    from graphiti_core.prompts.extract_edges import ExtractedEdges
+
+    seen: dict[str, Any] = {}
+
+    class FakeGraphiti:
+        def __init__(self, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+        async def build_indices_and_constraints(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def canned_answer(self, messages, response_model=None, **kwargs):
+        return {"edges": [_edge_answer("Alice", "Bob", "")]}
+
+    monkeypatch.setattr(graphiti_core, "Graphiti", FakeGraphiti)
+    monkeypatch.setattr(falkordb_driver, "FalkorDriver", lambda **kwargs: object())
+    monkeypatch.setattr(OpenAIGenericClient, "generate_response", canned_answer)
+    client = gb.LiveGraphitiClient(
+        _resolved(),
+        group_id="g",
+        llm_base_url="http://unused.invalid/v1",
+        embedding_base_url="http://unused.invalid/v1",
+        api_key="test-key",
+    )
+    try:
+        llm_client = seen["llm_client"]
+        before = gb.unattributed_edge_warnings()["edges_dropped_empty_fact"]
+        asyncio.run(llm_client.generate_response([], response_model=ExtractedEdges))
+        after = gb.unattributed_edge_warnings()["edges_dropped_empty_fact"]
+        assert after == before + 1
+    finally:
+        client.close()
+
+
+# Each counted message, as the installed graphiti-core logs it: (module, level,
+# message, positional args after the message, f-string fields). The counters match
+# the whole message, so the source must match it exactly, with the same arguments.
+_VENDOR_LOG_CALLS = [
+    ("utils/maintenance/edge_operations.py", "warning",
+     gb.EDGE_TIMESTAMP_WARNING, 1, 0),
+    ("utils/maintenance/edge_operations.py", "warning",
+     gb.EDGE_VALID_AT_WARNING, 0, 0),
+    ("utils/maintenance/edge_operations.py", "warning",
+     gb.EDGE_INVALID_AT_WARNING_PREFIX, 0, 2),
+    ("utils/maintenance/edge_operations.py", "warning",
+     gb.EDGE_EMPTY_ENDPOINT_WARNING, 0, 0),
+    ("utils/maintenance/edge_operations.py", "warning",
+     gb.EDGE_NODE_NOT_FOUND_WARNING, 0, 0),
+    ("utils/maintenance/temporal_edge_utils.py", "debug",
+     gb.TEMPORAL_DATE_DEBUG_MESSAGES[0], 1, 0),
+    ("utils/maintenance/temporal_edge_utils.py", "debug",
+     gb.TEMPORAL_DATE_DEBUG_MESSAGES[1], 1, 0),
 ]
 
 
-@pytest.mark.parametrize(("logger_name", "module", "text", "level"), _COUNTED_TEXTS)
-def test_counted_texts_match_the_installed_graphiti_core(
-    logger_name, module, text, level
+def _logged_message(call: ast.Call) -> tuple[str, int, int] | None:
+    """(literal text, positional args after it, f-string fields) of a logger call."""
+    first = call.args[0]
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return first.value, len(call.args) - 1, 0
+    if isinstance(first, ast.JoinedStr):
+        leading = first.values[0]
+        text = leading.value if isinstance(leading, ast.Constant) else ""
+        fields = sum(isinstance(part, ast.FormattedValue) for part in first.values)
+        return text, len(call.args) - 1, fields
+    return None
+
+
+@pytest.mark.parametrize(
+    ("module", "level", "message", "args", "fields"), _VENDOR_LOG_CALLS
+)
+def test_counted_messages_match_the_installed_graphiti_core(
+    module, level, message, args, fields
 ) -> None:
     graphiti_core = pytest.importorskip("graphiti_core")
-    assert logger_name == "graphiti_core." + module.removesuffix(".py").replace(
-        "/", "."
-    )
     source = (Path(graphiti_core.__file__).parent / module).read_text(encoding="utf-8")
-    assert any(
-        text in line and f"logger.{level}(" in line for line in source.splitlines()
-    ), f"{text!r} is no longer logged with logger.{level}() in {module}"
+    calls = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == level
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "logger"
+        and node.args
+    ]
+    logged = [_logged_message(call) for call in calls]
+    assert (message, args, fields) in logged, (
+        f"{message!r} is not logged with logger.{level}() in {module} with "
+        f"{args} argument(s) and {fields} f-string field(s)"
+    )
+
+
+def test_counted_loggers_are_the_installed_modules() -> None:
+    graphiti_core = pytest.importorskip("graphiti_core")
+    package = Path(graphiti_core.__file__).parent
+    assert gb.EDGE_TIMESTAMP_LOGGER == "graphiti_core.utils.maintenance.edge_operations"
+    assert gb.TEMPORAL_DATE_LOGGER == (
+        "graphiti_core.utils.maintenance.temporal_edge_utils"
+    )
+    assert (package / "utils/maintenance/edge_operations.py").is_file()
+    assert (package / "utils/maintenance/temporal_edge_utils.py").is_file()
 
 
 def test_edge_timestamp_failures_are_additive_stage_deltas() -> None:
@@ -725,7 +920,7 @@ def test_edge_date_warnings_are_counted_as_date_parse_failures() -> None:
     client = FakeClient()
     client.log_messages = [
         (gb.EDGE_VALID_AT_WARNING, ()),
-        (f"{gb.EDGE_INVALID_AT_WARNING_PREFIX} ValueError. Input: soon", ()),
+        (f"{gb.EDGE_INVALID_AT_WARNING_PREFIX}ValueError. Input: soon", ()),
     ]
     backend = _backend(client)
     before = backend.stats()
@@ -1085,7 +1280,7 @@ def test_runner_counts_edge_date_failures_without_failing_families(tmp_path) -> 
         client = inner(resolved, group_id=group_id, scenario_id=scenario_id)
         client.log_messages = [
             (gb.EDGE_VALID_AT_WARNING, ()),
-            (f"{gb.EDGE_INVALID_AT_WARNING_PREFIX} ValueError. Input: soon", ()),
+            (f"{gb.EDGE_INVALID_AT_WARNING_PREFIX}ValueError. Input: soon", ()),
         ]
         client.date_debug_messages = [
             ("Error parsing valid_at: %s", ("2026-13-40",)),
@@ -1110,6 +1305,47 @@ def test_runner_counts_edge_date_failures_without_failing_families(tmp_path) -> 
         if line.strip()
     ]
     assert probes and all(row["status"] != "memory_error" for row in probes)
+
+
+def test_runner_counts_edge_drops_without_failing_families(
+    tmp_path, monkeypatch
+) -> None:
+    clients: dict[str, FakeClient] = {}
+    config = _offline_graphiti_config(tmp_path, clients)
+    inner = config["_graphiti_client_factory"]
+
+    def drop_factory(resolved, *, group_id: str, scenario_id: str) -> FakeClient:
+        client = inner(resolved, group_id=group_id, scenario_id=scenario_id)
+        client.log_messages = [(gb.EDGE_NODE_NOT_FOUND_WARNING, ())]
+        client.empty_fact_edges = 3
+        return client
+
+    config["_graphiti_client_factory"] = drop_factory
+    rows_by_family: dict[str, list[dict[str, Any]]] = {}
+    real_delta = gb.GraphitiBackend.stats_delta
+
+    def recording(self, before):
+        row = real_delta(self, before)
+        rows_by_family.setdefault(self.scenario_id, []).append(row)
+        return row
+
+    monkeypatch.setattr(gb.GraphitiBackend, "stats_delta", recording)
+    runner.run(config)
+    bundle_dir = tmp_path / config["name"] / "graphiti"
+    metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
+    extraction = metrics["memory_extraction"]
+    written = sum(len(c.episodes) for c in clients.values())
+    assert written > 0
+    assert extraction["edges_dropped"] == written
+    assert extraction["edges_dropped_unattributed"] == 0
+    assert extraction["edges_dropped_empty_fact"] == 3 * written
+    assert extraction["edges_dropped_empty_fact_unattributed"] == 0
+    assert extraction["family_errors"] == []
+    # The stage rows (stats_delta, _ADDITIVE) add up to the same counts per family.
+    for scenario_id, rows in rows_by_family.items():
+        episodes = len(clients[scenario_id].episodes)
+        assert sum(row["edges_dropped"] for row in rows) == episodes
+        assert sum(row["edges_dropped_empty_fact"] for row in rows) == 3 * episodes
 
 
 def test_runner_counts_the_start_probe_in_the_first_stage(
@@ -1191,6 +1427,7 @@ def test_width_mismatch_in_any_family_stops_the_run_before_any_ingest(
     _add_second_family(monkeypatch)
     clients: dict[str, FakeClient] = {}
     config = _offline_graphiti_config(tmp_path, clients)
+    config["workers"] = 2
     inner = config["_graphiti_client_factory"]
 
     def factory(resolved, *, group_id: str, scenario_id: str) -> FakeClient:
@@ -1208,9 +1445,21 @@ def test_width_mismatch_in_any_family_stops_the_run_before_any_ingest(
 
 
 class _LoopMeteredClient(LoopBackedClient):
-    """LoopBackedClient that charges its meter once per add_episode, as FakeClient does."""
+    """LoopBackedClient that charges its meter once per add_episode, as FakeClient does.
+
+    The first add_episode of each family waits at ``rendezvous``, so both families
+    are inside add_episode at the same time: the families really run in parallel.
+    """
+
+    def __init__(self, warnings_per_episode: int, *, rendezvous) -> None:
+        super().__init__(warnings_per_episode, kind="timestamp")
+        self.rendezvous = rendezvous
+        self.thread_id: int | None = None
 
     def add_episode(self, **kwargs: Any) -> dict[str, int]:
+        if self.thread_id is None:
+            self.thread_id = threading.get_ident()
+            self.rendezvous.wait()
         result = super().add_episode(**kwargs)
         if self.meter is not None:
             self.meter.charge(llm=True)
@@ -1220,13 +1469,15 @@ class _LoopMeteredClient(LoopBackedClient):
 def test_two_parallel_families_attribute_loop_warnings_to_their_own_rows(
     tmp_path, monkeypatch
 ) -> None:
-    # Two families ingest in parallel. Each family's loop warnings land in its own
-    # stage rows, and the rows add up to the warnings that family caused.
+    # Two families on two workers. Each family's loop warnings land in its own stage
+    # rows, and the rows add up to the warnings that family caused.
     _add_second_family(monkeypatch)
     per_episode = {SECOND_FAMILY: 1}
+    rendezvous = threading.Barrier(2, timeout=30)
     clients: dict[str, _LoopMeteredClient] = {}
     meters: dict[str, FakeMeter] = {}
     config = _offline_graphiti_config(tmp_path, {})
+    config["workers"] = 2
     meter_inner = config["_graphiti_meter_factory"]
 
     def meter_factory(scenario_id: str) -> FakeMeter:
@@ -1234,7 +1485,9 @@ def test_two_parallel_families_attribute_loop_warnings_to_their_own_rows(
         return meters[scenario_id]
 
     def client_factory(resolved, *, group_id: str, scenario_id: str):
-        client = _LoopMeteredClient(per_episode.get(scenario_id, 3), kind="timestamp")
+        client = _LoopMeteredClient(
+            per_episode.get(scenario_id, 3), rendezvous=rendezvous
+        )
         client.meter = meters.get(scenario_id)
         clients[scenario_id] = client
         return client
@@ -1257,14 +1510,18 @@ def test_two_parallel_families_attribute_loop_warnings_to_their_own_rows(
                 encoding="utf-8"
             )
         )
+        extraction = metrics["memory_extraction"]
         assert set(rows) == set(clients) and len(rows) == 2
-        assert metrics["memory_extraction"]["edge_timestamp_failures_unattributed"] == 0
-        assert metrics["memory_extraction"]["family_errors"] == []
+        assert len({client.thread_id for client in clients.values()}) == 2
+        assert extraction["edge_timestamp_failures_unattributed"] == 0
+        assert extraction["family_errors"] == []
         for scenario, family_rows in rows.items():
             episodes = sum(row["episodes"] for row in family_rows)
             assert episodes > 0
             expected = per_episode.get(scenario, 3) * episodes
-            assert sum(row["edge_timestamp_failures"] for row in family_rows) == expected
+            assert (
+                sum(row["edge_timestamp_failures"] for row in family_rows) == expected
+            )
             assert sum(row["embedding_calls"] for row in family_rows) == (
                 meters[scenario].snapshot()["embedding_calls"]
             )

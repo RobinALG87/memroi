@@ -78,12 +78,12 @@ step is logged at DEBUG (``TEMPORAL_DATE_DEBUG_MESSAGES``), and a filter
 counts it without letting the line reach any handler. The dates are dropped
 either way. These are counted per family as ``edge_timestamp_failures`` and
 ``edge_date_parse_failures``; they are data-quality evidence, not a family
-failure. The counters cover only the log lines named here. An edge dropped
+failure. The log-based counters cover only the lines named here. An edge dropped
 with a WARNING (``EDGE_EMPTY_ENDPOINT_WARNING``,
 ``EDGE_NODE_NOT_FOUND_WARNING``) is counted as ``edges_dropped``, one per
-warning. graphiti-core also drops an edge with an empty fact without any
-log line; that drop cannot be counted without changing graphiti-core and is
-declared in the manifest and in docs/GRAPHITI.md.
+warning. An edge with an empty fact is dropped with no log line; it is counted
+from the ExtractedEdges answer (``edges_dropped_empty_fact``) by the wrapper that
+``install_empty_fact_counter`` puts on the LLM client.
 
 Reflection: graphiti-core resolves and invalidates contradicting facts
 inside ``add_episode`` itself (its temporal consolidation). Community
@@ -169,7 +169,7 @@ _LOGICAL_EPOCH = 1767225600.0
 EDGE_TIMESTAMP_LOGGER = "graphiti_core.utils.maintenance.edge_operations"
 EDGE_TIMESTAMP_WARNING = "Failed to extract timestamps for edge %s"
 EDGE_VALID_AT_WARNING = "Error parsing valid_at date, skipping"
-EDGE_INVALID_AT_WARNING_PREFIX = "WARNING: Error parsing invalid_at date:"
+EDGE_INVALID_AT_WARNING_PREFIX = "WARNING: Error parsing invalid_at date: "
 EDGE_EMPTY_ENDPOINT_WARNING = "Skipping edge with empty source or target entity name"
 EDGE_NODE_NOT_FOUND_WARNING = "Could not find source or target node for extracted edge"
 
@@ -835,6 +835,7 @@ class LiveGraphitiClient:
             _shipped_entity_type_configs(root, schema)
         )
         llm_client = factories.LLMClientFactory.create(llm_cfg)
+        install_empty_fact_counter(llm_client)
         embedder = factories.EmbedderFactory.create(emb_cfg)
         self._embedder = embedder
         cross_encoder = factories.CrossEncoderFactory.create(llm_cfg, emb_cfg)
@@ -1005,6 +1006,7 @@ _EDGE_WARNING_STATS = (
     "edge_timestamp_failures",
     "edge_date_parse_failures",
     "edges_dropped",
+    "edges_dropped_empty_fact",
 )
 
 # Arm-level counts for drops with no family in context. A leaf lock: nothing
@@ -1107,6 +1109,49 @@ def install_edge_warning_counter() -> None:
             date_logger.setLevel(logging.DEBUG)
 
 
+def install_empty_fact_counter(llm_client: Any) -> None:
+    """Count the edges extract_edges drops for an empty fact, from the LLM answer.
+
+    extract_edges makes one ``ExtractedEdges`` call per episode and reads that
+    answer in one loop. An edge whose fact is empty is skipped there with no log
+    line (edge_operations.py, ``if not edge_data.fact.strip()``), so no log
+    counter sees it. This wrapper forwards every call and answer unchanged. It
+    counts the edges of an ``ExtractedEdges`` answer that the loop skips for an
+    empty fact, with the loop's own order of checks: an edge with an empty
+    endpoint name is skipped earlier, as a WARNING (``edges_dropped``), and is
+    not counted here. Counted per family, like the other counters.
+    """
+
+    from graphiti_core.prompts.extract_edges import ExtractedEdges
+
+    original = llm_client.generate_response
+
+    async def generate_response(*args: Any, **kwargs: Any) -> Any:
+        answer = await original(*args, **kwargs)
+        response_model = kwargs.get(
+            "response_model", args[1] if len(args) > 1 else None
+        )
+        if response_model is ExtractedEdges:
+            _count_empty_fact_edges(ExtractedEdges, answer)
+        return answer
+
+    llm_client.generate_response = generate_response
+
+
+def _count_empty_fact_edges(extracted_edges: type, answer: Any) -> None:
+    from pydantic import ValidationError
+
+    try:
+        edges = extracted_edges(**answer).edges
+    except (ValidationError, TypeError):
+        return  # the loop's own parse fails on this answer: nothing is read
+    for edge in edges:
+        if not edge.source_entity_name.strip() or not edge.target_entity_name.strip():
+            continue  # skipped earlier, and counted as edges_dropped
+        if not edge.fact.strip():
+            _count_edge_warning_stat("edges_dropped_empty_fact")
+
+
 def unattributed_edge_warnings() -> dict[str, int]:
     """Arm-level counts of edge drops that had no family in context."""
 
@@ -1133,6 +1178,7 @@ class _Stats:
     edge_timestamp_failures: int = 0
     edge_date_parse_failures: int = 0
     edges_dropped: int = 0
+    edges_dropped_empty_fact: int = 0
     community_builds: int = 0
     communities: int = 0
     search_calls: int = 0
@@ -1162,6 +1208,7 @@ _ADDITIVE = (
     "edge_timestamp_failures",
     "edge_date_parse_failures",
     "edges_dropped",
+    "edges_dropped_empty_fact",
     "community_builds",
     "communities",
     "search_calls",
@@ -1568,6 +1615,7 @@ __all__ = [
     "graphiti_core_installed_version",
     "group_id_for",
     "install_edge_warning_counter",
+    "install_empty_fact_counter",
     "make_live_client_factory",
     "render_episode",
     "resolve_graphiti_secrets",

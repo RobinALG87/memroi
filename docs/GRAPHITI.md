@@ -21,7 +21,8 @@ silently.
 ## What comes from the developer, unchanged
 
 - LLM, embedder and cross-encoder clients: built by the server's
-  `services/factories.py` from the server's `config/schema.py`. For an
+  `services/factories.py` from the server's
+  `mcp_server/src/config/schema.py`. For an
   OpenAI-compatible endpoint that is not api.openai.com the factory
   picks `OpenAIGenericClient` (`structured_output_mode: json_schema`).
   Temperature is the schema default, `null`: the request carries
@@ -35,16 +36,23 @@ silently.
 - Retries, three layers. (1) The OpenAI SDK inside graphiti-core's
   `AsyncOpenAI` client: default `max_retries` 2, so 3 HTTP attempts, on
   408, 409, 429, 5xx, timeouts and connection errors. The MCP config's
-  `max_retries` (`config/schema.py`, 3) is never passed to it. A 5xx the
+  `max_retries` (`mcp_server/src/config/schema.py`, 3) is never passed to it.
+  It obeys the `x-should-retry` response header (`openai/_base_client.py`,
+  lines 797-805). A 5xx the
   SDK gives up on surfaces as `openai.InternalServerError`, and
   graphiti-core does not retry that. (2) graphiti-core's tenacity wrapper
-  around its LLM call (`llm_client/client.py`): 4 attempts on its own
-  `RateLimitError` (an SDK 429 after its retries), `EmptyResponseError`,
+  around its LLM call (`graphiti_core/llm_client/client.py`, lines 119-132):
+  4 attempts, waiting `wait_random_exponential(multiplier=10, min=5, max=120)`
+  seconds, on its own `RateLimitError` (an SDK 429 after its retries),
+  `EmptyResponseError`,
   `JSONDecodeError` and httpx 5xx errors (`is_server_or_retry_error`); the
   httpx 5xx branch never fires on the OpenAI path. (3) The benchmark route
   (`retry_rate_limited`, `harness/metering_proxy.py`), on the LLM leg only:
-  429 up to 6 retries, 502/503/504 up to 3 retries on 2, 5 and 15 s
-  pauses, each taken only if its pause fits in the route's request timeout;
+  429 up to 6 retries, each after the upstream's `Retry-After` (seconds or an
+  HTTP date), or after 1, 2, 4 ... s (2^n) when there is none, capped at 60 s
+  (`_retry_after_delay`, `harness/metering_proxy.py`, lines 140-167);
+  502/503/504 up to 3 retries on 2, 5 and 15 s pauses, each taken only if
+  its pause fits in the route's request timeout;
   the proxy does not retry 500 or the embedding leg. Reranker calls use the
   SDK directly with layers 1 and 3; the embedder has layer 1 only. Checked
   offline with `httpx.MockTransport`: a 429 through `generate_response`
@@ -94,11 +102,17 @@ silently.
   default is 1536, so a forgotten setting would otherwise be cut silently.
   The call is metered and counted in the family's first stage row, so the
   per-stage rows add up to the family's total.
+- **Where the values live.** A family's counts are in that family's stage
+  rows (each stage row is the backend's counter delta for that stage).
+  `memory_extraction` in the run's metrics holds the arm totals, the sum
+  over the families, with the `_unattributed` counts beside them. Where a
+  counter below says `(per family)`, its value is in the stage rows.
 - **`edge_timestamp_failures` (per family).** graphiti-core catches a
   failed per-edge timestamp extraction, logs `Failed to extract timestamps
   for edge %s` (`graphiti_core/utils/maintenance/edge_operations.py`) and
   keeps the edge without `valid_at` / `invalid_at`. The arm counts that
-  warning per family: the family is set in a context variable around each
+  warning per family, in that family's stage rows: the family is set in a
+  context variable around each
   `add_episode`, so parallel families do not mix. It is a data-quality
   counter; the run goes on and the family is not failed.
 - **`edge_timestamp_failures_unattributed` (arm).** Warnings with no family
@@ -115,33 +129,58 @@ silently.
   invalid_at date: ...`. `apply_extracted_timestamps`
   (`temporal_edge_utils.py`) logs `Error parsing valid_at: ...` and
   `Error parsing invalid_at: ...` at DEBUG, which graphiti-core's default
-  logging does not emit. The arm counts all four per family, the same way
-  as `edge_timestamp_failures`. The DEBUG lines are counted by a filter on
+  logging does not emit. The arm counts all four per family, in the stage rows, the
+  same way as `edge_timestamp_failures`. The DEBUG lines are counted by a filter on
   that module's logger and never reach a handler; the module's WARNING
   records pass unchanged. It is a data-quality counter; the run goes on and
   the family is not failed.
 - **`edge_date_parse_failures_unattributed` (arm).** Date drops from any of
   the four sites with no family in context. None are expected.
-- **`edges_dropped` (per family).** graphiti-core drops a whole edge with
-  a WARNING when its source or target entity name is empty ("Skipping edge
-  with empty source or target entity name") or its source or target node is
-  not found ("Could not find source or target node for extracted edge"), in
-  `extract_edges` (`edge_operations.py`). One warning is one dropped edge.
-  The arm counts both per family, as the date counters are counted. It is a
-  data-quality counter; the run goes on and the family is not failed.
+- **`edges_dropped` (per family).** graphiti-core drops a whole edge in
+  `extract_edges` (`edge_operations.py`) when its source or target entity
+  name is empty (WARNING 'Skipping edge with empty source or target entity
+  name', line 260) or its source or target node is not found (WARNING
+  'Could not find source or target node for extracted edge', line 324). One
+  warning is one dropped edge. The arm counts both per family, in the stage
+  rows, as the date counters are counted. It is a data-quality counter; the
+  run goes on and the family is not failed.
 - **`edges_dropped_unattributed` (arm).** Drops with no family in context.
   None are expected.
-- **Not counted (declared).** An edge with an empty fact is skipped with no
-  log line (`edge_operations.py`, `if not edge_data.fact.strip()`), so no
-  counter can see it without changing graphiti-core. A drop for a relation
-  type outside a strict ontology logs only at DEBUG, which is not counted;
-  it cannot occur here, because `strict_edge_types` stays False (the
-  `add_episode` default; the harness does not pass it).
+- **`edges_dropped_empty_fact` (per family).** graphiti-core also drops an
+  edge whose `fact` is empty, with no log line (`if not
+  edge_data.fact.strip()`, `edge_operations.py`, line 263). The harness
+  counts these from the LLM answer. `install_empty_fact_counter`
+  (`harness/graphiti_backend.py`) wraps the client's `generate_response`,
+  forwards every call and answer unchanged, and for each `ExtractedEdges`
+  answer counts the edges that the loop skips for an empty fact. The wrapper
+  follows the loop's order: an edge with an empty endpoint name is skipped
+  earlier, as a WARNING, and is counted only in `edges_dropped`.
+  `extract_edges` makes one `ExtractedEdges` call per episode, so each answer
+  is read once. A failed attempt is retried inside the client (see the
+  retries above) and is counted only if its answer is returned. It is a
+  data-quality counter; the run goes on and the family is not failed.
+- **`edges_dropped_empty_fact_unattributed` (arm).** Counted with no family
+  in context. None are expected.
+- **Not counted (declared).** A drop for a relation type outside a strict
+  ontology logs only at DEBUG, which is not counted; it cannot occur here,
+  because `strict_edge_types` stays False (the `add_episode` default; the
+  harness does not pass it).
+- **Not a loss, not counted.** An exact duplicate edge is skipped by the
+  dedupe (`find_exact_duplicate_edge`, `edge_operations.py`, line 505): an
+  identical edge is already kept. A WARNING that the LLM returned invalid
+  `duplicate_facts` or `contradicted_facts` indices (lines 996 and 1013)
+  keeps the edge. The 'Materialized ... dangling edge endpoint node(s)'
+  WARNING (line 396) keeps the edge too.
 - **Logger levels (side effects).** The counters change two graphiti-core
-  loggers and no others. `edge_operations` is raised to WARNING if it is
-  quieter. `temporal_edge_utils` is lowered to DEBUG, with a filter on that
-  logger that counts its DEBUG date drops and drops the records below the
-  level it had before, so those reach no handler, root included. WARNING
+  loggers and no others. In the shipped logger setup, `edge_operations` is
+  raised to WARNING if it is quieter, so its WARNINGs are emitted.
+  `temporal_edge_utils` is lowered to DEBUG, with a filter on that logger
+  that counts its DEBUG date drops and drops the records below the level it
+  had before. In the shipped setup that level is WARNING (the default root
+  level), so those DEBUG lines reach no handler, root included. If the
+  caller had preset a level above DEBUG or WARNING, the filter drops more
+  records (everything that preset level would have dropped), because it
+  passes exactly the records the previous effective level passed. WARNING
   records from that module pass unchanged, and propagation is not touched.
 - **Memory injection budget.** The overlay's `memory_injection_budget_tokens`
   (4096) does not apply to this arm. Memory arms get no benchmark cap

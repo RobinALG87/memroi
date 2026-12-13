@@ -6940,20 +6940,23 @@ def _load_graphiti_overlay(
             "provider accepts both values (live probe 2026-12-13)",
             "retries, three layers: (1) the OpenAI SDK: AsyncOpenAI default "
             "max_retries 2 (3 HTTP attempts) on 408, 409, 429, 5xx, timeouts and "
-            "connection errors; the MCP config's max_retries (schema.py, 3) is "
-            "never passed to it; a 5xx the SDK gives up on surfaces as "
-            "openai.InternalServerError, which is not retried again; (2) "
-            "graphiti-core's tenacity wrapper around its LLM call (client.py): 4 "
-            "attempts on graphiti's RateLimitError (an SDK 429 after its "
-            "retries), EmptyResponseError, JSONDecodeError and httpx 5xx "
-            "(is_server_or_retry_error); the httpx 5xx branch never fires on the "
-            "OpenAI path; (3) the benchmark route (retry_rate_limited, "
-            "metering_proxy.py): on the LLM leg only, 429 up to 6 retries, "
-            "502/503/504 up to 3 retries on 2/5/15 s pauses, a retry taken only "
-            "if its pause fits within the route's request timeout; the proxy "
-            "does not retry 500 or the embedding leg. The reranker calls the SDK "
-            "directly with layers 1 and 3 (no tenacity); the embedder has layer 1 "
-            "only",
+            "connection errors; it obeys the x-should-retry header "
+            "(openai/_base_client.py:797-805). The MCP config's max_retries "
+            "(mcp_server/src/config/schema.py, 3) is never passed to it. A 5xx the "
+            "SDK gives up on surfaces as openai.InternalServerError, which is not "
+            "retried again. (2) graphiti-core's tenacity wrapper around its LLM call "
+            "(graphiti_core/llm_client/client.py:119-132): 4 attempts, waiting "
+            "wait_random_exponential(multiplier=10, min=5, max=120) s, on graphiti's "
+            "RateLimitError (an SDK 429 after its retries), EmptyResponseError, "
+            "JSONDecodeError and httpx 5xx (is_server_or_retry_error); the httpx 5xx "
+            "branch never fires on the OpenAI path. (3) The benchmark route "
+            "(retry_rate_limited, metering_proxy.py), on the LLM leg only: 429 up to "
+            "6 retries, pausing for Retry-After or 1, 2, 4 ... s capped at 60 s "
+            "(_retry_after_delay, metering_proxy.py:140-167); 502/503/504 up to 3 "
+            "retries on 2/5/15 s pauses; a retry is taken only if its pause fits "
+            "within the route's request timeout; the proxy does not retry 500 or the "
+            "embedding leg. The reranker calls the SDK directly with layers 1 and 3 "
+            "(no tenacity); the embedder has layer 1 only",
             "ingest is synchronous: each add_episode is awaited before the next "
             "episode and before ingest returns (the stage barrier). The server "
             "answers add_memory once the episode is queued, and its worker logs a "
@@ -6962,9 +6965,10 @@ def _load_graphiti_overlay(
             "edge timestamps: graphiti-core catches a failed per-edge timestamp "
             "extraction (warning 'Failed to extract timestamps for edge %s', "
             "edge_operations.py) and keeps the edge without valid_at/invalid_at. "
-            "The warning is counted per family as edge_timestamp_failures (a "
-            "data-quality counter; the run goes on). Warnings with no family in "
-            "context are counted as edge_timestamp_failures_unattributed (expected 0)",
+            "Counted per family in the stage rows as edge_timestamp_failures "
+            "(memory_extraction holds the arm total; a data-quality counter; the run "
+            "goes on). Warnings with no family in context are counted as "
+            "edge_timestamp_failures_unattributed (expected 0)",
             "edge dates: graphiti-core drops an unparseable valid_at or invalid_at "
             "from the LLM output and keeps the edge, at four log sites: extract_edges "
             "(edge_operations.py; WARNING 'Error parsing valid_at date, skipping' and "
@@ -6972,22 +6976,31 @@ def _load_graphiti_overlay(
             "apply_extracted_timestamps (temporal_edge_utils.py; DEBUG 'Error parsing "
             "valid_at: ...' and 'Error parsing invalid_at: ...', counted through a "
             "filter on that logger, so the DEBUG line reaches no handler). Counted per "
-            "family as edge_date_parse_failures (a data-quality counter; the run goes "
-            "on); drops with no family in context as "
-            "edge_date_parse_failures_unattributed (expected 0). The counters set "
-            "two logger levels: edge_operations is raised to WARNING if quieter, and "
-            "temporal_edge_utils is lowered to DEBUG (its records below the level "
-            "it had before are filtered out; no other graphiti-core logger changes)",
-            "edges dropped: graphiti-core drops a whole edge with a WARNING when its "
-            "source or target entity name is empty ('Skipping edge with empty source "
-            "or target entity name') or its source or target node is not found "
-            "('Could not find source or target node for extracted edge'). Both are "
-            "counted per family as edges_dropped (one per dropped edge; a "
-            "data-quality counter; the run goes on) and as edges_dropped_unattributed "
-            "with no family in context (expected 0). Not counted, by design: an edge "
-            "with an empty fact is dropped with no log line (edge_operations.py); an "
-            "edge type outside a strict ontology would be dropped at DEBUG, but "
-            "strict_edge_types stays False here, so that drop cannot occur",
+            "family in the stage rows as edge_date_parse_failures (memory_extraction "
+            "holds the arm total; a data-quality counter; the run goes on); drops with "
+            "no family in context as edge_date_parse_failures_unattributed (expected "
+            "0). The counters set two logger levels: edge_operations is raised to "
+            "WARNING if it is quieter, and temporal_edge_utils is lowered to DEBUG. In "
+            "the shipped logger setup the module's WARNINGs still pass; the filter "
+            "passes exactly what the previous level passed, so only records that the "
+            "lowering creates are dropped",
+            "edges dropped: graphiti-core drops a whole edge in extract_edges, one "
+            "per dropped edge. (1) A WARNING when its source or target entity name is "
+            "empty ('Skipping edge with empty source or target entity name') or its "
+            "source or target node is not found ('Could not find source or target node "
+            "for extracted edge'): counted per family in the stage rows as "
+            "edges_dropped, and as edges_dropped_unattributed with no family in "
+            "context (expected 0). (2) An edge with an empty fact, with no log line: "
+            "counted from the ExtractedEdges answer by the LLM wrapper "
+            "(install_empty_fact_counter) as edges_dropped_empty_fact, per family in "
+            "the stage rows and as edges_dropped_empty_fact_unattributed (expected 0); "
+            "an edge whose endpoint name is empty is counted in (1) only. (3) An edge "
+            "type outside a strict ontology would be dropped at DEBUG, but "
+            "strict_edge_types stays False here, so that drop cannot occur. Not a loss "
+            "and not counted: an exact duplicate edge is skipped by the dedupe "
+            "(find_exact_duplicate_edge, edge_operations.py); a WARNING about invalid "
+            "duplicate or contradiction indices from the LLM keeps the edge; the "
+            "'Materialized ... dangling edge endpoint node(s)' WARNING keeps the edge",
             "memory_injection_budget_tokens in the overlay does not apply to graphiti: "
             "the arm gets budget_tokens=None under the owner rule for memory arms "
             "(MEMORY_ARM_INJECTION_BUDGET, 2026-12-11); the field stays in the "
@@ -7087,6 +7100,10 @@ def _aggregate_graphiti_stats(
         "edges_dropped": total("edges_dropped"),
         "edges_dropped_unattributed": int(
             continuous.get("edges_dropped_unattributed") or 0
+        ),
+        "edges_dropped_empty_fact": total("edges_dropped_empty_fact"),
+        "edges_dropped_empty_fact_unattributed": int(
+            continuous.get("edges_dropped_empty_fact_unattributed") or 0
         ),
         "community_builds": total("community_builds"),
         "search_calls": total("search_calls"),
