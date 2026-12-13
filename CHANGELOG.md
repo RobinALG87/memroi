@@ -424,10 +424,10 @@
   product. The 429s come from the benchmark itself: all arms, shards and the
   agent share one provider quota at once, which a real user running one
   memory with their own key does not hit. In the v5 runs ReMe lost 17
-  extraction calls this way. The runner route (agent, judge) is unchanged: those clients count and retry
-  their own 429s. LangMem's `/langmem/` route retries shared-quota 429 and
-  502/503/504 answers on the LLM leg only, and each SDK attempt of its chat
-  client is a ledger row. Each absorbed
+  extraction calls this way. The runner route (agent, judge) is unchanged:
+  those clients count and retry their own 429s. LangMem's `/langmem/` route
+  retries shared-quota 429 and 502/503/504 answers on the LLM leg only, and
+  each SDK attempt of its chat client is a ledger row. Each absorbed
   429 is a ledger row with `rate_limited_retry: true` and counts as
   `llm_rate_limited_retries`; only a call that still fails counts as
   `llm_upstream_failures`. Hindsight, Cognee and LedgerMind
@@ -580,18 +580,49 @@
   server's built-in local model. No cloud service is used. New
   `harness/supermemory_server.py`, `configs/supermemory.json` and
   `configs/scenarios/all-supermemory.json`.
-- **New arm `langmem` (LangChain LangMem 0.0.30):** the background
-  memory manager (`create_memory_store_manager`, background-quickstart
-  wiring: fixed `("memories",)` namespace instead of the factory's
-  per-user template, every other factory argument at its shipped
-  default) processes each finished turn (user, assistant, tool calls
-  and tool results in OpenAI chat format) into a LangGraph
-  `InMemoryStore` with an embedding index on the shared embedder;
-  probes read `store.search` at the shipped default limit 10 (the
-  scenario `top_k=8` is not applied by this arm). Manager generations
-  use the run model, temperature and `memory_reasoning_effort`, and are
-  metered on the arm guard. Install with `pip install '.[langmem]'`; run
-  `configs/scenarios/all-langmem.json`.
+- **New arm `langmem` (LangChain LangMem 0.0.30):** the background memory
+  manager (`create_memory_store_manager`, background-quickstart wiring: fixed
+  `("memories",)` namespace instead of the factory's per-user template, every
+  other factory argument at its shipped default) processes each finished turn
+  into a LangGraph `InMemoryStore` with an embedding index on the shared
+  embedder; probes read `store.search` at the shipped default limit 10 (the
+  scenario `top_k=8` is not applied by this arm). Manager generations use the
+  run model, temperature and `memory_reasoning_effort`, and are metered on the
+  arm guard. Its LLM and embedding calls go through their own `/langmem/`
+  gateway route, which rewrites two request fields (`tool_choice` on the LLM
+  leg, `encoding_format` on the embedding leg), sets `memory_reasoning_effort`
+  on every LLM call, and, as on every gateway route, adds the run-scoped
+  `prompt_cache_key` to an LLM request that has none; each change is recorded
+  per row in the route ledger and declared in the manifest. A forced
+  `tool_choice` is sent as `auto`: a live probe on 2026-12-13 got HTTP 400 for
+  `required` from muse-ember-1.1 at https://api.meta.ai/v1, whose error says
+  only `auto` is supported (a named choice was not tested). A forced call
+  answered without a tool call is re-asked up to two times, each re-ask metered
+  (`required_tool_call_reasked`); still without a tool call, the round fails
+  (`required_tool_call_unrecovered`). In trustcall's patch node such an answer
+  ends in trustcall's `AttributeError` on `tool_call_id`, which a provider that
+  honours `required` never triggers. The chat client keeps the OpenAI SDK's
+  default retries; `llm_extra_attempts` is the route's LLM ledger rows minus
+  the arm's generations. The route gives up min(30 s, a quarter of the client's
+  timeout) before the client's timeout. A route row with upstream status 0 and
+  no usage counts as a failed LLM call in `extraction_upstream_failures`, as on
+  every route, and in `route_unanswered_calls`; it changes no completeness
+  flag, and an SDK retry after it is a new request whose answer is metered
+  while the abandoned request's cost is not. A failed generation is recovered
+  only by a later success of trustcall's `extract_updates` node, which
+  trustcall re-runs after an error, or by a completed rerun of the turn
+  (transient errors only, up to `manager_max_retries`, 0 in the shipped
+  config); a failed `patch` generation is not recovered, because trustcall
+  swallows the error and the fixable call is lost. A refusal by the arm's call
+  budget fails the round as `budget_exceeded` (`budget_refused_generations`);
+  the call budget is 9 generations per expected manager invoke (3 × (1 + 2
+  re-asks)), so re-asks do not exhaust it. Other counters:
+  `failed_generations`, `recovered_generation_failures`,
+  `unrecovered_generation_failures`, `required_tool_call_missing`,
+  `store_put_failures`; counted, not failed: `length_truncations`,
+  `empty_responses`, `empty_extractions`, `trustcall_drop_warnings`. Install
+  with `pip install '.[langmem]'` (pins `langmem==0.0.30` and `openai==2.6.1`,
+  checked when the arm starts); run `configs/scenarios/all-langmem.json`.
 - **Real message times for every arm:** history messages carry the
   recorded source time from the corpus. `raw_history` shows a `time`
   field, `sqlite_fts5` shows the time on each recalled row (not indexed),
