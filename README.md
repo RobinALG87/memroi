@@ -475,9 +475,11 @@ operator code — no sandbox is promised. See
 - Memory is recalled once per probe, with the probe goal as the query,
   before the action loop starts; the agent does not query memory again
   between actions.
-- Plugins receive each message's real recorded time. mem0 OSS `add()`
-  takes no timestamp, so the `mem0_oss` arm stores messages at ingest
-  time.
+- Plugins receive each message's real recorded time, except families
+  declared on logical clocks in the run manifest (`timestamp_clock`),
+  whose recorded times are implausible as conversation times and reach
+  no arm. mem0 OSS `add()` takes no timestamp, so the `mem0_oss` arm
+  stores messages at ingest time.
 - A single run is one sample; report `repeats` with pass^k for claims
   about reliability.
 - Offline fixture results are self-tests, not model evaluations.

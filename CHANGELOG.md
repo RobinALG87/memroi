@@ -11,6 +11,31 @@
   the stage does not dream. `REME_DREAM_DEVIATION` declares this. Earlier ReMe
   runs must be rerun: all 12 families, because the answers at probe P2 change.
 
+- **Families with implausible recorded times go on logical clocks; protocol
+  v7:** five corpus families (E1, E2, I1, K2, R2) carry recorded timestamps
+  that cannot be conversation times: over 80% of their adjacent pairs step
+  by ~1 microsecond (I1, K2, E2 and R2 share one storage session and a
+  single start time, spanning at most 0.151 ms over 126-163 messages; E1's
+  first 87 messages step by ~1 microsecond before real-looking times
+  resume). The pattern is consistent with bulk storage/export write times
+  rather than conversation times — an inference from the data (the shared
+  session id encodes the conversation start hours earlier), not verified
+  against the source system. The harness now judges each family as a whole
+  over its full message sequence: when strictly more than half of the
+  adjacent pairs with both ends parsed step by strictly less than 10 ms
+  (``family_uses_logical_clock``), recorded times are dropped for the
+  entire family and every arm uses its existing no-time fallback (Codex
+  transcript logical ticks, Graphiti's logical epoch, the baselines simply
+  show no time). No corpus data file changes. The decision and the
+  per-family statistics are declared in every v7 manifest under
+  ``timestamp_clock``. Because arm inputs change (10 of 24 probes lose
+  their recorded times), the protocol is bumped 6 → 7
+  (``ACTION_PROTOCOL_VERSION``/``AGENT_PROTOCOL_VERSION`` 7, history
+  `...-v7`): the verifier accepts {4, 5, 6, 7}, rubric v3 is valid under
+  v5+, and canonical v4/v5/v6 bundles verify exactly as before. The closed
+  v6 cycle1 bundles stay as evidence; the affected families are re-run on
+  v7.
+
 - **Letta probe path: harness-side deterministic MemFS search:** `recall`
   no longer ignores the query — after the unchanged core projection it
   lexically searches every `.md` blob at the same committed HEAD (deferred
