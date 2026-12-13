@@ -565,7 +565,7 @@ def test_embedding_reads_that_never_succeed_count_a_timeout_not_a_failure(tmp_pa
 def test_settle_check_still_fails_closed_when_the_counts_cannot_be_read(tmp_path):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server)
-    server.count_read_failures = 1
+    server.count_read_failures = 3  # every attempt of the retried read fails
     with pytest.raises(MemoryBackendError, match="workspace_db_counts failed"):
         backend._check_family()
 
@@ -658,12 +658,15 @@ def test_family_without_explicit_conclusions_warns_and_is_not_failed(tmp_path, c
     assert capsys.readouterr().err == ""
 
 
-def test_unknown_conclusion_total_fails_closed(tmp_path, monkeypatch):
+def test_unknown_conclusion_total_is_a_counted_warning(tmp_path, monkeypatch, capsys):
     server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server)
     monkeypatch.setattr(server, "explicit_conclusion_total", lambda workspace: None)
-    with pytest.raises(MemoryBackendError, match="refusing to pass"):
-        backend._check_family()
+    backend._check_family()  # an unknown total is not zero: no failure
+    stats = backend.stats()
+    assert stats["conclusion_read_errors"] == 1
+    assert stats["error"] is None
+    assert "WARNING honcho: explicit conclusion total unreadable" in capsys.readouterr().err
 
 
 def test_dream_requests_stay_apart_from_confirmed_and_auto_dreams(tmp_path):
@@ -783,3 +786,143 @@ def test_family_check_fails_closed_without_the_server_observations(tmp_path):
     backend = _backend(tmp_path, server=FakeServer())
     with pytest.raises(MemoryBackendError, match="exposes no llm_rejections_between"):
         backend._check_family()
+
+
+def _queue_path(backend):
+    key = re.sub(r"[^a-zA-Z0-9_-]", "_", backend._seed_session_id())
+    return backend._seed_home / "codex" / "queue" / f"{key}.jsonl"
+
+
+def test_a_failed_workspace_counts_read_is_retried_before_the_family_fails(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.count_read_failures = 1  # the first read fails, the retry succeeds
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["db_read_retries"] == 1
+    assert stats["error"] is None
+
+
+def test_three_failed_workspace_counts_reads_fail_the_family(tmp_path):
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    server.count_read_failures = 3
+    with pytest.raises(MemoryBackendError, match="workspace_db_counts failed"):
+        backend._check_family()
+    assert backend.stats()["db_read_retries"] == 2
+    assert ticker.now == 2 * 2.0  # two pauses of WORKSPACE_COUNTS_PAUSE_S
+
+
+def test_the_pre_dream_embedding_wait_runs_before_the_dream_request(tmp_path, monkeypatch):
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    threshold = backend.config.dream_document_threshold
+    server.conclusions = {"user": threshold + 5}
+    # Two due counts: the pre-dream wait consumes both before the dream request.
+    server.embeddings_due_script = [2, 0]
+    script_at_request: list[list[int]] = []
+    schedule = server.schedule_dream
+
+    def recording_schedule(*args, **kwargs):
+        script_at_request.append(list(server.embeddings_due_script))
+        return schedule(*args, **kwargs)
+
+    monkeypatch.setattr(server, "schedule_dream", recording_schedule)
+    backend.ingest_rounds([segment("r1", BASE_TS)])
+    assert script_at_request == [[]]
+    assert backend.stats()["dream_requests"] == 1
+
+
+def test_a_pre_dream_embedding_timeout_is_counted_and_the_dream_keeps_its_budget(
+    tmp_path, monkeypatch
+):
+    import dataclasses
+
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    resolved = resolved_for_tests(tmp_path)
+    limits = dataclasses.replace(resolved.limits, barrier_timeout_s=600.0, poll_interval_s=10.0)
+    resolved = dataclasses.replace(resolved, limits=limits)
+    backend = _backend(tmp_path, server=server, resolved=resolved)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    threshold = backend.config.dream_document_threshold
+    server.conclusions = {"user": threshold + 5}
+    # Rows stay due: the pre-dream wait runs to the barrier deadline and is counted.
+    server.embeddings_pending_due = 4
+    requested_at: list[float] = []
+    schedule = server.schedule_dream
+
+    def recording_schedule(*args, **kwargs):
+        requested_at.append(ticker.now)
+        return schedule(*args, **kwargs)
+
+    base_status = server.queue_status
+
+    def queue_status(workspace):
+        # The dreamer's work keeps the queue busy for 60 s after the request. The
+        # base fake still answers, so its side effects (the metering) stay as usual.
+        status = dict(base_status(workspace) or {})
+        if requested_at and requested_at[0] <= ticker.now < requested_at[0] + 60:
+            status["pending_work_units"] = 1
+        return status
+
+    monkeypatch.setattr(server, "schedule_dream", recording_schedule)
+    monkeypatch.setattr(server, "queue_status", queue_status)
+    backend.ingest_rounds([segment("r1", BASE_TS)])  # no MemoryBackendError
+    stats = backend.stats()
+    assert stats["embedding_wait_timeouts"] >= 1
+    assert stats["dream_requests"] == 1
+    assert stats["queue_drained_last"] is True
+    assert stats["error"] is None
+
+
+def test_a_vector_the_vendor_gave_up_on_fails_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.embedding_sync_failed = 1
+    with pytest.raises(MemoryBackendError, match="vector row"):
+        backend._check_family()
+    assert backend.stats()["embedding_sync_failed"] == 1
+
+
+def test_a_torn_plugin_queue_line_fails_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    _write_queue(backend, [{"role": "user", "text": "kept"}])
+    path = _queue_path(backend)
+    # A write interrupted mid-append leaves a partial line; NaN does not parse
+    # for the plugin's JSON.parse either.
+    path.write_text(
+        path.read_text(encoding="utf-8") + '{"role": "user", "te\nNaN\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryBackendError, match="torn line"):
+        backend._check_family()
+    assert backend.stats()["torn_queue_lines"] == 2
+
+
+def test_valid_plugin_queue_lines_are_never_torn(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    # JSON.stringify output is valid for the plugin: a raw U+2028 inside a string,
+    # an escaped newline, a CRLF line end. A BOM-only line is blank to its trim().
+    lines = [
+        json.dumps({"role": "user", "text": "a\u2028b"}, ensure_ascii=False),
+        json.dumps({"role": "tool", "text": "line\nbreak"}),
+        json.dumps({"role": "assistant", "text": "x"}) + "\r",
+        "\ufeff",
+        "",
+    ]
+    path = _queue_path(backend)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    seed, session = backend._seed_home, backend._seed_session_id()
+    assert backend._queue_torn_lines(seed, session) == 0
+    assert backend._queue_lines(seed, session)[0] == 3

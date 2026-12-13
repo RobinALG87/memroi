@@ -135,6 +135,10 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["dreams_failed"] == 0
     assert extraction["dreams_interrupted"] == 0
     assert extraction["dreams_unfinished"] == 0
+    assert extraction["embedding_sync_failed"] == 0
+    assert extraction["torn_queue_lines"] == 0
+    assert extraction["db_read_retries"] == 0
+    assert extraction["conclusion_read_errors"] == 0
     assert extraction["hooks_over_vendor_timeout"] == 0
 
     # Every probe read went through a recall-only fork home.

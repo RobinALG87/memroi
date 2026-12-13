@@ -397,7 +397,7 @@ def test_unreadable_ledger_row_is_a_failure_not_a_skip(tmp_path):
 
 
 def test_workspace_counts_are_one_select_against_our_database(tmp_path):
-    docker = FakePsql("1,4,2,0,1,0,2,3\n")
+    docker = FakePsql("1,4,2,0,1,0,2,3,1\n")
     server = _server(tmp_path, docker=docker)
     counts = server.workspace_db_counts("memroi-hon-tok1-K1")
     assert counts == {
@@ -409,6 +409,7 @@ def test_workspace_counts_are_one_select_against_our_database(tmp_path):
         "dreams_interrupted": 0,
         "dreams_unfinished": 2,
         "embeddings_pending_due": 3,
+        "embedding_sync_failed": 1,
     }
     argv = docker.calls[-1]
     assert argv[:4] == ["docker", "exec", server._name("db"), "psql"]
@@ -422,6 +423,9 @@ def test_workspace_counts_are_one_select_against_our_database(tmp_path):
     assert "status = 'failed'" in sql
     assert "status = 'interrupted'" in sql
     assert "status = 'running'" in sql
+    assert "FROM documents WHERE workspace_name = 'memroi-hon-tok1-K1'" in sql
+    assert "sync_state = 'failed'" in sql
+    assert "task_type IN ('representation', 'summary', 'dream')" in sql
     for keyword in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE"):
         assert keyword not in sql
 

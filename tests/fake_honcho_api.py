@@ -185,6 +185,7 @@ class ObservedFakeServer(FakeServer):
         self.dreams_interrupted = 0
         self.dreams_unfinished = 0
         self.embeddings_pending_due = 0
+        self.embedding_sync_failed = 0
         # Successive answers of the embedding count; the default once empty.
         self.embeddings_due_script: list[int] = []
         # The next this many workspace count reads raise, as a failed psql does.
@@ -225,6 +226,7 @@ class ObservedFakeServer(FakeServer):
             "dreams_interrupted": self.dreams_interrupted,
             "dreams_unfinished": self.dreams_unfinished,
             "embeddings_pending_due": due,
+            "embedding_sync_failed": self.embedding_sync_failed,
         }
 
     def explicit_conclusion_total(self, workspace: str) -> int | None:

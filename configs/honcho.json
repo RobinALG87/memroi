@@ -17,7 +17,7 @@
     "digest": "sha256:6958cfe3442d4b115602fcba225504639ce0044f8839dd7f0923220ce9acfc15"
   },
   "plugin": {
-    "root": "${HONCHO_PLUGIN_ROOT:-~/Проекты/codex-honcho-0.1.1}",
+    "root": "${HONCHO_PLUGIN_ROOT:-~/Проекты/memroi-env/codex-honcho-0.1.1}",
     "package": "@honcho-ai/codex-honcho",
     "version": "0.1.1",
     "commit": "2b0444ccf3f2091153ad1685669e55852d89f85d",

@@ -681,18 +681,22 @@ class HonchoServer:
     def workspace_db_counts(self, workspace: str) -> dict[str, int]:
         """Counts only the server's own Postgres can show (one SELECT).
 
-        ``failed_items``: queue items of the workspace processed with an
-        error (the cleanup keeps those for the retention window).
-        ``messages``: stored, not deleted. ``dreams_manual`` and
-        ``dreams_auto``: ``dream_runs`` rows by trigger reason (manual is the
-        ``schedule_dream`` trigger; the other rows are the product's own).
-        ``dreams_failed``, ``dreams_interrupted`` and ``dreams_unfinished``:
-        ``dream_runs`` rows of any trigger with status ``failed``
-        (crud/dream_history.py:131), ``interrupted`` (set only by the 24-hour
-        sweep, crud/dream_history.py:589-595) or ``running`` (still open).
-        ``embeddings_pending_due``: the workspace's ``message_embeddings`` rows
-        that are pending and backoff-eligible (reconciler/sync_vectors.py:43-54),
-        counted live.
+        ``failed_items``: queue items of the workspace processed with an error
+        (the cleanup keeps those for the retention window), of the queue's
+        tracked types representation, summary and dream (crud/deriver.py:699).
+        ``messages``: stored, not deleted. ``dreams_manual`` and ``dreams_auto``:
+        ``dream_runs`` rows by trigger reason (manual is the ``schedule_dream``
+        trigger; the other rows are the product's own). ``dreams_failed``,
+        ``dreams_interrupted`` and ``dreams_unfinished``: ``dream_runs`` rows of
+        any trigger with status ``failed`` (crud/dream_history.py:131),
+        ``interrupted`` (set only by the 24-hour sweep, crud/dream_history.py:
+        589-595) or ``running`` (still open). ``embeddings_pending_due``: the
+        workspace's pending, backoff-eligible rows of ``documents`` (not deleted)
+        and ``message_embeddings``, the two stores the dreamer's searches read
+        (reconciler/sync_vectors.py:43-54), counted live and summed.
+        ``embedding_sync_failed``: the same two stores' rows with sync_state
+        ``failed``, the vendor having given up after MAX_SYNC_ATTEMPTS
+        (reconciler/sync_vectors.py:40, :222, :245).
         """
 
         name = str(workspace)
@@ -700,10 +704,12 @@ class HonchoServer:
             raise SessionActionError(f"honcho server: unsafe workspace name {name!r}")
         literal = f"'{name}'"
         # The backoff window is the reconciler's SYNC_BACKOFF (10 minutes).
+        backoff = "(last_sync_at IS NULL OR last_sync_at < now() - interval '10 minutes')"
         sql = (
             "SELECT"
             f" (SELECT count(*) FROM queue WHERE workspace_name = {literal}"
-            " AND processed AND error IS NOT NULL),"
+            " AND processed AND error IS NOT NULL"
+            " AND task_type IN ('representation', 'summary', 'dream')),"
             f" (SELECT count(*) FROM messages WHERE workspace_name = {literal}"
             " AND deleted_at IS NULL),"
             f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
@@ -716,10 +722,18 @@ class HonchoServer:
             " AND status = 'interrupted'),"
             f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
             " AND status = 'running'),"
-            " (SELECT count(*) FILTER (WHERE sync_state = 'pending'"
-            " AND (last_sync_at IS NULL"
-            " OR last_sync_at < now() - interval '10 minutes'))"
+            " ((SELECT count(*) FILTER (WHERE sync_state = 'pending'"
+            f" AND {backoff})"
             f" FROM message_embeddings WHERE workspace_name = {literal})"
+            " + (SELECT count(*) FILTER (WHERE sync_state = 'pending'"
+            " AND deleted_at IS NULL"
+            f" AND {backoff})"
+            f" FROM documents WHERE workspace_name = {literal})),"
+            " ((SELECT count(*) FILTER (WHERE sync_state = 'failed')"
+            f" FROM message_embeddings WHERE workspace_name = {literal})"
+            " + (SELECT count(*) FILTER (WHERE sync_state = 'failed'"
+            " AND deleted_at IS NULL)"
+            f" FROM documents WHERE workspace_name = {literal}))"
         )
         code, stdout, stderr = self._docker(
             [
@@ -749,13 +763,21 @@ class HonchoServer:
                 f"{(stderr or stdout).strip()[:400]}"
             )
         fields = stdout.strip().split(",")
-        if len(fields) != 8 or not all(field.isdigit() for field in fields):
+        if len(fields) != 9 or not all(field.isdigit() for field in fields):
             raise SessionActionError(
                 f"honcho server: unreadable workspace counts {stdout.strip()[:200]!r}"
             )
-        failed, messages, manual, auto, dreams_failed, interrupted, unfinished, due = (
-            int(field) for field in fields
-        )
+        (
+            failed,
+            messages,
+            manual,
+            auto,
+            dreams_failed,
+            interrupted,
+            unfinished,
+            due,
+            sync_failed,
+        ) = (int(field) for field in fields)
         return {
             "failed_items": failed,
             "messages": messages,
@@ -765,6 +787,7 @@ class HonchoServer:
             "dreams_interrupted": interrupted,
             "dreams_unfinished": unfinished,
             "embeddings_pending_due": due,
+            "embedding_sync_failed": sync_failed,
         }
 
     # -- provider-leg answers (proxy ledger) ---------------------------------------

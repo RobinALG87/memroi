@@ -39,17 +39,21 @@ reflection, then the probe):
    Honcho deriver queue of this family's workspace is drained. The
    deriver keeps the developer's batching defaults (a work unit waits
    for 512 tokens or 30 minutes of wall time), so a small tail can
-   hold a barrier for up to 30 minutes. After the dream gate the
-   barrier waits for the family's own due embedding work
-   (``_wait_embeddings``: a live count of its workspace; a timeout or a
-   failed read is counted, not failed), settles the metering, and then checks
-   the family for what the deriver can lose without an error
-   (``_check_family``): an upstream 400 on the LLM leg inside the family's
-   window (Honcho's structured-output path stores it as an empty result),
-   queue items that ended in an error, dream runs that ended failed, and
-   messages that never reached the server. Dream runs that were interrupted
-   or are still running at the check are counted, not failed. A workspace
-   with no explicit conclusions is a warning, not a failure.
+   hold a barrier for up to 30 minutes. The barrier then waits for the
+   family's own due embedding work twice: before the dream request (the
+   dreamer's searches read those vectors) and after the dream gate
+   (``_wait_embeddings``: a live count of its workspace's documents and
+   message_embeddings; a timeout or a failed read is counted, not
+   failed, and the dream gate keeps its budget). It settles the metering,
+   and then checks the family for what the deriver can lose without an
+   error (``_check_family``): an upstream 400 on the LLM leg inside the
+   family's window (Honcho's structured-output path stores it as an empty
+   result), queue items that ended in an error, a vector the vendor gave
+   up on, torn plugin queue lines, dream runs that ended failed, and
+   messages that never reached the server. Dream runs that were
+   interrupted or are still running at the check are counted, not
+   failed. A workspace with no explicit conclusions is a warning, not a
+   failure.
 3. Dreams. Honcho consolidates ("dreams") per collection after 50 new
    explicit conclusions, once the collection has been idle for 60
    minutes, and at most once per 8 hours. Those gates run on the wall
@@ -183,11 +187,11 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "(still running at the check) is counted, not failed: the dream may still "
     "finish, and a stale row is marked by the same sweep later",
     "embeddings via the /honcho/ metering route to the local 127.0.0.1:8766 "
-    "Nemotron, truncated to 1536 dimensions through the request's dimensions "
-    "parameter (the other arms use the native 2048): Honcho's vector schema is "
-    "1536 and its pgvector HNSW store caps at 2000, so 2048 would need a "
-    "replaced vector store; the preflight checks the returned size; Honcho "
-    "sends encoding_format=float itself for unknown hosts",
+    "Nemotron, a `dimensions` cut of the 2048 that the other arms configure "
+    "(1536 through the request's dimensions parameter): Honcho's vector schema is "
+    "1536 and its pgvector HNSW store caps at 2000, so 2048 would need a replaced "
+    "vector store; the preflight checks the returned size; Honcho sends "
+    "encoding_format=float itself for unknown hosts",
     "LLM proxy hop timeout = the run provider's timeout_s (configs/provider.json, "
     "300 s), passed to validate_honcho_config; the template has no timeout of its "
     "own. The hop gives up first: the Honcho client's read timeout is 600 s "
@@ -228,35 +232,66 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "plugin.commit (2b0444cc, configs/honcho.json) is the developer's stated "
     "commit and is not confirmed by the artifact; the run verifies the entrypoint "
     "and package.json sha256 pins only",
-    "embedding gate before settle: the barrier waits until the family's own "
-    "workspace has no due embedding work: message_embeddings rows with that "
-    "workspace_name, sync_state 'pending' and backoff-eligible (the reconciler's "
-    "rule, reconciler/sync_vectors.py:43-54), counted live with the workspace "
-    "counts. Rows still in sync backoff (up to 20 tries, 10 minutes apart) are not "
-    "waited for, so one failing row cannot hold a barrier for hours. A read that "
-    "fails is not ready yet (embedding_wait_read_errors); the wait polls on, and a "
-    "wait still due at the barrier deadline is counted as embedding_wait_timeouts. "
-    "Neither fails the family: the settle check reads the same counts fail-closed, "
-    "and embedding calls made after the settle are not in this family's metering",
+    "embedding gate around the dream: the barrier waits, twice, until the family's "
+    "own workspace has no due embedding work: before the dream request and again "
+    "after the dream gate. The dreamer's vector searches read two stores of the "
+    "workspace: documents (search_memory, img:/app/src/utils/agent_tools.py:543) and "
+    "message_embeddings (search_messages, img:/app/src/utils/agent_tools.py:577). "
+    "Both are counted together: rows with sync_state 'pending' and backoff-eligible "
+    "(the reconciler's rule, reconciler/sync_vectors.py:43-54; documents also "
+    "deleted_at NULL), counted live with the workspace counts. Rows still in sync "
+    "backoff (up to 20 tries, 10 minutes apart) are not waited for, so one failing "
+    "row cannot hold a barrier for hours. A read that fails is not ready yet "
+    "(embedding_wait_read_errors); the wait polls on, and a wait still due at the "
+    "barrier deadline is counted as embedding_wait_timeouts. Neither fails the "
+    "family. The pre-dream wait does not shorten the dream: the dream gate's deadline "
+    "moves by the time that wait took. A vector the vendor gave up on (sync_state "
+    "'failed' after MAX_SYNC_ATTEMPTS=20, reconciler/sync_vectors.py:40, :222, :245) "
+    "is a proven loss and fails the family (embedding_sync_failed). The settle check "
+    "reads the same counts fail-closed, and embedding calls made after the settle are "
+    "not in this family's metering",
     "provider 4xx and the family window: Honcho's structured-output path catches "
     "BadRequestError (HTTP 400) and stores an empty result with no error "
-    "(llm/backends/openai.py:291-312), the only silent answer. A final 400 that "
-    "the provider sent inside a family's window fails that family "
-    "(llm_4xx_silent). The route is shared by the parallel families, so the "
-    "attribution by time is conservative: a silent 400 fails every family whose "
-    "window covers it, whichever family's call it was. A 400 that the route "
-    "refuses itself, a streamed body (metering_proxy.py:690 and 694-696; ledger "
-    "row upstream_status 0 with rejected_stream), is not silent: Honcho's "
-    "streaming path has no BadRequestError catch (openai.py:338-390), so that "
-    "400 propagates. With no fallback configured (none in the shipped config), "
-    "the LLM layer does not retry a request-level 4xx (llm/errors.py:100-122), "
-    "and the queue marks the item as errored (queue_manager.py:703-730), which "
-    "fails the family exactly by workspace. The route's own wrong-key refusal is "
-    "a 401 (metering_proxy.py:672 and 676) and is not silent. Other 4xx raise, "
-    "and the queue check fails the family exactly by workspace when the item "
-    "ends with an error; 408, 409 and 429 are retried by the SDK and do not fail "
-    "the window. llm_4xx counts every final 4xx in the window, the route's own "
-    "refusals included",
+    "(llm/backends/openai.py:291-312), the only silent answer in the shipped "
+    "configuration (`structured_output_mode` unset; in `json_object` mode an empty "
+    "200 also becomes an empty result, img:/app/src/llm/backends/openai.py:233-242). "
+    "A final 400 that the provider sent inside a family's window fails that family "
+    "(llm_4xx_silent). Every family whose LLM window covers it fails, including "
+    "families whose own calls succeeded: the route is shared and its ledger names "
+    "no family. A silent 400 is a proven loss, so the arm is not comparable either "
+    "way; failing every covering family keeps the family that lost data from being "
+    "scored as memory weakness. A 400 that the route refuses itself, a streamed body "
+    "(metering_proxy.py:690 and 694-696; ledger row upstream_status 0 with "
+    "rejected_stream), is not silent: Honcho's streaming path has no BadRequestError "
+    "catch (openai.py:338-390), so that 400 propagates. Only a streaming call reaches "
+    "that refusal: the deriver and the dreamer do not stream in this image "
+    "(img:/app/src/deriver/deriver.py:196-212), so the harness never hits it. With no "
+    "fallback configured (none in the shipped config), the LLM layer does not retry a "
+    "request-level 4xx (llm/errors.py:100-122), and the queue marks the item as "
+    "errored (queue_manager.py:703-730), which fails the family exactly by workspace. "
+    "The route's own wrong-key refusal is a 401 (metering_proxy.py:672 and 676) and is "
+    "not silent. Other 4xx raise, and the queue check fails the family exactly by "
+    "workspace when the item ends with an error; 408, 409 and 429 are retried by the "
+    "SDK and do not fail the window. llm_4xx counts every final 4xx in the window, the "
+    "route's own refusals included",
+    "deriver_failed_items counts the workspace's queue items of the tracked types "
+    "representation, summary and dream that ended with an error "
+    "(img:/app/src/crud/deriver.py:699); any such item fails the family by workspace",
+    "extraction_length_truncated: a cut that still has explicit facts is counted; "
+    "a cut with none is refused by the deriver (`refuse_degraded_empty`, "
+    "img:/app/src/deriver/deriver.py:171-191), retried, and its queue item ends "
+    "with an error, which fails the family",
+    "torn plugin queue lines: a non-blank line of the plugin's queue file that does "
+    "not parse is a capture the plugin skipped silently (codex-honcho-0.1.1/src/"
+    "queue.ts:52-56); torn_queue_lines fails the family. The file is read as UTF-8 "
+    "with replacement, blank means JavaScript trim, and NaN and Infinity do not "
+    "parse, as in the plugin's JSON.parse",
+    "workspace counts reads: a failed read is retried up to 3 times with a 2 s "
+    "pause (db_read_retries counts the repeats); only the last failed read fails "
+    "the family",
+    "explicit conclusion total: a count that does not come back as an integer is "
+    "counted (conclusion_read_errors) and warned on stderr; it does not fail the "
+    "family, since the conclusions only feed the zero-conclusion warning",
     "a family without explicit conclusions after its captures is a warning, not a "
     "failure: families_without_conclusions and conclusion_warning go into the stats "
     "and a WARNING line goes to stderr. The deriver may derive nothing from a "
@@ -374,6 +409,11 @@ _WORKSPACE_RE = re.compile(r"[A-Za-z0-9_-]+")
 # Every other 4xx raises; the queue item then ends with an error.
 HONCHO_SILENT_LLM_STATUSES: frozenset[int] = frozenset({400})
 
+# The workspace counts read is retried before a family fails: up to this many
+# attempts, pausing this long between them (db_read_retries counts the repeats).
+WORKSPACE_COUNTS_ATTEMPTS = 3
+WORKSPACE_COUNTS_PAUSE_S = 2.0
+
 
 def is_silent_llm_rejection(status: int, *, upstream: bool) -> bool:
     """True for a final 4xx the deriver swallows: a 400 the provider sent.
@@ -385,6 +425,38 @@ def is_silent_llm_rejection(status: int, *, upstream: bool) -> bool:
     """
 
     return bool(upstream) and int(status) in HONCHO_SILENT_LLM_STATUSES
+
+
+# The plugin splits its queue file on "\n" and drops a line that is blank to
+# JavaScript's trim() (codex-honcho-0.1.1/src/queue.ts:39-56). JSON.parse
+# rejects NaN and Infinity, which Python json accepts, so they are torn here too.
+_JS_TRIM_CHARS = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
+    "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
+
+def _reject_json_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _plugin_queue_rows(raw: str) -> tuple[list[Any], int]:
+    """(parsed lines, torn lines) of a plugin queue file, read as the plugin reads it.
+
+    A line the plugin skips silently (queue.ts:52-56) is torn: the capture on
+    it is lost, so the family check fails on it.
+    """
+
+    entries: list[Any] = []
+    torn = 0
+    for line in raw.split("\n"):
+        if not line.strip(_JS_TRIM_CHARS):
+            continue
+        try:
+            entries.append(json.loads(line, parse_constant=_reject_json_constant))
+        except ValueError:
+            torn += 1
+    return entries, torn
 
 
 # ---------------------------------------------------------------------------
@@ -1085,6 +1157,10 @@ class _Counters:
     embedding_wait_s: float = 0.0
     embedding_wait_timeouts: int = 0
     embedding_wait_read_errors: int = 0
+    embedding_sync_failed: int = 0
+    db_read_retries: int = 0
+    conclusion_read_errors: int = 0
+    torn_queue_lines: int = 0
     llm_4xx: int = 0
     llm_4xx_silent: int = 0
     deriver_failed_items: int = 0
@@ -1136,6 +1212,10 @@ _STATS_INT_KEYS = (
     "dreams_unfinished",
     "embedding_wait_timeouts",
     "embedding_wait_read_errors",
+    "embedding_sync_failed",
+    "db_read_retries",
+    "conclusion_read_errors",
+    "torn_queue_lines",
     "llm_4xx",
     "llm_4xx_silent",
     "deriver_failed_items",
@@ -1316,50 +1396,40 @@ class HonchoBackend:
                 f"(template {expected}, actual {actual}): {path}"
             )
 
-    def _queue_lines(self, home: Path, session_id: str) -> tuple[int, int]:
-        """Plugin queue receipts: (queued entries, entries sent)."""
+    def _queue_raw(self, home: Path, session_id: str) -> str:
+        """The plugin queue file of one session, read as the plugin reads it (UTF-8)."""
 
         queue_dir = home / "codex" / "queue"
         key = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
         try:
-            raw = (queue_dir / f"{key}.jsonl").read_text(encoding="utf-8")
+            return (queue_dir / f"{key}.jsonl").read_text(
+                encoding="utf-8", errors="replace"
+            )
         except OSError:
-            raw = ""
-        total = 0
-        for line in raw.split("\n"):
-            if not line.strip():
-                continue
-            try:
-                json.loads(line)
-            except ValueError:
-                continue
-            total += 1
+            return ""
+
+    def _queue_lines(self, home: Path, session_id: str) -> tuple[int, int]:
+        """Plugin queue receipts: (queued entries, entries sent)."""
+
+        entries, _torn = _plugin_queue_rows(self._queue_raw(home, session_id))
+        queue_dir = home / "codex" / "queue"
+        key = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
         try:
             sent = int((queue_dir / f"{key}.sent").read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
             sent = 0
-        return total, max(0, sent)
+        return len(entries), max(0, sent)
+
+    def _queue_torn_lines(self, home: Path, session_id: str) -> int:
+        """Non-blank plugin queue lines that do not parse (the plugin skips them)."""
+
+        return _plugin_queue_rows(self._queue_raw(home, session_id))[1]
 
     def _queue_entries(self, home: Path, session_id: str) -> list[Mapping[str, Any]]:
         """The plugin's queue entries (``{role, text, at}`` lines) of one session."""
 
-        queue_dir = home / "codex" / "queue"
-        key = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
-        try:
-            raw = (queue_dir / f"{key}.jsonl").read_text(encoding="utf-8")
-        except OSError:
-            return []
-        entries: list[Mapping[str, Any]] = []
-        for line in raw.split("\n"):
-            if not line.strip():
-                continue
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, Mapping):
-                entries.append(item)
-        return entries
+        entries, _torn = _plugin_queue_rows(self._queue_raw(home, session_id))
+        return [item for item in entries if isinstance(item, Mapping)]
 
     def _context_cache_written(self, home: Path, session_id: str) -> bool:
         key = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
@@ -1818,6 +1888,13 @@ class HonchoBackend:
         deadline = started + self.config.limits.barrier_timeout_s
         self._flush_queue(deadline)
         self._wait_drained(deadline, phase="derive")
+        # The dreamer's searches read this workspace's documents and vectors, so
+        # the due embedding work is waited for before the dream request. The dream
+        # gate keeps the budget the barrier had before this wait: its deadline
+        # moves by the time the wait took.
+        before_dream = self._clock()
+        self._wait_embeddings(deadline)
+        deadline += max(0.0, self._clock() - before_dream)
         self._dream_gate(deadline)
         self._wait_embeddings(deadline)
         self._stats.barrier_wait_s += max(0.0, self._clock() - started)
@@ -1825,7 +1902,12 @@ class HonchoBackend:
         self._check_family()
 
     def _server_call(self, name: str, *args: Any) -> Any:
-        """A server observation the family check needs; unknown means failure."""
+        """A server observation the family check needs; unknown means failure.
+
+        The workspace counts are read up to WORKSPACE_COUNTS_ATTEMPTS times,
+        pausing WORKSPACE_COUNTS_PAUSE_S between attempts (db_read_retries counts
+        the repeats). Only the last failed read fails the family.
+        """
 
         fn = getattr(self.server, name, None)
         if not callable(fn):
@@ -1833,6 +1915,15 @@ class HonchoBackend:
                 f"honcho: server exposes no {name}; the family check cannot run "
                 f"for scenario {self.scenario_id}"
             )
+        retries = WORKSPACE_COUNTS_ATTEMPTS - 1 if name == "workspace_db_counts" else 0
+        for _ in range(retries):
+            try:
+                return fn(*args)
+            except MemoryBackendError:
+                raise
+            except Exception:
+                self._stats.db_read_retries += 1
+                self._sleep(WORKSPACE_COUNTS_PAUSE_S)
         try:
             return fn(*args)
         except MemoryBackendError:
@@ -1867,17 +1958,19 @@ class HonchoBackend:
         return int(due)
 
     def _wait_embeddings(self, deadline: float) -> None:
-        """Wait for the family's due embedding work before the settle reads the counters.
+        """Wait for the family's due embedding work before the dream and the settle.
 
-        The gate is this family's own workspace, counted live on the server's
-        Postgres with the workspace counts: ``message_embeddings`` rows of the
-        workspace that are pending and backoff-eligible (the reconciler's rule,
-        reconciler/sync_vectors.py:43-54). Rows still in sync backoff are not
-        waited for, so one failing row cannot hold a barrier for hours. A read
-        that fails is "not ready yet" (embedding_wait_read_errors): the wait
-        polls on. A wait still due at the barrier deadline is counted
-        (embedding_wait_timeouts). Neither fails the family: a timeout is not
-        proof that a vector was lost, and the recall snapshot reads no vectors.
+        The barrier calls this twice: before the dream request and after the
+        dream gate. The gate is this family's own workspace, counted live on the
+        server's Postgres with the workspace counts: the pending, backoff-eligible
+        rows of ``documents`` (not deleted) and ``message_embeddings``, the two
+        stores the dreamer's searches read (reconciler/sync_vectors.py:43-54).
+        Rows still in sync backoff are not waited for, so one failing row cannot
+        hold a barrier for hours. A read that fails is "not ready yet"
+        (embedding_wait_read_errors): the wait polls on. A wait still due at the
+        barrier deadline is counted (embedding_wait_timeouts). Neither fails the
+        family: a timeout is not proof that a vector was lost. A vector the vendor
+        gave up on is a different count (embedding_sync_failed) and does fail it.
         The settle check reads the same counts fail-closed (_workspace_db_counts).
         """
 
@@ -1909,13 +2002,18 @@ class HonchoBackend:
 
         The LLM window is ``[first hook call, now]`` of this family. Only a 400
         the provider sent (HONCHO_SILENT_LLM_STATUSES: Honcho's structured-output
-        path stores it as an empty result) fails the family through the window,
-        whoever's call it was. The provider route is shared by the parallel
-        families, so the attribution by time is conservative: a silent 400 fails
-        every family whose window covers it. Other 4xx raise and reach the queue
-        check. A dream run that ended failed fails the family; interrupted and
-        still-running runs are counted only. Server-side counts are read per
-        workspace (the family's own).
+        path stores it as an empty result) fails the family through the window.
+        The route is shared by the parallel families and its ledger names no
+        family: every family whose LLM window covers it fails, including families
+        whose own calls succeeded. A silent 400 is a proven loss, so the arm is
+        not comparable either way; failing every covering family keeps the family
+        that lost data from being scored as memory weakness. Other 4xx raise and
+        reach the queue check. A dream run that ended failed fails the family;
+        interrupted and still-running runs are counted only. A vector row the
+        vendor gave up on, a torn plugin queue line and a failed workspace count
+        read (after its retries) fail the family too; an unreadable conclusion
+        total only warns. Server-side counts are read per workspace (the family's
+        own).
         """
 
         window_end = self._wall()
@@ -1943,8 +2041,11 @@ class HonchoBackend:
                 f"{self.scenario_id}'s window; Honcho's structured-output path "
                 "stores such a call as an empty result without an error, so this "
                 "family's memory may be incomplete. The route is shared by the "
-                "parallel families and the attribution by time is conservative: "
-                "a silent 4xx fails every family whose window covers it"
+                "parallel families and its ledger names no family, so a silent 4xx "
+                "fails every family whose window covers it, including families whose "
+                "own calls succeeded. A silent 4xx is a proven loss, so the arm is not "
+                "comparable either way; failing every covering family keeps the family "
+                "that lost data from being scored as memory weakness"
             )
         counts = self._workspace_db_counts()
         self._stats.deriver_failed_items = counts["failed_items"]
@@ -1958,6 +2059,14 @@ class HonchoBackend:
                 f"honcho: {counts['failed_items']} deriver queue item(s) ended in "
                 f"an error for scenario {self.scenario_id}; their messages were "
                 "not derived"
+            )
+        self._stats.embedding_sync_failed = counts["embedding_sync_failed"]
+        if counts["embedding_sync_failed"] > 0:
+            self._fail(
+                f"honcho: {counts['embedding_sync_failed']} vector row(s) of scenario "
+                f"{self.scenario_id} ended failed: the vendor gave up after 20 tries "
+                "(MAX_SYNC_ATTEMPTS, reconciler/sync_vectors.py:40, :222, :245), so "
+                "the vector is lost"
             )
         # A dream's specialists are caught by the dreamer (dreamer/orchestrator.py
         # :311-316, :343-344), so the queue item completes and only the run row
@@ -1977,8 +2086,9 @@ class HonchoBackend:
         # Every queued entry was delivered before this point (_flush_queue),
         # and the server stores each message it receives (create_messages
         # does not deduplicate). So fewer stored messages than the plugin's
-        # split of the queue is a loss; more is a duplicate that the plugin's
-        # retry sent, counted and not failed.
+        # split of the queue is a loss; more is a duplicate: a batch the plugin
+        # sends again after a failed upload (src/hooks/flush.ts:136-143), counted
+        # and not failed.
         queued = self._queue_lines(self._seed_home, self._seed_session_id())[0]
         expected = self._expected_plugin_messages()
         self._stats.messages_on_server = counts["messages"]
@@ -1991,7 +2101,23 @@ class HonchoBackend:
                 f"({counts['messages']} stored, {expected} expected from "
                 f"{queued} queued entries)"
             )
+        torn = self._queue_torn_lines(self._seed_home, self._seed_session_id())
+        self._stats.torn_queue_lines = torn
+        if torn > 0:
+            self._fail(
+                f"honcho: {torn} torn line(s) in the plugin queue of scenario "
+                f"{self.scenario_id}: a write was interrupted mid-append, so the "
+                "capture on that line is lost; the plugin skips such a line silently "
+                "(codex-honcho-0.1.1/src/queue.ts:52-56)"
+            )
         explicit = self._explicit_conclusions_total()
+        if explicit is None:
+            print(
+                "WARNING honcho: explicit conclusion total unreadable for scenario "
+                f"{self.scenario_id}; the conclusion check is skipped (counted, not failed)",
+                file=sys.stderr,
+            )
+            return
         self._stats.explicit_conclusions = explicit
         if explicit == 0 and self._stats.captures > 0:
             self._stats.families_without_conclusions = 1
@@ -2015,6 +2141,7 @@ class HonchoBackend:
             "dreams_interrupted",
             "dreams_unfinished",
             "embeddings_pending_due",
+            "embedding_sync_failed",
         )
         if not isinstance(value, Mapping) or any(
             not isinstance(value.get(key), int) or isinstance(value.get(key), bool)
@@ -2025,13 +2152,18 @@ class HonchoBackend:
             )
         return {key: int(value[key]) for key in keys}
 
-    def _explicit_conclusions_total(self) -> int:
+    def _explicit_conclusions_total(self) -> int | None:
+        """The workspace's explicit conclusion total, or None when no count came back.
+
+        An unknown total is a counted warning, not a failure: the conclusions
+        only feed the zero-conclusion warning, and a failed count loses no
+        message or vector. An exception from the server still fails closed.
+        """
+
         value = self._server_call("explicit_conclusion_total", self.workspace)
         if not isinstance(value, int) or isinstance(value, bool):
-            self._fail(
-                "honcho: explicit conclusion total unknown for scenario "
-                f"{self.scenario_id}; refusing to pass the family check"
-            )
+            self._stats.conclusion_read_errors += 1
+            return None
         return int(value)
 
     # -- metering (telescoping settle) ---------------------------------------------
@@ -2274,6 +2406,10 @@ class HonchoBackend:
             "embedding_wait_s": round(s.embedding_wait_s, 3),
             "embedding_wait_timeouts": s.embedding_wait_timeouts,
             "embedding_wait_read_errors": s.embedding_wait_read_errors,
+            "embedding_sync_failed": s.embedding_sync_failed,
+            "db_read_retries": s.db_read_retries,
+            "conclusion_read_errors": s.conclusion_read_errors,
+            "torn_queue_lines": s.torn_queue_lines,
             "extraction_calls": s.extraction_calls,
             "extraction_prompt_tokens": s.extraction_prompt_tokens,
             "extraction_completion_tokens": s.extraction_completion_tokens,
