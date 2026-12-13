@@ -57,8 +57,9 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   process alive (timeout, connection error, 5xx, unreadable body or no
   ``system.status``) is counted in ``status_poll_failures`` and the next poll
   reads again; inside the window such failures never fail the family. A 404
-  after a saved Stop, a refused key (401/403) and any other 4xx answer fail it
-  at once. The end-of-window read must answer: it is retried every poll for at
+  after a saved Stop, a refused key (401/403) and any other answer outside 2xx
+  and 5xx (a 4xx, or a redirect the client did not follow) fail it at once. The
+  end-of-window read must answer: it is retried every poll for at
   most 120 s (``FINAL_READ_GRACE_S``) after the window's end, and if no read
   answers within that time with the process alive, the family fails. The last
   attempt may wait one ``status_timeout_s`` (30 s by default) for its answer,
@@ -698,7 +699,9 @@ def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
 
     The body comes from ``?include=memories``: the server adds a
     ``memories`` array (possibly empty) to it, and reports the status under
-    ``system``. A body with no status there is unreadable, not a status.
+    ``system``. A body with no status there is unreadable, not a status, and
+    so is an empty string: the plugin accepts only its listed statuses
+    (codex-supermemory 1.2.1, dist/hooks/flush.js ~6817), and none is empty.
     """
 
     system = payload.get("system")
@@ -1472,8 +1475,8 @@ class SupermemoryBackend:
         connection error, a 5xx answer, an unreadable body or one with no
         ``system.status``) raises ``_StatusPollError``, and the barrier counts
         it and polls again. A 404 (the document is gone after a saved Stop), a
-        refused key (401/403) and any other 4xx answer are harness errors at
-        once.
+        refused key (401/403) and any other answer outside 2xx and 5xx (a 4xx,
+        or a redirect the client did not follow) are harness errors at once.
         """
 
         try:

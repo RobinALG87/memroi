@@ -987,6 +987,33 @@ def test_end_of_window_read_unanswered_for_the_grace_is_memory_error(
     assert stats["documents_unfinished"] == 0
 
 
+def test_end_of_window_reads_without_a_status_for_the_grace_is_memory_error(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    # The first poll reads "queued"; every later read answers 2xx with no
+    # system.status, so the window and the grace reads are all unreadable.
+    plugin.status_script = [("queued", 0)] + [("nosystem", 0)] * 10_000
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=7.0
+        ),
+    )
+    with pytest.raises(
+        MemoryBackendError,
+        match="server alive but not answering status reads for 120 s",
+    ):
+        backend.ingest_rounds(_segments(1))
+    stats = backend.stats()
+    # The same timing as the grace test above: the last attempt is made exactly
+    # 120 s after the window's end, and every read after the first one failed.
+    assert stats["barrier_wait_s"] == pytest.approx(1920.0)
+    assert stats["status_poll_failures"] == stats["barrier_polls"] - 1
+    assert stats["documents_unfinished"] == 0
+
+
 def test_dead_server_during_the_end_of_window_grace_fails_at_once(
     tmp_path: Path,
 ) -> None:

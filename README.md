@@ -392,12 +392,15 @@ it), whatever the status says. Each poll first checks that the server
 process is alive; a dead process fails the family at once. A read that
 fails with the server alive (timeout, connection error, 5xx, unreadable
 body or no `system.status`) is counted in `status_poll_failures` and the next
-poll reads again; inside the window such failures never fail the family. The
-end-of-window read must answer: it is retried every poll for at most 120 s
-(`FINAL_READ_GRACE_S`) after the window's end, and if no read answers within
-that time with the server alive, the family fails. The last attempt may wait
-one read timeout (`status_timeout_s`, 30 s by default) for its answer, so the
-barrier ends at the latest 120 s plus one read timeout after the window's end.
+poll reads again; inside the window such failures never fail the family. An
+empty `system.status` is unreadable too: the plugin accepts only its listed
+statuses (codex-supermemory 1.2.1, `dist/hooks/flush.js` ~6817), and none is
+empty. The end-of-window read must answer: it is retried every poll for at
+most 120 s (`FINAL_READ_GRACE_S`) after the window's end, and if no read
+answers within that time with the server alive, the family fails. The last
+attempt may wait one read timeout (`status_timeout_s`, 30 s by default) for its
+answer, so the barrier ends at the latest 120 s plus one read timeout after the
+window's end.
 The probe's UserPromptSubmit has a 75 s
 harness timeout, above the plugin's own 60 s recall timeout. The recall
 block ends with a hint to call the plugin's `search_memory` MCP tool; the
@@ -412,8 +415,9 @@ delivered, including a delta that the next Stop recovered. A document's
 product result (done, failed or unfinished) is not an error: the probe
 reads whatever memory exists. A family fails at once on a harness error:
 a dead server process, a refused status (401/403), a document missing
-after a saved Stop (404), any other 4xx answer, or a hook process that exits
-non-zero or times out. The end-of-window read also fails the family when no
+after a saved Stop (404), any other answer outside 2xx and 5xx (a 4xx, or a
+redirect the client did not follow), or a hook process that exits non-zero or
+times out. The end-of-window read also fails the family when no
 read answers within 120 s plus one read timeout with the server alive. A status
 read that fails with the server
 alive is counted in `status_poll_failures` (also in the arm totals) and the
