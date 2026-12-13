@@ -230,17 +230,26 @@ finding as a `warn:` line without failing the score audit.
 
 A probe whose trace ended on `memory_error` or `provider_error` is
 broken, not a memory failure: the runner replaced its trace with an empty
-one because the memory or the provider failed. The summary counts broken
-probes apart (`probes_broken`, by reason, and their ids in
+one because the memory or the provider failed. A probe that the benchmark's
+own budget guard stopped (`budget_exceeded`) is broken too. The summary
+counts broken probes apart (`probes_broken`, by reason, and their ids in
 `probes_broken_ids` where they pair with the probes). They stay in the
-accuracy denominators as fails. An arm with a broken probe is marked `b`
-and is not `comparable`, and neither is any comparison with it, including
-a broken `raw_history`; rerun the broken families. The audit prints the
-same finding as a `warn:` line and does not fail the bundle, which stays
-valid evidence. `context_overflow` is not broken: the injected memory did
-not fit the context, which is a memory failure. Bundles written before
-`termination_reasons` was recorded report the broken count as unknown
-(`null`), not zero. See `docs/EVALUATION_INTEGRITY.md`, section 6.
+accuracy denominators as fails, and the field denominator counts every
+probe's rubric fields, empty traces included (`fields_total`). An arm with
+a broken probe is marked `b` and is not `comparable`, and neither is any
+comparison with it, including a broken `raw_history`; the table's `*` marks
+such comparisons and its legend names the causes. Rerun the broken families.
+Metrics written by code before commit 3978ea9 (2026-12-08) have no
+`termination_reasons`: their broken count is unknown, marked `?`, not zero.
+Metrics without `fields_total` count fields from `field_statuses`, which
+leaves out the fields of empty traces (if there are any); such arms are
+marked `l`. The audit
+prints these findings as `warn:` lines and does not fail a bundle for broken
+probes, which stay valid evidence. It does check that `termination_reasons`
+matches the probe rows in order, so the broken count cannot be edited in
+`metrics.json`. `context_overflow` is not broken: the injected memory did
+not fit the context, which is a memory failure. See
+`docs/EVALUATION_INTEGRITY.md`, section 6.
 
 Launching is always `--config <one file>` — there are no other CLI
 arguments. Ten canonical scenario configs are shipped, all of them

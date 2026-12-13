@@ -376,7 +376,11 @@ def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path)
     rows = {row["arm"]: row for row in summary["arms"]}
     row = rows["mem0_oss"]
     assert row["probes_broken"] == 2
-    assert row["probes_broken_by_reason"] == {"memory_error": 1, "provider_error": 1}
+    assert row["probes_broken_by_reason"] == {
+        "memory_error": 1,
+        "provider_error": 1,
+        "budget_exceeded": 0,
+    }
     assert row["probes_broken_ids"] == ["P1", "P2"]
     # Broken fails stay in the denominators: 1 of 4 passed, not 1 of 2.
     assert row["probes_total"] == 4 and row["probe_accuracy"] == 0.25
@@ -387,14 +391,18 @@ def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path)
     assert rows["raw_history"]["comparable"] is True
     assert rows["raw_history"]["vs_raw_history"]["comparable"] is True
     assert broken_probes_warning(mem0) == (
-        "2 probes broken (memory_error: 1, provider_error: 1): the arm is not "
-        "comparable; rerun the broken families"
+        "2 probes broken (memory_error: 1, provider_error: 1, budget_exceeded: 0): "
+        "the arm is not comparable; rerun the broken families"
     )
     table = render_table(summary)
     assert "1/4b" in table
     assert (
-        "b mem0_oss: 2 probes broken (memory_error: 1, provider_error: 1): "
-        "the arm is not comparable; rerun the broken families"
+        "b mem0_oss: 2 probes broken (memory_error: 1, provider_error: 1, "
+        "budget_exceeded: 0): the arm is not comparable; rerun the broken families"
+    ) in table
+    assert (
+        "* not comparable with raw_history, because of: a broken arm or reference "
+        "(broken probes)"
     ) in table
 
 
@@ -434,7 +442,11 @@ def test_legacy_metrics_without_termination_reasons_are_unknown_not_broken(tmp_p
     assert row["comparable"] is True
     assert row["vs_raw_history"]["comparable"] is True
     assert broken_probes_warning(legacy) is None
-    assert "b sqlite_fts5" not in render_table(summary)
+    # Unknown is marked, so silence never reads as "0 broken".
+    table = render_table(summary)
+    assert "b sqlite_fts5" not in table
+    assert "1/4?" in table
+    assert "? broken probes unknown" in table
 
 
 def test_broken_reference_makes_every_comparison_incomparable(tmp_path):
@@ -501,7 +513,11 @@ def test_broken_ids_pair_with_reasons_in_the_metrics_builder_order(tmp_path):
     row = summarize_run(_write(tmp_path / "run", metrics))["arms"][0]
     assert row["probes_broken"] == 2
     assert row["probes_broken_ids"] == ["P1", "P7"]
-    assert row["probes_broken_by_reason"] == {"memory_error": 1, "provider_error": 1}
+    assert row["probes_broken_by_reason"] == {
+        "memory_error": 1,
+        "provider_error": 1,
+        "budget_exceeded": 0,
+    }
 
 
 def test_ids_stay_unknown_when_field_statuses_do_not_pair_with_the_reasons():
@@ -523,3 +539,113 @@ def test_ids_stay_unknown_when_field_statuses_do_not_pair_with_the_reasons():
     check = broken_probe_check(metrics)
     assert check["probes_broken"] == 1
     assert check["ids"] is None
+
+
+def _empty_probe_job(probe_id: str) -> dict:
+    return {
+        "probe_id": probe_id,
+        "task": {"id": probe_id},
+        "rubric": {"version": 3, "fields": {"a": {}, "b": {}, "c": {}}},
+    }
+
+
+def _done_trace(template: dict, probe_id: str) -> dict:
+    """A finished probe: the empty-trace shape with its fields scored."""
+
+    return {
+        **template,
+        "probe_id": probe_id,
+        "task_id": probe_id,
+        "status": "model_finish",
+        "termination_reason": "model_finish",
+        "execution_status": "model_finish",
+        "context_overflow_count": 0,
+        "evaluation": {
+            **template["evaluation"],
+            "success": False,
+            "completed": True,
+            "field_statuses": {"a": "correct", "b": "correct", "c": "incorrect"},
+            "correct_field_count": 2,
+        },
+    }
+
+
+def test_empty_traces_keep_their_rubric_fields_in_the_denominator(tmp_path):
+    from harness import session_action_baselines as sab
+    from harness.mem0_oss_backend import MemoryBackendError
+    from harness.session_action_providers import ProviderError
+    from tools import run_session_baselines as runner
+
+    # The runner's own empty-trace helpers: field_statuses is {}, while
+    # field_count still counts the rubric's three fields.
+    memory = runner._memory_error_trace(
+        _empty_probe_job("P1"), "mem0_oss", MemoryBackendError("ingest failed")
+    )
+    provider = runner._provider_error_trace(
+        _empty_probe_job("P2"), "mem0_oss", ProviderError("HTTP 500")
+    )
+    overflow = runner._empty_overflow_trace(
+        _empty_probe_job("P3"), "mem0_oss", sab.ContextOverflow("context length")
+    )
+    empty = (memory, provider, overflow)
+    assert [t["evaluation"]["field_statuses"] for t in empty] == [{}, {}, {}]
+    assert [t["evaluation"]["field_count"] for t in empty] == [3, 3, 3]
+    traces = [*empty, _done_trace(overflow, "P4")]
+    metrics = sab.aggregate_metrics(arm="mem0_oss", traces=traces, mode="offline")
+    assert metrics["fields_total"] == 12
+    assert metrics["fields_correct"] == 2
+    built = summarize_run(_write(tmp_path / "built", metrics))
+    row = built["arms"][0]
+    assert row["fields_total"] == 12
+    assert row["fields_total_source"] == "metrics"
+    assert row["field_accuracy"] == round(2 / 12, 4)
+    assert "l fields counted" not in render_table(built)
+    # Metrics without fields_total: the count comes from field_statuses, which
+    # drops the nine fields of the empty traces. The table says so.
+    legacy = {key: value for key, value in metrics.items() if key != "fields_total"}
+    legacy_summary = summarize_run(_write(tmp_path / "legacy", legacy))
+    legacy_row = legacy_summary["arms"][0]
+    assert legacy_row["fields_total"] == 3
+    assert legacy_row["fields_total_source"] == "legacy_field_statuses"
+    assert legacy_row["field_accuracy"] == round(2 / 3, 4)
+    table = render_table(legacy_summary)
+    assert "2/3l" in table
+    assert "l fields counted from field_statuses" in table
+
+
+def test_budget_stop_is_a_broken_probe_not_a_memory_failure(tmp_path):
+    from harness import session_action_baselines as sab
+    from harness.run_summary import broken_probes_warning
+    from tools import run_session_baselines as runner
+
+    # The benchmark's own budget guard ends a probe with budget_exceeded.
+    stopped = {
+        **runner._empty_overflow_trace(
+            _empty_probe_job("P1"), "mem0_oss", sab.ContextOverflow("budget")
+        ),
+        "status": "budget_exceeded",
+        "termination_reason": "budget_exceeded",
+        "execution_status": "budget_exceeded",
+        "context_overflow_count": 0,
+    }
+    traces = [_done_trace(stopped, "P2"), stopped]
+    metrics = sab.aggregate_metrics(arm="mem0_oss", traces=traces, mode="offline")
+    summary = summarize_run(_write(tmp_path / "run", metrics))
+    row = summary["arms"][0]
+    assert row["probes_broken"] == 1
+    assert row["probes_broken_by_reason"] == {
+        "memory_error": 0,
+        "provider_error": 0,
+        "budget_exceeded": 1,
+    }
+    assert row["comparable"] is False
+    # The stopped probe keeps its rubric fields in the denominator.
+    assert row["fields_total"] == 6
+    assert broken_probes_warning(metrics) == (
+        "1 probe broken (memory_error: 0, provider_error: 0, budget_exceeded: 1): "
+        "the arm is not comparable; rerun the broken families"
+    )
+    assert (
+        "b mem0_oss: 1 probe broken (memory_error: 0, provider_error: 0, "
+        "budget_exceeded: 1)"
+    ) in render_table(summary)

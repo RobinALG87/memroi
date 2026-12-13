@@ -906,9 +906,14 @@ def test_verifier_accepts_semantic_bundle_and_rejects_unknown_judge_field(tmp_pa
     bundle = sab.write_bundle(
         tmp_path / "good",
         manifest=manifest,
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[
-            {"probe_id": "E2-P2", "conversation": [], "evaluation": good_evaluation}
+            {
+                "probe_id": "E2-P2",
+                "conversation": [],
+                "termination_reason": "model_finish",
+                "evaluation": good_evaluation,
+            }
         ],
         calls=[],
     )
@@ -919,9 +924,14 @@ def test_verifier_accepts_semantic_bundle_and_rejects_unknown_judge_field(tmp_pa
     bad_bundle = sab.write_bundle(
         tmp_path / "bad",
         manifest=manifest,
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[
-            {"probe_id": "E2-P2", "conversation": [], "evaluation": bad_evaluation}
+            {
+                "probe_id": "E2-P2",
+                "conversation": [],
+                "termination_reason": "model_finish",
+                "evaluation": bad_evaluation,
+            }
         ],
         calls=[],
     )

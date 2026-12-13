@@ -9,8 +9,10 @@ and metrics (see ``harness/bundle_audit.py`` for exactly which keys are
 re-derived; ``costs.cost_usd`` is not one of them). It exits 0 only when
 the probe set, evaluations and re-derived metrics all match, and never
 calls a provider. A bundle whose memory calls hit a warm provider cache,
-or whose probes a memory or provider failure broke, gets a ``warn:`` line
-under its result (cost or comparability, not score: exit code unchanged).
+whose probes a memory, provider or budget stop broke, or whose metrics are
+legacy (no ``termination_reasons`` from protocol v4, or no ``fields_total``
+while empty traces leave fields out) gets a ``warn:`` line under its result
+(cost, comparability or legacy metrics, not score: exit code unchanged).
 
 Usage::
 
@@ -41,6 +43,7 @@ def _warnings(result: dict[str, Any]) -> list[str]:
     return [
         *(result.get("cost_warnings") or []),
         *(result.get("broken_probe_warnings") or []),
+        *(result.get("legacy_warnings") or []),
     ]
 
 

@@ -116,37 +116,65 @@ and salt later can confirm them with `heldout_commit.py verify`.
 
 ## 6. Broken probes are not memory failures
 
-A probe is **broken** when its trace ends on `memory_error` or
-`provider_error`. The runner then replaces the probe's trace with an empty
-one: the memory backend raised an error (an ingest or search failure, for
-example), or the provider call failed (`ProviderError`). The probe is
-scored as an empty trace, so its fail says nothing about the memory. The
-runner records each probe's termination in `metrics.json`
-(`termination_reasons`), and `harness/run_summary.py` counts the broken
-probes apart: `probes_broken`, the split by reason, and `probes_broken_ids`
-where the ids can be paired with the probes.
+A probe is **broken** when its trace ends on one of two kinds of failure
+that the memory did not cause:
+
+- `memory_error` or `provider_error`: the memory backend raised an error (an
+  ingest or search failure, for example), or the provider call failed
+  (`ProviderError`). The runner replaces the probe's trace with an empty one,
+  so its fail says nothing about the memory.
+- `budget_exceeded`: the benchmark's own budget guard (`BudgetExceeded`)
+  stopped the probe mid-run. The probe was cut short, so its fail says
+  nothing about the memory either.
+
+The runner records each probe's termination in `metrics.json`
+(`termination_reasons`, in probe order), and `harness/run_summary.py` counts
+the broken probes apart: `probes_broken`, the count by reason, and
+`probes_broken_ids`, where the ids can be paired with the probes.
 
 - **Why the arm is not comparable.** An arm with a broken probe has
   `comparable: false` and is marked `b` in the summary table. Its accuracy
   and cost describe a run that partly failed for reasons outside the
   memory. A comparison with `raw_history` is not comparable when either
   side has a broken probe, just as it is not when either side's cost is not
-  fully priced. Rerun the families that contain the broken probes; the arm
-  is comparable again once none are left.
+  fully priced or its memory calls hit a warm provider cache. The table's
+  `*` marks such comparisons, and its legend names the causes. Rerun the
+  families that contain the broken probes; the arm is comparable again once
+  none are left.
 - **Why the denominators do not change.** Broken probes stay in
-  `probes_total`, `probe_accuracy` and the field accuracy as fails.
-  Leaving them out would let an arm that fails its hard probes look better,
-  which is the error this rule prevents. The broken arm is held out of the
-  comparison, not scored higher.
+  `probes_total` and `probe_accuracy` as fails, and their rubric fields stay
+  in the field accuracy. Leaving them out would let an arm that fails its
+  hard probes look better, which is the error this rule prevents. The broken
+  arm is held out of the comparison, not scored higher.
+- **Why every probe's fields count.** `fields_total` is the rubric field
+  count of every probe, empty traces included. An empty trace has
+  `field_statuses: {}`, so counting the `field_statuses` entries drops its
+  fields from the denominator. Before `fields_total` was recorded, that
+  happened to the probes of every broken arm and to every `context_overflow`
+  probe (a memory failure), so the field accuracy of such an arm was
+  overstated. Metrics without `fields_total` are legacy: the table marks
+  their field count `l`, and the audit warns with the number of fields they
+  leave out when that number is not zero.
 - **Why `context_overflow` is a memory failure.** When the injected memory
   does not fit the context, the probe ends on `context_overflow`. The
   memory produced that input, so the probe is a memory failure, not a
   broken one, and the arm stays comparable.
-- **Bundles written before the split.** Metrics without `termination_reasons`
-  report the broken count as unknown (`null`), not zero. They are not
-  counted as broken and do not block a comparison.
+- **Legacy metrics.** Metrics written by code before commit 3978ea9
+  (2026-12-08) have no `termination_reasons`. Their broken count is unknown
+  (`null` in the summary, `?` in the table), not zero. They are not counted
+  as broken and do not block a comparison. Metrics without `fields_total`
+  take the field count from `field_statuses` (`l` in the table); the audit
+  warns about them only when empty traces leave fields out.
 
 The bundle audit (`tools/audit_bundle.py`) does not fail a bundle for
 broken probes. Their empty traces are the runner's own evidence, and the
 score re-derives from them. The audit prints a `warn:` line, so a reader
-sees that the bundle is valid but its arm is not comparable.
+sees that the bundle is valid but its arm is not comparable. The same
+`warn:` form reports legacy metrics.
+
+The audit also checks that `termination_reasons` equals the
+`termination_reason` of the probe rows, in order. So the broken count cannot
+be edited into `metrics.json` to hide a broken probe: a protocol v5+ bundle
+without the key fails the audit, and a substituted or reordered list fails
+it too. A protocol v4 bundle without the key is accepted with a legacy
+warning, because its broken probes are unknown.

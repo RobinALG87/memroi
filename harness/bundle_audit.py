@@ -37,19 +37,26 @@ hand (or produced by a buggy runner) is rejected:
    errors, literal/judged probe and field totals, cost) are recomputed
    from the replayed blocks;
 5. ``metrics.json`` totals (probe total against the manifest, passes,
-   correct fields, per-probe statuses) are recomputed from the re-scored
-   probes, and agent/reasoning tokens are recomputed from
-   ``calls.jsonl`` usage.
+   correct fields, per-probe statuses, and ``fields_total``, the rubric
+   fields of every probe including empty traces) are recomputed from the
+   re-scored probes, and agent/reasoning tokens are recomputed from
+   ``calls.jsonl`` usage. ``termination_reasons`` must equal the
+   ``termination_reason`` of the probe rows in order; ``verify_action_bundle``
+   checks that and requires the key from protocol v5 on.
 
 The audit never calls a provider: judge verdicts are taken from the
 bundle, and their content is the one thing the audit cannot re-derive.
 It reports, without failing the score, a cost warning when the arm's
 memory calls came back almost entirely from a warm provider cache
 (``cost_warnings``; see ``harness.run_summary.memory_cache_check``).
-It likewise reports the probes that a memory or provider failure broke
+It likewise reports the probes that a memory, provider or budget stop broke
 (``broken_probe_warnings``; see ``harness.run_summary.broken_probe_check``):
 the bundle stays valid evidence, but its arm is not comparable until those
-families are rerun.
+families are rerun. A bundle whose metrics lack ``fields_total`` is accepted;
+if its empty traces leave fields out of its field count, it gets a
+``legacy_warnings`` entry. A protocol v4 bundle without ``termination_reasons``
+is accepted with a ``legacy_warnings`` entry too: its broken probes are unknown
+rather than zero.
 It does not re-derive ``costs.cost_usd`` -- that is the runner's
 ``BudgetGuard`` total, which also settles judge and memory-backend spend
 that never enters ``calls.jsonl`` -- or any per-probe judge spend/usage;
@@ -446,6 +453,29 @@ def _expected_tokens(calls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _readable_metrics(target: Path) -> Mapping[str, Any] | None:
+    """metrics.json as a JSON object, or None when it is missing or unreadable."""
+
+    try:
+        value = json.loads((target / "metrics.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, Mapping) else None
+
+
+def _metric_warnings(metrics: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """Cost and comparability warnings that need only metrics.json."""
+
+    if metrics is None:
+        return {"cost_warnings": [], "broken_probe_warnings": []}
+    cost = memory_cache_warning(metrics)
+    broken = broken_probes_warning(metrics)
+    return {
+        "cost_warnings": [cost] if cost else [],
+        "broken_probe_warnings": [broken] if broken else [],
+    }
+
+
 def rescore_action_bundle(
     bundle_dir: str | Path,
     *,
@@ -459,11 +489,13 @@ def rescore_action_bundle(
     layout = verify_action_bundle(target)
     errors: list[str] = list(layout.get("errors") or [])
     if not layout.get("ok"):
+        # A broken layout still reports what a readable metrics.json says
+        # about broken probes and cost; the score is not re-derived here.
         return {
             "ok": False,
             "errors": errors,
-            "cost_warnings": [],
-            "broken_probe_warnings": [],
+            "legacy_warnings": [],
+            **_metric_warnings(_readable_metrics(target)),
         }
     manifest = load_json(target / "manifest.json")
     metrics = load_json(target / "metrics.json")
@@ -499,13 +531,11 @@ def rescore_action_bundle(
                 f"{name} digest {actual} does not match manifest {pinned or '(none)'}"
             )
     if errors:
-        warning = memory_cache_warning(metrics)
-        broken = broken_probes_warning(metrics)
         return {
             "ok": False,
             "errors": errors,
-            "cost_warnings": [warning] if warning else [],
-            "broken_probe_warnings": [broken] if broken else [],
+            "legacy_warnings": [],
+            **_metric_warnings(metrics),
         }
     index = _probe_index(
         load_json(paths["corpus"]),
@@ -545,6 +575,35 @@ def rescore_action_bundle(
             errors.append(f"metrics {key} does not re-score")
     if metrics.get("tokens") != _expected_tokens(calls):
         errors.append("metrics tokens does not re-score")
+    # The accuracy denominator is every probe's rubric field count, empty
+    # traces included. Metrics that lack fields_total (written by code that
+    # does not write it yet) are accepted; they get a warning only when their
+    # field_statuses count leaves out fields of empty traces.
+    legacy_warnings: list[str] = []
+    expected_fields_total = sum(
+        int(item.get("field_count") or 0) for item in rescored.values()
+    )
+    if "fields_total" in metrics:
+        if metrics["fields_total"] != expected_fields_total:
+            errors.append("metrics fields_total does not re-score")
+    else:
+        excluded = sum(
+            int(item.get("field_count") or 0)
+            for item in rescored.values()
+            if not item.get("field_statuses")
+        )
+        if excluded:
+            legacy_warnings.append(
+                "legacy metrics: field accuracy excludes "
+                f"{excluded} fields of empty-trace probes"
+            )
+    if "termination_reasons" not in metrics:
+        # Reached only for protocol v4: the layout check rejects a v5+ bundle
+        # without the key, and no other protocol version is accepted.
+        legacy_warnings.append(
+            "legacy metrics: broken probes unknown (no termination_reasons), "
+            "not counted as broken"
+        )
     replay_judge_blocks = [
         item["judge"]
         for item in rescored.values()
@@ -608,18 +667,15 @@ def rescore_action_bundle(
             errors.append("metrics judge does not re-score")
     elif metrics.get("judge") is not None:
         errors.append("metrics judge does not re-score (no replayed judge blocks)")
-    # Cost evidence, not score: ``ok`` stays about the score. A warm
-    # provider cache on memory calls understates the arm's memory cost
-    # (see ``harness.run_summary.memory_cache_check``).
-    cost_warnings = [warning for warning in (memory_cache_warning(metrics),) if warning]
-    broken_probe_warnings = [
-        warning for warning in (broken_probes_warning(metrics),) if warning
-    ]
+    # Cost and comparability evidence, not score: ``ok`` stays about the
+    # score. A warm provider cache on memory calls understates the arm's
+    # memory cost (see ``harness.run_summary.memory_cache_check``); broken
+    # probes make the arm not comparable (``broken_probe_check``).
     return {
         "ok": not errors,
         "errors": errors,
-        "cost_warnings": cost_warnings,
-        "broken_probe_warnings": broken_probe_warnings,
+        **_metric_warnings(metrics),
+        "legacy_warnings": legacy_warnings,
         "probes_total": expected_metrics["probes_total"],
         "probes_passed": expected_metrics["probes_passed"],
         "fields_correct": expected_metrics["fields_correct"],

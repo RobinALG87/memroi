@@ -2407,6 +2407,9 @@ def aggregate_metrics(
         "probes_total": len(traces),
         "probes_passed": sum(bool(row["evaluation"]["success"]) for row in traces),
         "fields_correct": sum(row["correct_field_count"] for row in evaluations),
+        # Every probe's rubric fields, including the empty traces (their
+        # field_statuses is {}): the accuracy denominator must not drop them.
+        "fields_total": sum(int(row.get("field_count") or 0) for row in evaluations),
         "field_statuses": {
             str(row.get("probe_id") or index): item["field_statuses"]
             for index, (row, item) in enumerate(zip(traces, evaluations))
@@ -2754,6 +2757,24 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
             break
     if metrics.get("probes_total") != len(probes):
         errors.append("metrics probes_total does not match probes.jsonl")
+    # termination_reasons lists each probe's termination in probes.jsonl
+    # order (the order the metrics builder used). Protocol v5+ bundles come
+    # from code that writes the key (3978ea9 precedes protocol v5), so a
+    # missing key there is an edit, not a legacy bundle. Older metrics may
+    # lack it.
+    if "termination_reasons" in metrics:
+        trace_reasons = [row.get("termination_reason") for row in probes]
+        if metrics["termination_reasons"] != trace_reasons:
+            errors.append(
+                "metrics termination_reasons does not match probes.jsonl "
+                "termination_reason in order"
+            )
+    elif protocol_version in {
+        PROTOCOL_VERSION_V5,
+        PROTOCOL_VERSION_V6,
+        ACTION_PROTOCOL_VERSION,
+    }:
+        errors.append("metrics termination_reasons is missing (protocol v5+)")
     if any("conversation" not in row for row in probes):
         errors.append("a probe row has no conversation")
 

@@ -217,6 +217,8 @@ def test_deleted_probe_is_rejected_despite_recomputed_metrics(tmp_path):
     metrics["field_statuses"] = {
         r["probe_id"]: r["evaluation"]["field_statuses"] for r in rows
     }
+    metrics["termination_reasons"] = [r["termination_reason"] for r in rows]
+    metrics["fields_total"] = sum(r["evaluation"]["field_count"] for r in rows)
     (bundle / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
     result = rescore_action_bundle(bundle, **DATA)
     assert not result["ok"]
@@ -454,9 +456,29 @@ def test_cli_fail_still_prints_warm_cache_warn(tmp_path, capsys):
 
 
 PROVIDER_ONLY_WARNING = (
-    "1 probe broken (memory_error: 0, provider_error: 1): the arm is not "
-    "comparable; rerun the broken families"
+    "1 probe broken (memory_error: 0, provider_error: 1, budget_exceeded: 0): "
+    "the arm is not comparable; rerun the broken families"
 )
+BUDGET_ONLY_WARNING = (
+    "1 probe broken (memory_error: 0, provider_error: 0, budget_exceeded: 1): "
+    "the arm is not comparable; rerun the broken families"
+)
+
+
+class _BudgetStopProvider:
+    """Provider whose first call hits the provider's own budget guard."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    @property
+    def records(self):
+        return self._inner.records
+
+    def act(self, *args, **kwargs):
+        from harness.session_action_providers import BudgetExceeded
+
+        raise BudgetExceeded("simulated budget stop")
 
 
 def _run_with_failures(
@@ -465,9 +487,10 @@ def _run_with_failures(
     *,
     provider_fail: str | None = None,
     memory_fail_first: bool = False,
+    budget_stop: str | None = None,
     **overrides,
 ) -> Path:
-    """Offline no_memory run; one provider call and/or the first recall fails."""
+    """Offline no_memory run; one provider call, the first recall, or a budget stop."""
 
     from harness.mem0_oss_backend import MemoryBackendError
     from harness.session_action_providers import ProviderError
@@ -475,8 +498,11 @@ def _run_with_failures(
     original = runner.run_action_probe
 
     def flaky(**kwargs):
-        if provider_fail is not None and kwargs["task"].get("id") == provider_fail:
+        task_id = kwargs["task"].get("id")
+        if provider_fail is not None and task_id == provider_fail:
             raise ProviderError("simulated provider failure")
+        if budget_stop is not None and task_id == budget_stop:
+            kwargs["provider"] = _BudgetStopProvider(kwargs["provider"])
         return original(**kwargs)
 
     monkeypatch.setattr(runner, "run_action_probe", flaky)
@@ -528,14 +554,32 @@ def test_memory_and_provider_breaks_warn_while_an_overflow_does_not(
     result = rescore_action_bundle(bundle, **DATA)
     assert result["ok"], result["errors"]
     assert result["broken_probe_warnings"] == [
-        "2 probes broken (memory_error: 1, provider_error: 1): the arm is not "
-        "comparable; rerun the broken families"
+        "2 probes broken (memory_error: 1, provider_error: 1, budget_exceeded: 0): "
+        "the arm is not comparable; rerun the broken families"
     ]
     metrics = json.loads((bundle / "metrics.json").read_text("utf-8"))
     assert metrics["termination_reasons"].count("context_overflow") == 1
     assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
     out = capsys.readouterr().out
-    assert "warn: 2 probes broken (memory_error: 1, provider_error: 1)" in out
+    assert (
+        "warn: 2 probes broken (memory_error: 1, provider_error: 1, "
+        "budget_exceeded: 0)"
+    ) in out
+
+
+def test_budget_stop_is_a_broken_probe_in_a_real_run(tmp_path, monkeypatch, capsys):
+    # The mini probe order is P1, P2, P3; the serial runner stops after a
+    # budget_exceeded probe, so the budget stop is the last probe.
+    run_dir = _run_with_failures(tmp_path, monkeypatch, budget_stop="P3")
+    bundle = run_dir / "no_memory"
+    rows = _rows(bundle / "probes.jsonl")
+    statuses = {row["probe_id"]: row["status"] for row in rows}
+    assert statuses["P3"] == "budget_exceeded"
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+    assert result["broken_probe_warnings"] == [BUDGET_ONLY_WARNING]
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
+    assert f"warn: {BUDGET_ONLY_WARNING}" in capsys.readouterr().out
 
 
 def test_cli_fail_still_prints_broken_warn(tmp_path, monkeypatch, capsys):
@@ -552,32 +596,178 @@ def test_cli_fail_still_prints_broken_warn(tmp_path, monkeypatch, capsys):
     assert f"warn: {PROVIDER_ONLY_WARNING}" in out
 
 
-def test_bundles_without_termination_reasons_carry_no_broken_warning(tmp_path):
-    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+def _edit_metrics(bundle: Path, change) -> None:
     metrics_path = bundle / "metrics.json"
     metrics = json.loads(metrics_path.read_text("utf-8"))
-    del metrics["termination_reasons"]
+    change(metrics)
     metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
+
+
+def test_deleted_termination_reasons_fail_the_audit_at_protocol_v7(tmp_path, capsys):
+    # The key is what the broken-probe gate reads: a v5+ bundle without it is
+    # an edit, not a legacy bundle.
+    run_dir = _run(tmp_path, ["no_memory"])
+    bundle = run_dir / "no_memory"
+    _edit_metrics(bundle, lambda m: m.pop("termination_reasons"))
+    assert not sab.verify_action_bundle(bundle)["ok"]
     result = rescore_action_bundle(bundle, **DATA)
-    assert result["ok"], result["errors"]
+    assert not result["ok"]
+    assert any("termination_reasons is missing" in e for e in result["errors"])
+    capsys.readouterr()
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 1
+    assert "FAIL " in capsys.readouterr().out
+
+
+def test_substituted_termination_reason_is_rejected(tmp_path, monkeypatch):
+    # Hiding a provider failure behind model_finish edits only metrics.json;
+    # the probe rows and the score still agree with each other.
+    run_dir = _run_with_failures(tmp_path, monkeypatch, provider_fail="P2")
+    bundle = run_dir / "no_memory"
+
+    def hide_provider_failure(metrics):
+        reasons = metrics["termination_reasons"]
+        assert "provider_error" in reasons
+        reasons[reasons.index("provider_error")] = "model_finish"
+
+    _edit_metrics(bundle, hide_provider_failure)
+    assert not sab.verify_action_bundle(bundle)["ok"]
+    result = rescore_action_bundle(bundle, **DATA)
+    assert not result["ok"]
+    assert any("termination_reason in order" in e for e in result["errors"])
+
+
+def test_reordered_termination_reasons_are_rejected(tmp_path, monkeypatch):
+    # Pairing is positional: a permuted list would name the wrong probes.
+    run_dir = _run_with_failures(tmp_path, monkeypatch, provider_fail="P2")
+    bundle = run_dir / "no_memory"
+
+    def swap_first_two(metrics):
+        reasons = metrics["termination_reasons"]
+        assert reasons[0] != reasons[1]
+        metrics["termination_reasons"] = [reasons[1], reasons[0], *reasons[2:]]
+
+    _edit_metrics(bundle, swap_first_two)
+    assert not sab.verify_action_bundle(bundle)["ok"]
+    result = rescore_action_bundle(bundle, **DATA)
+    assert not result["ok"]
+    assert any("termination_reason in order" in e for e in result["errors"])
+
+
+def test_protocol_v4_bundle_without_termination_reasons_is_legacy_not_broken(
+    tmp_path,
+):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    legacy = tmp_path / "v4_legacy"
+    shutil.copytree(bundle, legacy)
+    _rewrite_manifest(
+        legacy,
+        protocol_version=4,
+        agent_protocol_version=4,
+        agent_history_protocol=sab.LEGACY_AGENT_HISTORY_PROTOCOL,
+        rubric_version=2,
+    )
+    rows = _rows(legacy / "calls.jsonl")
+    for row in rows:
+        if "agent_protocol_version" in row:
+            row["agent_protocol_version"] = 4
+    _write_rows(legacy / "calls.jsonl", rows)
+    _edit_metrics(legacy, lambda m: m.pop("termination_reasons"))
+    assert sab.verify_action_bundle(legacy)["ok"]
+    result = rescore_action_bundle(legacy, **DATA)
+    assert not any("termination_reasons" in e for e in result["errors"])
+    # Unknown is not zero: the warning says so, and nothing is counted broken.
+    assert result["legacy_warnings"] == [
+        "legacy metrics: broken probes unknown (no termination_reasons), "
+        "not counted as broken"
+    ]
     assert result["broken_probe_warnings"] == []
 
 
-def test_early_return_carries_broken_probe_warnings(tmp_path):
+def test_edited_fields_total_is_rejected(tmp_path):
     bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
-    # Digest path: metrics are already loaded, so the warning is computed.
+    _edit_metrics(bundle, lambda m: m.update(fields_total=m["fields_total"] + 1))
+    result = rescore_action_bundle(bundle, **DATA)
+    assert not result["ok"]
+    assert "metrics fields_total does not re-score" in result["errors"]
+
+
+def test_legacy_metrics_without_fields_total_warn_with_the_excluded_fields(
+    tmp_path, monkeypatch, capsys
+):
+    run_dir = _run_with_failures(tmp_path, monkeypatch, provider_fail="P2")
+    bundle = run_dir / "no_memory"
+    rows = _rows(bundle / "probes.jsonl")
+    excluded = sum(
+        row["evaluation"]["field_count"]
+        for row in rows
+        if not row["evaluation"]["field_statuses"]
+    )
+    assert excluded > 0
+    _edit_metrics(bundle, lambda m: m.pop("fields_total"))
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+    assert result["legacy_warnings"] == [
+        "legacy metrics: field accuracy excludes "
+        f"{excluded} fields of empty-trace probes"
+    ]
+    capsys.readouterr()
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
+    assert (
+        f"warn: legacy metrics: field accuracy excludes {excluded} fields"
+        in capsys.readouterr().out
+    )
+
+
+def test_legacy_metrics_without_empty_traces_carry_no_fields_warning(
+    tmp_path, capsys
+):
+    # Nothing is left out of a field count without empty traces, so metrics
+    # that predate fields_total get no warning.
+    run_dir = _run(tmp_path, ["no_memory"])
+    bundle = run_dir / "no_memory"
+    rows = _rows(bundle / "probes.jsonl")
+    assert all(row["evaluation"]["field_statuses"] for row in rows)
+    _edit_metrics(bundle, lambda m: m.pop("fields_total"))
+    result = rescore_action_bundle(bundle, **DATA)
+    assert result["ok"], result["errors"]
+    assert result["legacy_warnings"] == []
+    capsys.readouterr()
+    assert audit_bundle.main([str(run_dir), "--data-dir", str(MINI)]) == 0
+    assert "legacy metrics" not in capsys.readouterr().out
+
+
+def test_layout_failure_keeps_broken_probe_warnings(tmp_path, monkeypatch):
+    # Layout path: a missing file stops the re-score, but a readable
+    # metrics.json still says which probes broke.
+    run_dir = _run_with_failures(tmp_path, monkeypatch, provider_fail="P2")
+    bundle = run_dir / "no_memory"
+    (bundle / "calls.jsonl").unlink()
+    result = rescore_action_bundle(bundle, **DATA)
+    assert not result["ok"]
+    assert result["broken_probe_warnings"] == [PROVIDER_ONLY_WARNING]
+
+
+def test_digest_failure_keeps_broken_probe_warnings(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    # Digest path: the layout passes, so the warning comes from the early
+    # return after the digest check. The probe rows and the metrics agree.
     digest_case = tmp_path / "digest_case"
     shutil.copytree(bundle, digest_case)
-    metrics_path = digest_case / "metrics.json"
-    metrics = json.loads(metrics_path.read_text("utf-8"))
-    metrics["termination_reasons"][0] = "memory_error"
-    metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
+    rows = _rows(digest_case / "probes.jsonl")
+    rows[0]["termination_reason"] = "memory_error"
+    _write_rows(digest_case / "probes.jsonl", rows)
+
+    def mark_first_broken(metrics):
+        metrics["termination_reasons"][0] = "memory_error"
+
+    _edit_metrics(digest_case, mark_first_broken)
     rubric = tmp_path / "rubric.json"
     shutil.copy(DATA["rubric"], rubric)
     rubric.write_text(rubric.read_text("utf-8") + "\n", encoding="utf-8")
     result = rescore_action_bundle(digest_case, **{**DATA, "rubric": rubric})
     assert not result["ok"]
+    assert any(e.startswith("rubric digest") for e in result["errors"])
     assert result["broken_probe_warnings"] == [
-        "1 probe broken (memory_error: 1, provider_error: 0): the arm is not "
-        "comparable; rerun the broken families"
+        "1 probe broken (memory_error: 1, provider_error: 0, budget_exceeded: 0): "
+        "the arm is not comparable; rerun the broken families"
     ]

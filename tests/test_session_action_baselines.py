@@ -461,8 +461,14 @@ def test_manifest_digests_and_bundle_verifier(tmp_path: Path) -> None:
     bundle = sab.write_bundle(
         tmp_path / "bundle",
         manifest=manifest,
-        metrics={"probes_total": 1, "arm": "no_memory"},
-        probes=[{"probe_id": "P1", "conversation": []}],
+        metrics={
+            "probes_total": 1,
+            "arm": "no_memory",
+            "termination_reasons": ["model_finish"],
+        },
+        probes=[
+            {"probe_id": "P1", "conversation": [], "termination_reason": "model_finish"}
+        ],
         calls=[{"task_id": "P1"}],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is True
@@ -602,7 +608,7 @@ def test_manifest_verifier_requires_protocol_label(tmp_path: Path) -> None:
     bundle = sab.write_bundle(
         tmp_path / "bundle",
         manifest=manifest,
-        metrics={"probes_total": 0},
+        metrics={"probes_total": 0, "termination_reasons": []},
         probes=[],
         calls=[],
     )
@@ -735,12 +741,13 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
     probe = {
         "probe_id": "P1",
         "conversation": [],
+        "termination_reason": "model_finish",
         "evaluation": {"field_statuses": {"deployment_window": "manual_review"}},
     }
     bundle = sab.write_bundle(
         tmp_path / "bundle",
         manifest=manifest,
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[],
     )
@@ -750,7 +757,7 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
     sab.write_bundle(
         bundle,
         manifest={**manifest, "protocol_version": 4, "agent_protocol_version": 4},
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[],
     )
@@ -765,11 +772,12 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
             "agent_history_protocol": sab.LEGACY_AGENT_HISTORY_PROTOCOL,
             "rubric_version": 2,
         },
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[
             {
                 "probe_id": "P1",
                 "conversation": [],
+                "termination_reason": "model_finish",
                 "evaluation": {"field_statuses": {"x": "manual_review"}},
             }
         ],
@@ -785,7 +793,7 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
             "agent_protocol_version": 5,
             "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V5,
         },
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[{"agent_protocol_version": 5}],
     )
@@ -799,7 +807,7 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
             "agent_protocol_version": 6,
             "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V6,
         },
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[{"agent_protocol_version": 6}],
     )
@@ -815,7 +823,7 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
             "agent_protocol_version": 6,
             "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V6,
         },
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[],
     )
@@ -826,7 +834,7 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
         manifest={
             key: value for key, value in manifest.items() if key != "rubric_version"
         },
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[],
     )
@@ -838,7 +846,7 @@ def test_manifest_rubric_version_v7_and_manual_review_ban(tmp_path: Path) -> Non
             **manifest,
             "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V6,
         },
-        metrics={"probes_total": 1},
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[],
     )

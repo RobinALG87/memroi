@@ -116,22 +116,23 @@ def _offline_in_memory(config: dict) -> dict:
 # ...-v7, the additive manifest ``timestamp_clock`` block, and calls
 # carrying agent_protocol_version 7. The mini LF family stays on
 # recorded time (5/22 fast pairs), so probes are byte-identical.
+# metrics.json hashes moved when fields_total was added (denominator fix).
 LEGACY_GOLDEN = {
     "no_memory": {
         "manifest.json": "f499424261ca8e07d08eba1637298cc6e3f4730b5d78ce5115812de50e3fe0eb",
-        "metrics.json": "c161ba8f2f83c69ec86a3865321bf3e77f7bdd83b4bd7770063602cfeef2141c",
+        "metrics.json": "6b6ae6fa757bb97f5156c879d69870faea868c0d825c1d8fb708d94c9e4ea6be",
         "probes.jsonl": "33d031d6b8d590f58dec34f0c0b3927422475cd50fd9720073878d5ac7c1a1ff",
         "calls.jsonl": "2902db6ac8222f608a41c6663c1481456882a3f0bfefd975290aecbdd29856a7",
     },
     "raw_history": {
         "manifest.json": "f499424261ca8e07d08eba1637298cc6e3f4730b5d78ce5115812de50e3fe0eb",
-        "metrics.json": "4d0f1b0dcd07c87295c608001ee2079fae409f826c216fe6f0c896931d25ded7",
+        "metrics.json": "5ef0148a961f9ff10d12e4b486163a64e084b47b4deb45d6eb803b24365d029a",
         "probes.jsonl": "de467fe926ed2d29b39094e3786dd5d9ab37dbd441ff2412716618d6a92fbc5b",
         "calls.jsonl": "4b8700677e9bd4e6c675d098171615f2386703260a548ac7a41748406ed2ac6b",
     },
     "sqlite_fts5": {
         "manifest.json": "98437aac5203010178ef67529e0bdfdf64e9985f559750820c60bda10b3febe8",
-        "metrics.json": "efa04e6effda3252ea425eb1512e7585a28eecea5dbdd66e62995eab0072f138",
+        "metrics.json": "0c7b06149593dcdbad0f43ccb58bab652067dddbb8ddb1b6408ae5a8db6f7de4",
         "probes.jsonl": "fe24505d28f03b0b130d83ba33836241555d8062fa3556880f115230bc2a35e4",
         "calls.jsonl": "762cae3b7f9bf613dcc870753ebe3f09c6b8f6715a96cb19a83cc9d55de653f6",
     },

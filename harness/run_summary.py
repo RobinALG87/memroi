@@ -21,17 +21,26 @@ an arm whose metered memory calls came back almost entirely from the
 provider's prompt cache, left by an earlier run of the same arm; its
 memory cost is understated and it is not compared with ``raw_history``.
 
-``probes_broken`` counts the probes whose trace ended on ``memory_error``
-or ``provider_error``: the runner wrote an empty trace because the memory
-or the provider failed, so that probe's fail says nothing about the
-memory. Those fails stay in the accuracy denominators (leaving them out
-would let an arm that fails its hard probes look better). Instead an arm
-with a broken probe is not ``comparable``, and neither is a comparison
-with a broken ``raw_history``, until the broken families are rerun.
-``context_overflow`` is not broken: the memory injected more than the
-context holds, which is a memory failure. Metrics without
-``termination_reasons`` (written before this split) report ``None``:
-the count is unknown, not zero, and it does not block a comparison.
+``probes_broken`` counts the probes whose termination is broken:
+``memory_error`` or ``provider_error`` (the runner replaced the trace with
+an empty one because the memory or the provider failed) and
+``budget_exceeded`` (the benchmark's own budget guard stopped the probe).
+That probe's fail says nothing about the memory. Broken fails stay in the
+accuracy denominators (leaving them out would let an arm that fails its
+hard probes look better). Instead an arm with a broken probe is not
+``comparable``, and neither is a comparison with a broken ``raw_history``,
+until the broken families are rerun. ``context_overflow`` is not broken:
+the memory injected more than the context holds, which is a memory failure.
+Metrics written by code before commit 3978ea9 (2026-12-08) have no
+``termination_reasons``: their broken count is ``None`` (unknown, not zero)
+and does not block a comparison.
+
+``fields_total`` is the rubric field count of every probe, empty traces
+included. Metrics that lack the key (written by code that does not write it
+yet) take the count of ``field_statuses`` entries instead. That count leaves
+out the fields of empty traces, so for an arm with empty traces its field
+accuracy is overstated; without empty traces it is exact.
+``fields_total_source`` says which count an arm used.
 """
 
 from __future__ import annotations
@@ -54,11 +63,13 @@ COMPLETE_COST_STATUSES = frozenset(
 METERED_COST_STATUSES = frozenset(
     {"metered_proxy", "metered_gateway_jev_telemetry", "metered_generation_gate"}
 )
-# Termination reasons of the traces the runner writes in place of the agent
-# loop when the memory or the provider failed (tools/run_session_baselines.py
-# _memory_error_trace and _provider_error_trace). context_overflow is not one
-# of them: a memory injection that does not fit is a memory failure.
-BROKEN_PROBE_REASONS = ("memory_error", "provider_error")
+# Termination reasons that break a probe. memory_error and provider_error are
+# the traces the runner writes in place of the agent loop when the memory or
+# the provider failed (tools/run_session_baselines.py _memory_error_trace and
+# _provider_error_trace). budget_exceeded is the benchmark's own budget guard
+# stopping a probe (harness/session_action_baselines.py). context_overflow is
+# not one of them: a memory injection that does not fit is a memory failure.
+BROKEN_PROBE_REASONS = ("memory_error", "provider_error", "budget_exceeded")
 
 
 # Warm provider cache on memory calls. The provider caches prompt
@@ -149,14 +160,14 @@ def _broken_reason(reason: Any) -> bool:
 
 
 def broken_probe_check(metrics: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Probes a memory or provider failure broke, counted apart from the rest.
+    """Probes whose termination is broken, counted apart from the rest.
 
     Reads ``termination_reasons``, one entry per trace in the order the
     metrics builder used for ``field_statuses``. ``metrics.json`` keeps key
     order, so the ``field_statuses`` keys pair with the reasons; ``ids`` is
     ``None`` unless there is exactly one key per reason. Returns ``None``
-    when the metrics carry no ``termination_reasons`` (bundles written
-    before the split): the count is unknown there, not zero.
+    when the metrics carry no ``termination_reasons`` (written by code before
+    commit 3978ea9): the count is unknown there, not zero.
     """
 
     reasons = metrics.get("termination_reasons")
@@ -209,9 +220,22 @@ def _per(cost: float, count: int) -> float | None:
     return round(cost / count, 8) if count else None
 
 
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def arm_row(metrics: Mapping[str, Any]) -> dict[str, Any]:
     statuses = metrics.get("field_statuses") or {}
-    fields_total = sum(len(item) for item in statuses.values())
+    # The denominator is every probe's rubric field count (``fields_total``).
+    # Metrics without it fall back to the field_statuses entries, which leave
+    # out the fields of empty traces; the source is recorded so that the
+    # fallback is never mistaken for the real denominator.
+    if _is_count(metrics.get("fields_total")):
+        fields_total = metrics["fields_total"]
+        fields_total_source = "metrics"
+    else:
+        fields_total = sum(len(item) for item in statuses.values())
+        fields_total_source = "legacy_field_statuses"
     probes_total = int(metrics.get("probes_total") or 0)
     probes_passed = int(metrics.get("probes_passed") or 0)
     fields_correct = int(metrics.get("fields_correct") or 0)
@@ -246,6 +270,7 @@ def arm_row(metrics: Mapping[str, Any]) -> dict[str, Any]:
         if probes_total
         else None,
         "fields_total": fields_total,
+        "fields_total_source": fields_total_source,
         "fields_correct": fields_correct,
         "field_accuracy": round(fields_correct / fields_total, 4)
         if fields_total
@@ -323,8 +348,9 @@ def render_table(summary: Mapping[str, Any]) -> str:
         f"{'arm':<14}{'probes':>9}{'fields':>9}{'cost $':>11}"
         f"{'$/probe':>11}{'$/field':>11}{'vs raw $':>10}"
     )
+    arms = summary["arms"]
     lines = [header]
-    for row in summary["arms"]:
+    for row in arms:
         versus = row.get("vs_raw_history") or {}
         ratio = _fmt(versus.get("cost_ratio"), ".2f")
         if versus and not versus.get("comparable"):
@@ -332,31 +358,65 @@ def render_table(summary: Mapping[str, Any]) -> str:
         cost_text = _fmt(row["cost_usd"], ".4f")
         if row.get("memory_cache_warm"):
             cost_text += "w"
+        # Probe markers: b = broken probes counted, ? = count unknown (legacy).
         probes_text = f"{row['probes_passed']:>4}/{row['probes_total']}"
-        if row.get("probes_broken"):
+        broken = row.get("probes_broken")
+        if broken:
             probes_text += "b"
+        elif broken is None:
+            probes_text += "?"
+        # Field marker: l = denominator counted from field_statuses (legacy).
+        fields_text = f"{row['fields_correct']:>4}/{row['fields_total']}"
+        if row.get("fields_total_source") == "legacy_field_statuses":
+            fields_text += "l"
         lines.append(
             f"{row['arm']:<14}"
             f"{probes_text:<9}"
-            f"{row['fields_correct']:>4}/{row['fields_total']:<4}"
+            f"{fields_text:<9}"
             f"{cost_text:>11}"
             f"{_fmt(row['cost_per_passed_probe_usd'], '.4f'):>11}"
             f"{_fmt(row['cost_per_correct_field_usd'], '.4f'):>11}"
             f"{ratio:>10}"
         )
-    if any(not row["cost_complete"] for row in summary["arms"]):
+    starred = any(
+        (row.get("vs_raw_history") or {}).get("comparable") is False for row in arms
+    )
+    # A star means a broken arm or reference, an incompletely priced cost, or
+    # a warm cache on either side; the legend names the causes in the table.
+    causes = []
+    if any(row.get("probes_broken") for row in arms):
+        causes.append("a broken arm or reference (broken probes)")
+    if any(not row["cost_complete"] for row in arms):
+        causes.append("memory cost not fully priced (a lower bound)")
+    if any(row.get("memory_cache_warm") for row in arms):
+        causes.append("a warm provider cache on memory calls")
+    if starred and causes:
         lines.append(
-            "* memory cost not fully priced for this arm; cost is a lower bound"
+            "* not comparable with raw_history, because of: " + "; ".join(causes)
         )
-    if any(row.get("memory_cache_warm") for row in summary["arms"]):
+    elif any(not row["cost_complete"] for row in arms):
+        lines.append(
+            "memory cost not fully priced for some arm; cost is a lower bound"
+        )
+    if any(row.get("memory_cache_warm") for row in arms):
         lines.append(
             "w memory calls hit a warm provider cache from an earlier run; "
             "memory cost is understated, rerun once the cache has expired"
         )
-    for row in summary["arms"]:
+    for row in arms:
         if row.get("probes_broken"):
             lines.append(
                 f"b {row['arm']}: "
                 + _broken_text(row["probes_broken"], row["probes_broken_by_reason"])
             )
+    if any(row.get("fields_total_source") == "legacy_field_statuses" for row in arms):
+        lines.append(
+            "l fields counted from field_statuses (metrics without fields_total): "
+            "the fields of empty traces, if any, are missing from the denominator"
+        )
+    if any(row.get("probes_broken") is None for row in arms):
+        lines.append(
+            "? broken probes unknown: metrics written by code before commit 3978ea9 "
+            "(2026-12-08) have no termination_reasons; not counted as broken"
+        )
     return "\n".join(lines)
