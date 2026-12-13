@@ -89,7 +89,10 @@ def _offline_in_memory(config: dict) -> dict:
 
 
 # Golden sha256 of every bundle file from the pre-hooks baseline snapshot
-# (stage 0, HEAD c1f97e7): legacy runs must stay byte-identical. The
+# (stage 0, HEAD c1f97e7): legacy runs must stay byte-identical; the notes
+# below record later refreshes. The three metrics.json hashes in
+# LEGACY_GOLDEN are taken from output after fields_total was added (this
+# change); all other hashes are as before it. The
 # raw_history/sqlite_fts5 payload hashes were refreshed for PR #3's real
 # source timestamps (mini ISO timestamps now parse and render as
 # ``time`` / ``[time]:``; scores unchanged) -- manifest and no_memory

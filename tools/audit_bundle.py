@@ -8,7 +8,9 @@ verdicts where present) and recomputes the score-bearing evaluations
 and metrics (see ``harness/bundle_audit.py`` for exactly which keys are
 re-derived; ``costs.cost_usd`` is not one of them). It exits 0 only when
 the probe set, evaluations and re-derived metrics all match, and never
-calls a provider. A bundle whose memory calls hit a warm provider cache,
+calls a provider. This is consistency with the bundle's own evidence, not
+provenance: a bundle rewritten consistently in every file passes. A bundle
+whose memory calls hit a warm provider cache,
 whose probes a memory, provider or budget stop broke, or whose metrics are
 legacy (no ``termination_reasons`` from protocol v4, or no ``fields_total``
 while empty traces leave fields out) gets a ``warn:`` line under its result

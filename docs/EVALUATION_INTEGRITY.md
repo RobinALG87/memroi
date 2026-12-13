@@ -173,8 +173,20 @@ sees that the bundle is valid but its arm is not comparable. The same
 `warn:` form reports legacy metrics.
 
 The audit also checks that `termination_reasons` equals the
-`termination_reason` of the probe rows, in order. So the broken count cannot
-be edited into `metrics.json` to hide a broken probe: a protocol v5+ bundle
-without the key fails the audit, and a substituted or reordered list fails
-it too. A protocol v4 bundle without the key is accepted with a legacy
-warning, because its broken probes are unknown.
+`termination_reason` of the probe rows, in order, and that a protocol v5+
+bundle has the list at all. An edit that leaves the bundle inconsistent
+therefore fails: a single edited, deleted or reordered list, or probe rows
+that disagree with `metrics.json`.
+
+The audit checks consistency, not provenance. A bundle rewritten consistently
+in every file passes, broken-probe labels included. For example, a bundle
+rewritten to protocol v4 (manifest and `calls.jsonl` changed to match, and
+`termination_reasons` removed) is accepted with a legacy warning: its broken
+probes show as unknown (`?`) and do not block a comparison. From the bundle
+alone that cannot be told apart from a genuine legacy bundle. Catching such a
+rewrite needs an external anchor, for example digests of the bundles recorded
+where the results are published.
+
+Deleting `fields_total` is not blocked either. The bundle is accepted; when
+its empty traces leave fields out, the audit adds a `legacy_warnings` entry,
+and the table marks the arm `l` in any case.

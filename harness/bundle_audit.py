@@ -3,7 +3,8 @@
 ``verify_action_bundle`` checks a bundle's layout and labels only. This
 module re-derives the score from the evidence inside the bundle and the
 published data, so a bundle whose evaluations or metrics were edited by
-hand (or produced by a buggy runner) is rejected:
+hand (or produced by a buggy runner) is rejected when the edit leaves the
+bundle inconsistent with its own evidence:
 
 1. the manifest's data digests must match the corpus, sessions and rubric
    files the audit is pointed at, and the set of probe ids in
@@ -43,6 +44,13 @@ hand (or produced by a buggy runner) is rejected:
    ``calls.jsonl`` usage. ``termination_reasons`` must equal the
    ``termination_reason`` of the probe rows in order; ``verify_action_bundle``
    checks that and requires the key from protocol v5 on.
+
+The audit checks consistency, not provenance. A bundle rewritten consistently
+in every file (manifest, probe rows, calls and metrics together) passes, and
+nothing in the bundle shows that the run happened. Detecting such a rewrite
+needs an external anchor, such as bundle digests recorded where the results
+are published. Deleting ``fields_total`` is not blocked either: it gives a
+``legacy_warnings`` entry when empty traces leave fields out.
 
 The audit never calls a provider: judge verdicts are taken from the
 bundle, and their content is the one thing the audit cannot re-derive.

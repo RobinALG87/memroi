@@ -207,8 +207,8 @@ python tools/audit_bundle.py <out_dir>/<name> \
 ```
 
 It exits non-zero if the probe set, any re-derived evaluation key,
-judge aggregate, token total or data digest does not re-derive, and
-never calls a provider. `costs.cost_usd` is not re-derived: the
+judge aggregate, token total, `fields_total`, `termination_reasons` list
+or data digest does not re-derive, and never calls a provider. `costs.cost_usd` is not re-derived: the
 runner's guard total also settles judge and memory-backend spend that
 never enters `calls.jsonl` (see `harness/bundle_audit.py`).
 
@@ -243,13 +243,17 @@ Metrics written by code before commit 3978ea9 (2026-12-08) have no
 `termination_reasons`: their broken count is unknown, marked `?`, not zero.
 Metrics without `fields_total` count fields from `field_statuses`, which
 leaves out the fields of empty traces (if there are any); such arms are
-marked `l`. The audit
-prints these findings as `warn:` lines and does not fail a bundle for broken
-probes, which stay valid evidence. It does check that `termination_reasons`
-matches the probe rows in order, so the broken count cannot be edited in
-`metrics.json`. `context_overflow` is not broken: the injected memory did
-not fit the context, which is a memory failure. See
-`docs/EVALUATION_INTEGRITY.md`, section 6.
+marked `l`. Deleting `fields_total` is not blocked: the bundle is accepted,
+with a `warn:` line when empty traces leave fields out. The audit prints these
+findings as `warn:` lines and does not fail a bundle for broken probes, which
+stay valid evidence. It checks that `termination_reasons` matches the probe
+rows in order, and that a protocol v5+ bundle has the list, so an edit to that
+list fails it unless the rest of the bundle is rewritten to match. The audit
+checks consistency, not provenance: a bundle rewritten consistently in every
+file (for example, to protocol v4) passes with a legacy warning, and catching
+that needs an external anchor, such as published bundle digests.
+`context_overflow` is not broken: the injected memory did not fit the context,
+which is a memory failure. See `docs/EVALUATION_INTEGRITY.md`, section 6.
 
 Launching is always `--config <one file>` — there are no other CLI
 arguments. Ten canonical scenario configs are shipped, all of them
