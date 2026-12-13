@@ -387,7 +387,8 @@
   on the embedding leg (before, only successful embedding calls were
   visible). The proxy's own auth rejections are not counted, and
   `embedding_calls` and every other counter keep their meaning. ReMe keeps
-  its own counters and LangMem has no memory route, so neither changes. A run
+  its own counters; LangMem has its own `/langmem/` route, and its route
+  counters are read as the other single-proxy arms read theirs. A run
   started from the CLI writes a `launch` block into its manifests: the argv,
   the absolute path and sha256 of the `--config` overlay, `sys.executable`
   and the Python version. Bundles recorded before it have no such block and
@@ -423,8 +424,10 @@
   product. The 429s come from the benchmark itself: all arms, shards and the
   agent share one provider quota at once, which a real user running one
   memory with their own key does not hit. In the v5 runs ReMe lost 17
-  extraction calls this way. The runner route (agent, judge, LangMem) is
-  unchanged: those clients count and retry their own 429s. Each absorbed
+  extraction calls this way. The runner route (agent, judge) is unchanged: those clients count and retry
+  their own 429s. LangMem's `/langmem/` route retries shared-quota 429 and
+  502/503/504 answers on the LLM leg only, and each SDK attempt of its chat
+  client is a ledger row. Each absorbed
   429 is a ledger row with `rate_limited_retry: true` and counts as
   `llm_rate_limited_retries`; only a call that still fails counts as
   `llm_upstream_failures`. Hindsight, Cognee and LedgerMind
