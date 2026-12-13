@@ -48,6 +48,74 @@
   verifies the entrypoint and package.json sha256 pins only. `.env.example` and
   `configs/honcho.json` now give the plugin path under `memroi-env`.
 
+- **Gateway `prompt_cache_key` on every route (retrospective entry for
+  846c799; no protocol bump):** commit 846c799 stamps a `prompt_cache_key`
+  onto key-less LLM requests on ALL `GatewayProxy` routes
+  (`harness/metering_proxy.py`), not only LangMem's: a request without a
+  string key gets `memroi-gw-<gateway base>-<route>`, where the base is
+  minted once per gateway instance (one runner invocation). An existing
+  string key is never overwritten, the splice is byte-preserving, and the
+  key used is recorded per ledger row (`prompt_cache_key`). Why: the
+  memory legs (extraction/dream) send no key themselves, and without one
+  the provider's content-addressed prefix cache was shared across runs
+  (in-repo evidence: a fresh mem0 run's first extraction call came back
+  ~99% cached, `metering_proxy.py:996-1007`; v5: 2420/2431 tokens cached
+  under a fresh key, `run_summary.py:76-77`). The owner's live measurement
+  (2026-12-13) shows the stamp does NOT isolate runs on this provider:
+  9716/9765 tokens came back cached under a fresh key — the stamp makes
+  routing visible in the ledgers, it does not guarantee cache isolation,
+  and the warm-cache detector in the summary remains the guard. The
+  declaration now lives at run level: live-run manifests carry a
+  `gateway_prompt_cache_key` block with the instance's actual base (see
+  the run-level declaration), and the LangMem arm's text is reduced to a
+  reference to it. No protocol bump (action protocol stays v8): this entry
+  is a retrospective record of already-shipped 846c799 plus a declaration;
+  a bump now would change no bytes but would devalue the bundles recorded
+  between 846c799 and HEAD (e.g. hindsight-e1-v8) for a purely documentary
+  change. The scoring contract is untouched (agent-leg keys are not
+  modified, existing string keys are never overwritten), and bundles
+  inside v8 remain distinguishable by `manifest.git.head` and by the new
+  block.
+
+- **Terminal status-0 memory-proxy calls make the cost incomplete:**
+  a forwarded status-0 row on a memory route — the request was sent
+  upstream and no answer came back (`upstream_unanswered` marker,
+  `llm_unanswered_calls` counter in `harness/metering_proxy.py`), so the
+  provider may have charged for usage that is never ledgered — now
+  counts per arm as the `extraction_unanswered_calls` metric (the
+  runner's per-arm delta of the proxy counter over memory routes; the
+  `/runner/` agent leg is excluded, since `cost_complete` is about
+  memory cost) and flips the arm to `cost_complete=false` /
+  `*_incomplete` in `harness/run_summary.py`. Bundles without the metric
+  fall back to scanning the arm's own proxy ledger (`mem0_proxy`,
+  `ledgermind_core_proxy`, `langmem_proxy`, per-family
+  `claude-mem-*`/`graphiti-*`; the shared `provider_proxy` is the agent
+  leg and is never attributed); with no attributable ledger the count
+  is unknown (`null`), not clean. Route refusals
+  (`rejected_auth`/`rejected_stream`), absorbed 429/502/503/504 retries
+  (pending rows never carry status 0) and deadline-before-send attempts
+  never count. This supersedes the older "such rows change no
+  completeness flag" declarations (LangMem arm text, README), which are
+  updated to the new rule; summary schema v2 → v3 (new
+  `unanswered_proxy_calls` row field).
+
+- **Bundle digests in a published registry:** `harness/bundle_digest.py`
+  and `tools/bundle_digest.py` (publish/verify) record SHA-256 digests of
+  each arm bundle's four files (raw bytes) plus an integral digest over
+  the sorted `<file> <hex>` lines in `docs/bundle-digests.json`.
+  Publishing is append-only (`--replace` supersedes deliberately).
+  `tools/audit_bundle.py --verify-digest` fails a bundle whose files no
+  longer match its entry; a missing entry is a `warn:` line only, and
+  the audit without the flag is unchanged. This closes the audit's own
+  declared gap ("a bundle rewritten consistently in every file
+  passes") with the cheapest external anchor — no signatures. Honest
+  frame, stated in the registry note and
+  `docs/EVALUATION_INTEGRITY.md`: the cycle1 baseline digests were
+  computed post-hoc from the on-disk bundles (2026-12-13), so a digest
+  proves the files unchanged since publication, not since the run.
+  Proxy ledgers are outside v1 scope (they live outside the arm bundle;
+  the shared `provider_proxy` is not attributable to one arm).
+
 - **Graphiti: per-family counters for dropped edge data; embedding width
   checked at start:** graphiti-core logs and goes on past several losses, and
   drops an edge with an empty fact without a log line. The arm counts them per

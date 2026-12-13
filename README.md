@@ -160,13 +160,24 @@ External memory systems (live only; each has a sidecar template in
   deadline is not read, and its usage is not ledgered; the route writes that
   request as a row with `upstream_status` 0 and no usage. Such rows (the
   route's own timeout, a connection failure, or a deadline reached before the
-  request was sent; the row does not tell these apart) are counted in
+  request was sent) are counted in
   `route_unanswered_calls` and, as every failed LLM call of every route, in
-  `extraction_upstream_failures`; they change no completeness flag. A retry by the SDK after such a row is a
-  new request: its answer is metered, the abandoned request's cost is not. The
-  upstream cost of a request that reached the upstream and got no answer is not
-  recorded:
-  this holds for every route, not only LangMem.
+  `extraction_upstream_failures`. A forwarded terminal such row — the request
+  was sent upstream and no answer came back, marked `upstream_unanswered` in
+  the ledger — also counts in `extraction_unanswered_calls` (the runner's
+  per-arm delta of the proxy counter over memory routes; the `/runner/`
+  agent leg is excluded, since `cost_complete` is about memory cost) and
+  makes the arm's cost incomplete (`cost_complete=false` in the summary): the
+  provider may have charged for it, so the recorded cost is a lower bound.
+  Rows the route itself refused (`rejected_auth`/`rejected_stream`) and
+  deadline-before-send rows count in neither, and absorbed 429/overload
+  retries are pending rows that never carry status 0. Bundles without the
+  metric fall back to scanning the arm's own proxy ledger; with no
+  attributable ledger the count is unknown (`null`), not clean. A retry by
+  the SDK after such a row is a new request: its answer is metered, the
+  abandoned request's cost is not recorded — and this holds for every route,
+  not only LangMem: a forwarded terminal status-0 row on any memory route
+  flips that arm's `cost_complete` the same way.
   Failure rule: a generation that raises, and a failed store write, fail the
   round and the family unless the failure is recovered. A failure in
   trustcall's `extract_updates` node is recovered by a later success in that

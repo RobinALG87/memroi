@@ -1207,8 +1207,10 @@ def test_live_run_registers_the_langmem_route_and_points_both_clients_at_it(
 def test_langmem_ledger_window_counts_unanswered_attempts_and_extra_attempts(tmp_path):
     # The arm's route facts come from its own ledger window. A row with
     # upstream_status 0 for a request sent upstream (the route's timeout or a
-    # connection failure) is unanswered: its upstream cost is not recorded, and
-    # it changes no completeness flag, as for every route. Rejected rows never
+    # connection failure) is unanswered: its upstream cost is not recorded.
+    # The aggregate's metering_complete is unaffected; completeness at the
+    # summary level flips from the arm-level extraction_unanswered_calls
+    # metric (forwarded terminal rows only). Rejected rows never
     # reached the upstream, and embedding rows are another leg.
     base = "http://127.0.0.1:1/v1"
     config = _langmem_run_config(tmp_path, _resolved_langmem(base, base))

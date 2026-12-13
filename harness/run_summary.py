@@ -14,8 +14,18 @@ only (``costs.cost_agent_usd``; legacy bundles without it fall back to
 total minus judge and metered memory), so judging an arm never makes
 the arm itself look more expensive. ``cost_complete`` is false when
 the arm's own metrics say memory calls were not priced (mem0's
-extraction calls today), so a cheaper-looking arm is never silently
-compared on partial cost. Local infrastructure (embedding and
+extraction calls today), and also when a memory-route proxy call was
+sent upstream and never answered (a terminal ``upstream_status`` 0 row
+with no usage: the provider may have charged for it, so the recorded
+memory cost is a lower bound). New bundles price that through the
+``extraction_unanswered_calls`` metric (the runner's per-arm delta of
+the proxy counter, memory routes only — the agent leg's ``/runner/``
+route is out of scope); bundles without the key fall back to a scan of
+the arm's own proxy ledger, and when no such ledger exists the count
+is ``None`` (unknown, flag untouched) rather than clean. Route refusals
+(``rejected_auth`` / ``rejected_stream``), absorbed 429/overload
+retries and deadline-before-send attempts never count. So a
+cheaper-looking arm is never silently compared on partial cost. Local infrastructure (embedding and
 reranker servers) is not priced in any arm. ``memory_cache_warm`` marks
 an arm whose metered memory calls came back almost entirely from the
 provider's prompt cache, left by an earlier run of the same arm; its
@@ -51,7 +61,7 @@ from pathlib import Path
 from typing import Any
 
 REFERENCE_ARM = "raw_history"
-SUMMARY_VERSION = 2
+SUMMARY_VERSION = 3
 COMPLETE_COST_STATUSES = frozenset(
     {
         "not_applicable",
@@ -224,7 +234,80 @@ def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def arm_row(metrics: Mapping[str, Any]) -> dict[str, Any]:
+# Legacy fallback for bundles written before the
+# ``extraction_unanswered_calls`` metric existed: arm-attributable proxy
+# ledgers next to the arm bundles in the run directory, as the runner
+# lays them out (``_egress_ledger_path`` names). The shared
+# ``provider_proxy`` ledger is never scanned: it is the agent leg's
+# (out of scope) and one file for a whole suite, so no row in it can be
+# attributed to one arm. Arms whose memory proxies ledger under
+# work-dir file names outside this layout (reme shards, hindsight,
+# cognee, memobase, letta, honcho, supermemory servers) have no
+# attributable ledger here and honestly stay unknown (``None``) until a
+# bundle carries the metric.
+ARM_LEDGER_PATTERNS: dict[str, tuple[str, ...]] = {
+    "mem0_oss": ("mem0_proxy/ledger.jsonl",),
+    "ledgermind": ("ledgermind_core_proxy/ledger.jsonl",),
+    "langmem": ("langmem_proxy/ledger.jsonl",),
+    "claude_mem": ("claude-mem-*/ledger.jsonl",),
+    "graphiti": ("graphiti-*/ledger.jsonl",),
+}
+
+
+def _is_unanswered_row(row: Any) -> bool:
+    """A terminal forwarded status-0 LLM row (no answer, possibly paid).
+
+    Pending-retry rows never carry status 0 in the proxy ledger (they
+    carry the absorbed 429/502/503/504), and route refusals are marked
+    ``rejected_auth`` / ``rejected_stream``, so the predicate is exactly
+    the rows the proxy marks ``upstream_unanswered`` today.
+    """
+
+    return (
+        isinstance(row, Mapping)
+        and row.get("kind") == "llm"
+        and _is_count(row.get("upstream_status"))
+        and row.get("upstream_status") == 0
+        and not row.get("rejected_auth")
+        and not row.get("rejected_stream")
+        and not row.get("rate_limited_retry")
+        and not row.get("upstream_overload_retry")
+    )
+
+
+def _legacy_unanswered_calls(run_dir: Path, arm: str) -> int | None:
+    """Terminal status-0 count from the arm's own ledgers, or ``None``.
+
+    ``None`` when no attributable ledger exists in the run directory
+    (unknown, not clean); an empty or all-clean ledger counts as found
+    and returns 0. Unreadable lines are skipped, not fatal.
+    """
+
+    patterns = ARM_LEDGER_PATTERNS.get(arm) or (f"{arm}_proxy/ledger.jsonl",)
+    total = 0
+    found = False
+    for pattern in patterns:
+        for path in sorted(run_dir.glob(pattern)):
+            found = True
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if _is_unanswered_row(row):
+                    total += 1
+    return total if found else None
+
+
+def arm_row(
+    metrics: Mapping[str, Any], *, legacy_unanswered: int | None = None
+) -> dict[str, Any]:
     statuses = metrics.get("field_statuses") or {}
     # The denominator is every probe's rubric field count (``fields_total``).
     # Metrics without it fall back to the field_statuses entries, which leave
@@ -262,6 +345,23 @@ def arm_row(metrics: Mapping[str, Any]) -> dict[str, Any]:
         "metering_complete", False
     ):
         status = f"{status}_incomplete"
+    # Terminal forwarded status-0 memory-proxy calls: the metric key
+    # when the bundle carries a valid count, else the caller's legacy
+    # ledger scan, else unknown (None, flag untouched). A bad-typed key
+    # is ignored, never trusted and never fatal.
+    unanswered_raw = (
+        memory_extraction.get("extraction_unanswered_calls")
+        if isinstance(memory_extraction, Mapping)
+        else None
+    )
+    if _is_count(unanswered_raw):
+        unanswered_proxy_calls: int | None = unanswered_raw
+    elif _is_count(legacy_unanswered):
+        unanswered_proxy_calls = legacy_unanswered
+    else:
+        unanswered_proxy_calls = None
+    if unanswered_proxy_calls and status and not status.endswith("_incomplete"):
+        status = f"{status}_incomplete"
     row = {
         "arm": metrics.get("arm"),
         "probes_total": probes_total,
@@ -281,6 +381,7 @@ def arm_row(metrics: Mapping[str, Any]) -> dict[str, Any]:
         "memory_cost_usd": costs.get("memory_cost_usd"),
         "memory_cost_status": status,
         "cost_complete": status in COMPLETE_COST_STATUSES,
+        "unanswered_proxy_calls": unanswered_proxy_calls,
         # ROI: agent spend only — judge (and metered memory) excluded.
         "cost_per_passed_probe_usd": _per(agent_cost, probes_passed),
         "cost_per_correct_field_usd": _per(agent_cost, fields_correct),
@@ -312,7 +413,19 @@ def summarize_run(run_dir: str | Path) -> dict[str, Any]:
     root = Path(run_dir)
     rows = []
     for metrics_path in sorted(root.glob("*/metrics.json")):
-        rows.append(arm_row(json.loads(metrics_path.read_text(encoding="utf-8"))))
+        metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        extraction = metrics.get("memory_extraction")
+        raw_unanswered = (
+            extraction.get("extraction_unanswered_calls")
+            if isinstance(extraction, Mapping)
+            else None
+        )
+        legacy_unanswered = None
+        if not _is_count(raw_unanswered):
+            legacy_unanswered = _legacy_unanswered_calls(
+                root, str(metrics.get("arm") or metrics_path.parent.name)
+            )
+        rows.append(arm_row(metrics, legacy_unanswered=legacy_unanswered))
     if not rows:
         raise FileNotFoundError(f"{root}: no <arm>/metrics.json")
     reference = next((row for row in rows if row["arm"] == REFERENCE_ARM), None)
@@ -388,6 +501,10 @@ def render_table(summary: Mapping[str, Any]) -> str:
         causes.append("a broken arm or reference (broken probes)")
     if any(not row["cost_complete"] for row in arms):
         causes.append("memory cost not fully priced (a lower bound)")
+    if any(row.get("unanswered_proxy_calls") for row in arms):
+        causes.append(
+            "unanswered memory-proxy calls (sent, no answer, cost unrecorded)"
+        )
     if any(row.get("memory_cache_warm") for row in arms):
         causes.append("a warm provider cache on memory calls")
     if starred and causes:
@@ -395,9 +512,7 @@ def render_table(summary: Mapping[str, Any]) -> str:
             "* not comparable with raw_history, because of: " + "; ".join(causes)
         )
     elif any(not row["cost_complete"] for row in arms):
-        lines.append(
-            "memory cost not fully priced for some arm; cost is a lower bound"
-        )
+        lines.append("memory cost not fully priced for some arm; cost is a lower bound")
     if any(row.get("memory_cache_warm") for row in arms):
         lines.append(
             "w memory calls hit a warm provider cache from an earlier run; "

@@ -9,7 +9,13 @@ and metrics (see ``harness/bundle_audit.py`` for exactly which keys are
 re-derived; ``costs.cost_usd`` is not one of them). It exits 0 only when
 the probe set, evaluations and re-derived metrics all match, and never
 calls a provider. This is consistency with the bundle's own evidence, not
-provenance: a bundle rewritten consistently in every file passes. A bundle
+provenance: a bundle rewritten consistently in every file passes.
+``--verify-digest`` adds the external anchor: each bundle's files are
+compared with its published SHA-256 entry in the digest registry
+(``docs/bundle-digests.json`` by default); a mismatch fails the bundle,
+while a missing entry is only a ``warn:`` line (exit code unchanged),
+so bundles from other hands neither fail silently nor pass silently.
+A bundle
 whose memory calls hit a warm provider cache,
 whose probes a memory, provider or budget stop broke, or whose metrics are
 legacy (no ``termination_reasons`` from protocol v4, or no ``fields_total``
@@ -37,8 +43,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from harness.bundle_audit import rescore_action_bundle  # noqa: E402
+from harness.bundle_digest import load_registry, verify_bundle  # noqa: E402
 
 DEFAULT_DATA_DIR = ROOT / "data" / "memory-lifecycle-2026-11-22"
+DEFAULT_DIGEST_REGISTRY = ROOT / "docs" / "bundle-digests.json"
 
 
 def _warnings(result: dict[str, Any]) -> list[str]:
@@ -46,7 +54,29 @@ def _warnings(result: dict[str, Any]) -> list[str]:
         *(result.get("cost_warnings") or []),
         *(result.get("broken_probe_warnings") or []),
         *(result.get("legacy_warnings") or []),
+        *(result.get("digest_warnings") or []),
     ]
+
+
+def _digest_outcome(
+    bundle: Path, registry: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """(errors, warnings) of the published-digest check for one bundle."""
+
+    result = verify_bundle(bundle, registry)
+    if result["status"] == "ok":
+        return [], []
+    if result["status"] == "no_entry":
+        return [], [
+            f"no digest entry for {bundle} in the digest registry (not verified)"
+        ]
+    if result["status"] == "mismatch":
+        differing = ", ".join(result["differing_files"]) or "integral digest"
+        return [
+            f"digest mismatch for {bundle}: {differing} "
+            "differ(s) from the published registry entry"
+        ], []
+    return [f"digest check failed for {bundle}: {result['error']}"], []
 
 
 def _bundles(paths: list[Path]) -> list[Path]:
@@ -70,15 +100,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sessions", type=Path)
     parser.add_argument("--rubric", type=Path)
     parser.add_argument("--json", action="store_true", help="print JSON results")
+    parser.add_argument(
+        "--verify-digest",
+        action="store_true",
+        help="also compare each bundle with its published registry digest: "
+        "mismatch FAILs, a missing entry only warns",
+    )
+    parser.add_argument(
+        "--digest-registry",
+        type=Path,
+        default=DEFAULT_DIGEST_REGISTRY,
+        help=f"digest registry path (default {DEFAULT_DIGEST_REGISTRY})",
+    )
     args = parser.parse_args(argv)
     corpus = args.corpus or args.data_dir / "corpus.json"
     sessions = args.sessions or args.data_dir / "sessions.json"
     rubric = args.rubric or args.data_dir / "rubric.json"
+    digest_registry = None
+    if args.verify_digest:
+        try:
+            digest_registry = load_registry(args.digest_registry)
+        except ValueError as exc:
+            print(f"FAIL digest registry: {exc}")
+            return 1
     results = {}
     for bundle in _bundles(args.bundles):
-        results[str(bundle)] = rescore_action_bundle(
+        result = rescore_action_bundle(
             bundle, corpus=corpus, sessions=sessions, rubric=rubric
         )
+        if digest_registry is not None:
+            digest_errors, digest_warnings = _digest_outcome(bundle, digest_registry)
+            result["errors"] = list(result.get("errors") or []) + digest_errors
+            result["digest_warnings"] = digest_warnings
+            if digest_errors:
+                result["ok"] = False
+        results[str(bundle)] = result
     if args.json:
         print(json.dumps(results, indent=2, ensure_ascii=False))
     else:

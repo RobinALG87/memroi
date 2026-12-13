@@ -476,6 +476,67 @@ def test_manifest_digests_and_bundle_verifier(tmp_path: Path) -> None:
     assert sab.verify_action_bundle(bundle)["ok"] is False
 
 
+def test_manifest_gateway_prompt_cache_key_block_only_when_supplied(
+    tmp_path: Path,
+) -> None:
+    # Live runs supply the gateway's actual base through the config and
+    # every bundle of the run declares it once (run-level block);
+    # offline/legacy manifests without the config key carry no block
+    # and still verify (launch-block precedent).
+    parts = mini_parts()
+    task = parts["task"]
+    catalog = sab.action_catalog(task)
+    prompt = sab.build_agent_system_prompt(task, language="en")
+    common = {
+        "tasks": {"P1": task},
+        "rubrics": {"P1": parts["rubric"]},
+        "prompts": {"P1": prompt},
+        "catalogs": {"P1": catalog},
+        "source_hashes": {"sessions": "s", "rubric": "r"},
+        "derived": True,
+    }
+    with_key = sab.build_manifest(
+        config={
+            "arms": ["mem0_oss"],
+            "mode": "live",
+            "language": "en",
+            "gateway_prompt_cache_key": {
+                "base": "0123456789ab",
+                "key_pattern": "memroi-gw-<base>-<route>",
+                "routes_at_start": ["mem0", "runner"],
+            },
+        },
+        **common,
+    )
+    block = with_key["gateway_prompt_cache_key"]
+    assert block["base"] == "0123456789ab"
+    assert block["key_pattern"] == "memroi-gw-<base>-<route>"
+    assert block["routes_at_start"] == ["mem0", "runner"]
+    assert block["applies_to"] == sab.GATEWAY_PROMPT_CACHE_KEY_DECLARATION["applies_to"]
+    assert "9716/9765" in block["provider_cache_isolation"]
+    assert with_key["protocol_version"] == 8
+
+    without_key = sab.build_manifest(
+        config={"arms": ["no_memory"], "mode": "offline", "language": "en"},
+        **common,
+    )
+    assert "gateway_prompt_cache_key" not in without_key
+    bundle = sab.write_bundle(
+        tmp_path / "legacy-bundle",
+        manifest=without_key,
+        metrics={
+            "probes_total": 1,
+            "arm": "no_memory",
+            "termination_reasons": ["model_finish"],
+        },
+        probes=[
+            {"probe_id": "P1", "conversation": [], "termination_reason": "model_finish"}
+        ],
+        calls=[{"task_id": "P1"}],
+    )
+    assert sab.verify_action_bundle(bundle)["ok"] is True
+
+
 def test_manifest_records_git_provider_settings_and_repeats(
     tmp_path, monkeypatch
 ) -> None:

@@ -513,6 +513,17 @@ class MeteringProxy:
             # connection failure or this proxy's own request timeout
             # (auth/stream rejections are counted separately below).
             "llm_upstream_failures": 0,
+            # Terminal forwarded status-0 LLM calls: the request was
+            # sent upstream and no answer came back (connection failure
+            # or this proxy's timeout), so the provider may have charged
+            # for work whose usage is never ledgered. Marked per row as
+            # ``upstream_unanswered``; route refusals (rejected_auth /
+            # rejected_stream), absorbed retries and deadline-before-send
+            # attempts never count here. The runner turns the per-arm
+            # delta of this counter (memory routes only) into the
+            # extraction_unanswered_calls metric that makes the arm's
+            # cost incomplete in the summary.
+            "llm_unanswered_calls": 0,
             # 429 answers this proxy absorbed by waiting and retrying
             # (``retry_rate_limited`` routes only). A call that still
             # fails after the last retry counts in llm_upstream_failures.
@@ -666,6 +677,12 @@ class MeteringProxy:
                 and not (200 <= int(row.get("upstream_status") or 0) < 300)
             ):
                 self._counters["embedding_upstream_failures"] += 1
+            if (
+                row.get("kind") == "llm"
+                and row.get("upstream_status") == 0
+                and row.get("upstream_unanswered")
+            ):
+                self._counters["llm_unanswered_calls"] += 1
             if row.get("max_tokens_floor_applied"):
                 self._counters["max_tokens_floor_applied"] += 1
             if row.get("rejected_stream"):
@@ -1056,10 +1073,17 @@ class MeteringProxy:
         last_status = 0
         last_content_type = "application/json"
         last_response_body = b'{"error":{"message":"upstream connection failed"}}'
+        # Whether the attempt that produced the final status was really
+        # sent upstream. A deadline that passes during the limiter wait
+        # (``forwarded`` False) replaces the status with the previous
+        # attempt's answer and must never mark the final row unanswered:
+        # nothing was sent, nothing could have been charged.
+        final_attempt_forwarded = False
         while True:
             status, content_type, response_body, retry_after, forwarded = self._forward(
                 kind, raw, request_body, deadline=deadline
             )
+            final_attempt_forwarded = forwarded
             if not forwarded:
                 # The deadline passed during the sleep/limiter wait, so
                 # no attempt followed the pending 429: it is not counted
@@ -1145,6 +1169,13 @@ class MeteringProxy:
             row["encoding_format_rewritten"] = True
         if prompt_cache_key_used is not None:
             row["prompt_cache_key"] = prompt_cache_key_used
+        if kind == "llm" and status == 0 and final_attempt_forwarded:
+            # Sent upstream, no answer: the provider may have charged
+            # for this call while its usage is unrecorded. Only the
+            # final row is marked (pending-retry rows carry their
+            # absorbed 429/overload status, never 0); route refusals
+            # return earlier and never reach here.
+            row["upstream_unanswered"] = True
         if kind == "llm" and self._reasoning_effort is not None:
             row["reasoning_effort"] = self._reasoning_effort
             row["reasoning_effort_original"] = reasoning_effort_original
@@ -1262,6 +1293,20 @@ class GatewayProxy:
     def routes(self) -> dict[str, MeteringProxy]:
         with self._lock:
             return dict(self._routes)
+
+    @property
+    def cache_key_base(self) -> str:
+        """This gateway instance's prompt-cache-key base (12 hex chars).
+
+        Read-only: the base is minted once in ``__init__`` and pushed to
+        every registered route; the runner reads it to declare the
+        actual base in the run manifest (``gateway_prompt_cache_key``
+        block). It is NOT the agent/judge leg's ``prompt_cache_run_id``:
+        that namespace belongs to the provider clients, this one to the
+        gateway's per-route stamps.
+        """
+
+        return self._cache_key_base
 
     def _attach(self, name: str, proxy: MeteringProxy) -> None:
         assert self.port is not None

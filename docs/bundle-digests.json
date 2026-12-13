@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'.",
+  "bundles": [
+    {
+      "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/no_memory",
+      "arm": "no_memory",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "7f368f4c3410feee729a1ab45c665d530cd7505a6bb8b6f52817546ad870772c",
+        "metrics.json": "65b760419f67b3d282864b87f817ac3765ffd76e77024ed795e8c56e6a5ad3d8",
+        "probes.jsonl": "8f90f92809defc2f5051d56da63b2e4cbdb7e509fe1b0f8735d877a4d0624cfc",
+        "calls.jsonl": "d6d1268d119115a431d84ce6c46076cc1c7ebe537e38801f0300a796bcb1179c"
+      },
+      "digest": "b784013a9394404aaab999ee044624a4964b940c2f5bd0dde9ec4b304bb570ac"
+    },
+    {
+      "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/sqlite_fts5",
+      "arm": "sqlite_fts5",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "440417cce3f2ace4998ad285f092c9954a779b5a1ff8571d02fdd8e1d512f48c",
+        "metrics.json": "683bad7834e061e11fbf41d1f3d508c56d50c9982f7b164487042e3e635d682f",
+        "probes.jsonl": "a0d02cdd97f269c758e9821049187802425a716a52fa3ab6ecb01a28eadef438",
+        "calls.jsonl": "0d6ca98270171ab9f87dc7800996423fd1e0411b5a03d12a06eb2dbd5760e163"
+      },
+      "digest": "d33f5c35b48dc1b39685b62169b0b65c2b6fb6da36a863671738b2f9240b91da"
+    },
+    {
+      "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/raw_history",
+      "arm": "raw_history",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "7f368f4c3410feee729a1ab45c665d530cd7505a6bb8b6f52817546ad870772c",
+        "metrics.json": "50434de8f12f8db1abbe46d82d5af57fdb6974369ffd4692351c0044e73e6353",
+        "probes.jsonl": "46ddf5b1d0e91c9fb592932f1486a7d546896b291e3a9a7700b5dac754557120",
+        "calls.jsonl": "3806abafdc024732ee1af9adac3082ed7d530826a5c54b65faafe5b2a29c9638"
+      },
+      "digest": "542d1f90cb5a7825e47735b280fce0c11a09fadef6320e0621b46ea638c40df2"
+    },
+    {
+      "bundle": "session-actions-all-mem0-cycle1/all-live-mem0/mem0_oss",
+      "arm": "mem0_oss",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "8359d88035407f7efe6bedd421823865651b925f3970b8a35dc428102b42a7f6",
+        "metrics.json": "20e664617ea55decbf7ca8815c16d5636769efa0ceb62330b2e564b7b615fccb",
+        "probes.jsonl": "2763aab7318e6cc12bb494a504d76e4e72b382da966c1e9722e104399d177ce4",
+        "calls.jsonl": "bb95e8f62f0c0ba546e1e168d2471cadc754038a5ef5893a2d0cc164cd5b2c06"
+      },
+      "digest": "6abbc2ae2fd345419bfe98361ca107ed2a5e974a44767c6a9ffd66b34ddaf018"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-cycle1/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "178cacd53c7f3434982ef577e857632f9cdb49d7a294a066e6ac1f7ec376d6a4",
+        "metrics.json": "712fc6d95736fa1f3cb14e94399b256fe14dff51f57950dbf28d8094230457a3",
+        "probes.jsonl": "c1973b1490bef21a7bf92482ebd69ea3af47a015abdddb24b9a2314d1fe2a8fc",
+        "calls.jsonl": "4cd82b748873afd7d3595988dab8ccd44ca7cd9f8896f531cd0ad4059bb8b73b"
+      },
+      "digest": "54d4078d15f4af59501e4980f4c9b493c90d81b8318de5d86acaf6af2fa06ae1"
+    },
+    {
+      "bundle": "session-actions-all-reme-cycle1/all-live-reme/reme",
+      "arm": "reme",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "3e0f46e1fd6fa1a97eed0584e5d54780e9ec7acc6fe7f2ee76319d4f4debfd56",
+        "metrics.json": "0d5373ab07603022287dc1c22c45b1b6b06d315e5b958603bd794cfd27d27fa5",
+        "probes.jsonl": "886467e7524cdb0f24d0c3d6913413214da1753eea1bfb2712770d87e03884a1",
+        "calls.jsonl": "5d6cad33ec0d1f70219bdc8b63133dbadb20254712231cc8f7a9f2faaf870865"
+      },
+      "digest": "4eb5309e4429d2f0808a6a25be5d52caa9b90b9da4bfc9ab7392dcb6f93103bc"
+    },
+    {
+      "bundle": "session-actions-all-hindsight-cycle1/all-live-hindsight/hindsight",
+      "arm": "hindsight",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "00e71cf678dba303894ffaaaf48df80e7c392776d849703397f6b6d0f2709327",
+        "metrics.json": "36d3ac49bf5508a7439f0a8530ce864860467f55b42c5f290f3741c28bd58207",
+        "probes.jsonl": "dacb2b27c4c290ce50075405314b0a640331dce559f17123a0841040f9111ca1",
+        "calls.jsonl": "247ce616da50ee6cf18213be29c2882f46ce6669787a55cd54f4121ac286c773"
+      },
+      "digest": "967e677311b6b93f67e330d66cf6ac9a86140accf7d0f5ae718dd4fd77fb46af"
+    },
+    {
+      "bundle": "session-actions-all-cognee-cycle1/all-live-cognee/cognee",
+      "arm": "cognee",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "b36d0f5b43266a6bf2177ea3ca1bbfb4993c67c168c3bab8afcade78c9df7b2e",
+        "metrics.json": "224fe55d6f51f8617eee0ad2260656f36cc3c0fb48d0d2324b93c94b70edd57d",
+        "probes.jsonl": "d2da7f09de31ccd7ab998294a9341fd25ae00ecd53ce7863a689d02e991a782b",
+        "calls.jsonl": "d4b179704ece91b3c9812cbd04e9291c88a948fca86634d22bd7169df9c4d8a2"
+      },
+      "digest": "238aa84d6466f8d7e5f4ce237a9e02e08e99139d3335c78375c8778b2d082fd3"
+    },
+    {
+      "bundle": "session-actions-all-memobase-cycle1/all-live-memobase/memobase",
+      "arm": "memobase",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "90ead8d17752274b6fd1b0846ef5f5c09de33f437ce274ad6fe023fc4ee194c3",
+        "metrics.json": "78140c679c3c005c9365b029ae55ae67bb09802e5cad96bd36432339c055e8bf",
+        "probes.jsonl": "320d2a4f963a143c23ba8ab510af68bfb343f020eb68dddde832acfdb18197bf",
+        "calls.jsonl": "69ec6c7cb5e00a447b3715126b09a8ffddbd31ef4524ef6424a61a5ec6c50422"
+      },
+      "digest": "6f6cb4428abbc4bab015e02152b6c665a6ef23b92db63af98de7a861aa26826d"
+    },
+    {
+      "bundle": "session-actions-all-letta-cycle1/all-live-letta/letta",
+      "arm": "letta",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "f6198989244a6cdad49f3c19b9f4ead7801969a3a72eaee4b87c842873c83396",
+        "metrics.json": "e276b5c01af1b614db86660caac76ad0ce279382b566e67abfa8d87d5fd465df",
+        "probes.jsonl": "385c02ed359b802045262f045a9e5fcfbcb41effec83c006b9a38831f51da35c",
+        "calls.jsonl": "daa4678f961a954f0e715ae75a343e5c47add71fb500a25ff5fd7b5800bfd8e8"
+      },
+      "digest": "432d09e5e51101120d853d11e6b484c4612d08df43446ccb475bf07a4876d9b3"
+    },
+    {
+      "bundle": "session-actions-all-claude-mem-cycle1/all-live-claude-mem/claude_mem",
+      "arm": "claude_mem",
+      "protocol_version": 7,
+      "files": {
+        "manifest.json": "4455d40d53294e3d9e69a0149a30fd056d5541a6ff8d0a34a95cf5701021a126",
+        "metrics.json": "c33eb9dab26abe56799062071c7cf68bf899d1699ff8ade34cb96cb3b9b4749f",
+        "probes.jsonl": "0211c6fbf187869655c95dfee92fd61a0e515030bc2a4ee55f5a1e8ef1ac8b0d",
+        "calls.jsonl": "8ad83c3abc2fd162edd827f4bb8c9a103f5855096e0a7e170cddd3a81c10631e"
+      },
+      "digest": "df25c3583357fd6fee1c6b32f1842a87588d083f49331d28dd52f4f11e1e9f04"
+    }
+  ]
+}

@@ -1399,8 +1399,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "own gateway route /langmem/ instead of the shared runner route: the manager's LLM calls and its embedding calls both go through it (the embedding endpoint used to be reached directly); the route ledger (langmem_proxy/ledger.jsonl) is read at the arm's end for llm_extra_attempts and route_unanswered_calls (see the retries item), and the route's counters are read as the other single-proxy arms read theirs (arm-wide deltas from the route's baseline at the arm's start), and the manager generations' money still settles through the arm guard and the counting-only manager gate, as before; the route's request timeout is the client's timeout less min(30 s, a quarter of the client's timeout), so the route answers before the client gives up; an upstream answer that arrives after the route's deadline is not read, so its usage is not ledgered, and the route writes the request as a row with upstream_status 0 and no usage",
                 'tool_choice rewritten to "auto" on the LLM leg (forced): the Meta upstream (muse-ember-1.1) answered HTTP 400 to "required" in a live probe on 2026-12-13 at https://api.meta.ai/v1 (the error says only "auto" is supported; a named tool_choice was not tested). langchain_openai sends trustcall\'s "any" as "required". With enable_inserts=True (the langmem default, which this arm keeps) extract_updates and patch bind "any" (trustcall/_base.py:687 and :1050), and extract binds no tool_choice, i.e. auto (the langmem manager passes none; trustcall/_base.py:614 and :628 pass it through); a named PatchDoc is bound only with enable_inserts=False and enable_deletes=False (:679). Every rewrite is flagged per row in the ledger as tool_choice_rewritten/tool_choice_original. The forced choice is emulated: a reply to a forced request that carries no tool call is re-asked with the same request, up to 2 times, each re-ask one metered generation (required_tool_call_reasked; every such reply counts in required_tool_call_missing). A forced call still missing after the re-asks fails the family (required_tool_call_unrecovered), and the round error names the cause: the forced calls still missing after the re-asks, each answered without a tool call. A later generation of the same turn can still complete the call first: the turn runs again, or trustcall\'s extract_updates node answers with a call',
                 "embedding encoding_format base64 rewritten to float on the embedding leg (forced): the openai SDK sends base64 by default and the local Nemotron endpoint accepts float only; every rewrite is flagged per row in the ledger as encoding_format_rewritten",
-                "gateway prompt_cache_key on the LLM leg: a request without a prompt_cache_key gets the run-scoped key memroi-gw-<gateway base>-langmem (the gateway mints one base per runner invocation, so this run's manager calls share one key); an existing string key is never overwritten, and the ledger row records the key used (prompt_cache_key). The mechanism belongs to the gateway and applies to every gateway-registered route (harness/metering_proxy.py), so it is not a LangMem-specific rewrite",
-                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the LLM leg only, on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled. The embedding leg gets no route retries; the openai SDK's built-in retries there (default 2) are separate requests the arm does not count. The chat client keeps the openai SDK's default retries (max_retries is not overridden): each SDK attempt is one request through the route and one ledger row. A generation is one chat-model call; llm_extra_attempts is the langmem route's LLM ledger rows minus the arm's generations (extraction_calls), i.e. the attempts beyond one per generation, absorbed route retries and SDK retries together, answered non-2xx attempts included; it changes no flag. A row with upstream_status 0 and no usage (the route's own timeout, a connection failure, or a deadline reached before the request was sent: the row does not tell these apart) is counted in route_unanswered_calls and, as every failed LLM call of every route, in extraction_upstream_failures; such rows change no completeness flag. A retry by the SDK after such a row is a new request: its answer is metered, the abandoned request's cost is not. The upstream cost of a request that reached the upstream and got no answer is not recorded: this holds for every route, not only LangMem",
+                "gateway prompt_cache_key: see the run-level `gateway_prompt_cache_key` block in the manifest; on this route the label is `langmem` (`memroi-gw-<base>-langmem`), an existing string key is never overwritten, and the key used is recorded per ledger row",
+                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the LLM leg only, on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled. The embedding leg gets no route retries; the openai SDK's built-in retries there (default 2) are separate requests the arm does not count. The chat client keeps the openai SDK's default retries (max_retries is not overridden): each SDK attempt is one request through the route and one ledger row. A generation is one chat-model call; llm_extra_attempts is the langmem route's LLM ledger rows minus the arm's generations (extraction_calls), i.e. the attempts beyond one per generation, absorbed route retries and SDK retries together, answered non-2xx attempts included; it changes no flag. A row with upstream_status 0 and no usage (the route's own timeout, a connection failure, or a deadline reached before the request was sent) is counted in route_unanswered_calls and, as every failed LLM call of every route, in extraction_upstream_failures. A forwarded terminal such row — the request was sent upstream and no answer came back, marked upstream_unanswered in the ledger — also counts in extraction_unanswered_calls and makes the arm's cost incomplete (cost_complete=false in the summary): the provider may have charged for it, so the recorded cost is a lower bound. Rows the route itself refused (rejected_auth/rejected_stream) and deadline-before-send rows count in neither extraction_unanswered_calls nor the flag, and absorbed 429/overload retries are pending rows that never carry status 0. A retry by the SDK after such a row is a new request: its answer is metered, the abandoned request's cost is not recorded — and this holds for every route, not only LangMem: a forwarded terminal status-0 row on any memory route flips that arm's cost_complete the same way",
                 "memory_reasoning_effort (provider.json) is set on every LLM call by the route, in the upstream's request style; the chat model sends no effort of its own, and the ledger keeps reasoning_effort_original per row",
                 "a generation that raises fails the round and so the family (memory_error) unless it is recovered: a failure in trustcall's extract_updates node is recovered when a later generation of that node succeeds: trustcall runs that node again after an error ('Fix the validation error' message from _ExtractUpdates.invoke, trustcall/_base.py:1016-1030; validate_or_retry routes the turn back, :343-351), so that success is a retry of the same task. An exception in trustcall's extract node leaves the turn (trustcall/_base.py, _Extract has no try), and the harness runs the turn again only for transient errors ('_is_transient'), up to limits.manager_max_retries times (LangMemBackend._process, harness/langmem_backend.py); the shipped configs/langmem.json sets manager_max_retries to 0, so with the shipped setting such a failure fails the round. A failure in trustcall's patch node is not recovered: trustcall's _Patch.invoke swallows the exception and ends the branch (trustcall/_base.py:1096-1101), so the fixable call is lost and the round fails. Invalid tool calls: trustcall repairs a validation error in its patch node with PatchFunctionErrors (the node binds it with tool_choice 'any', trustcall/_base.py:1050; a call of that name applies the repair, :1458; a call of any other name applies nothing, :1479-1480). The forced-call re-asks cover that node. If the provider still answers it with text, no message op is produced (_tear_down, :1054-1064), the error ToolMessage stays last, validate_or_repatch (:408-413) sends the turn to the patch node with a state without tool_call_id, and trustcall reads that attribute outside its try (:1106): AttributeError ('ExtractionState' object has no attribute 'tool_call_id'). That AttributeError occurs only when a patch-node answer carries no tool call, which a provider that honours 'required' does not return (trustcall/_base.py:1106; ExtractionState has no tool_call_id); the round fails with it, and its message counts the forced calls still missing after the re-asks (required_tool_call_unrecovered). failed_generations counts every failure; recovered_generation_failures and unrecovered_generation_failures split it. A generation the arm's call budget refuses sends no request: it is a failed generation of its node that no later generation settles, the round fails with BudgetExceeded (the probe's status is budget_exceeded, even where trustcall absorbed the refusal or looped on it), and it is counted in budget_refused_generations and unrecovered_generation_failures, not in failed_generations (no call was made). The call budget reserves LANGMEM_CALLS_PER_INVOKE_RESERVE = 3 * (1 + LANGMEM_REQUIRED_REASKS) = 9 generations per expected manager invoke, so the re-asks do not exhaust it. A failed store write (store_put_failures) fails the round, unless the turn runs again and that run completes (the earlier run's writes are superseded): LangMem never reads its store-write futures, so the store records failed writes",
                 "counted, not failed: length_truncations (finish_reason length), empty_responses (no text and no tool call), empty_extractions (a manager turn that wrote no memory), trustcall_drop_warnings (WARNING/ERROR records on trustcall's logger 'extraction' for dropped tool calls; one lost call can produce several records, so this counts log records, not dropped calls)",
@@ -4615,6 +4615,91 @@ def _egress_ledger_path(config: Mapping[str, Any], name: str) -> Path:
     return Path(config["out_dir"]) / str(config["name"]) / name / "ledger.jsonl"
 
 
+def _gateway_unanswered_snapshot(gateway: Any) -> dict[str, int]:
+    """Per-route ``llm_unanswered_calls`` snapshot of a live gateway.
+
+    The ``runner`` route (agent/judge leg) is excluded: the metric this
+    feeds (``extraction_unanswered_calls``) is about unpriced *memory*
+    cost, which is what ``cost_complete`` in the summary is about.
+    """
+
+    snapshot: dict[str, int] = {}
+    if gateway is None:
+        return snapshot
+    routes = getattr(gateway, "routes", None) or {}
+    for name, proxy in dict(routes).items():
+        if name == "runner":
+            continue
+        counters = proxy.snapshot() if hasattr(proxy, "snapshot") else {}
+        value = (
+            counters.get("llm_unanswered_calls")
+            if isinstance(counters, Mapping)
+            else None
+        )
+        snapshot[str(name)] = (
+            int(value)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            else 0
+        )
+    return snapshot
+
+
+def _gateway_unanswered_delta(gateway: Any, baseline: Mapping[str, int] | None) -> int:
+    """Unanswered memory-route calls since ``baseline`` (per-arm delta).
+
+    Routes registered mid-arm (server modules) are absent from the
+    baseline and start at 0, so their whole count is this arm's; routes
+    alive since the gateway started are saved from double counting
+    across arms of one suite by the per-arm baseline snapshot.
+    """
+
+    if gateway is None:
+        return 0
+    base = baseline or {}
+    total = 0
+    routes = getattr(gateway, "routes", None) or {}
+    for name, proxy in dict(routes).items():
+        if name == "runner":
+            continue
+        counters = proxy.snapshot() if hasattr(proxy, "snapshot") else {}
+        value = (
+            counters.get("llm_unanswered_calls")
+            if isinstance(counters, Mapping)
+            else None
+        )
+        current = (
+            int(value)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            else 0
+        )
+        total += max(0, current - int(base.get(str(name), 0) or 0))
+    return total
+
+
+def _attach_extraction_unanswered(
+    config: Mapping[str, Any], stats: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Stamp ``extraction_unanswered_calls`` onto aggregated memory stats.
+
+    Only when a live gateway ran this arm (``run_arm`` stashes it and
+    the arm-start baseline in the config, the ``_timestamp_clock``
+    precedent, because the shared bundle tail receives only the
+    config); offline bundles keep the key absent, which the summary
+    reads as legacy (ledger scan / unknown).
+    """
+
+    if not isinstance(stats, dict):
+        return stats
+    gateway = config.get("_gateway_proxy") if isinstance(config, Mapping) else None
+    if gateway is None:
+        return stats
+    baseline = config.get("_gateway_unanswered_baseline")
+    stats["extraction_unanswered_calls"] = _gateway_unanswered_delta(
+        gateway, baseline if isinstance(baseline, Mapping) else None
+    )
+    return stats
+
+
 def _make_runner_egress_route_proxy(
     config: Mapping[str, Any], bucket: Any
 ) -> MeteringProxy:
@@ -4916,6 +5001,21 @@ def run_arm(
     proxy_limiter: Any | None = None,
     gateway: Any | None = None,
 ) -> dict[str, Any]:
+    # Per-arm baseline of the memory routes' unanswered counters: the
+    # delta at the arm's bundle tail becomes the
+    # extraction_unanswered_calls metric. The live gateway and this
+    # baseline travel in the config (_timestamp_clock precedent)
+    # because the family paths assemble their bundle through a shared
+    # tail that receives only the config; offline runs have no gateway
+    # and the key stays absent from their metrics.
+    if gateway is not None:
+        try:
+            config["_gateway_proxy"] = gateway  # type: ignore[index]
+            config["_gateway_unanswered_baseline"] = _gateway_unanswered_snapshot(
+                gateway
+            )
+        except TypeError:
+            pass
     if arm == "ledgermind":
         # Ledgermind always runs the family path (one continuous
         # session/space per scenario), regardless of workers/shards:
@@ -5218,8 +5318,11 @@ def run_arm(
         derived=derived,
         arm=arm,
     )
-    memory_stats_agg = _aggregate_memory_stats(
-        config, arm_memory_stats, generation_gate=generation_gate, arm=arm
+    memory_stats_agg = _attach_extraction_unanswered(
+        config,
+        _aggregate_memory_stats(
+            config, arm_memory_stats, generation_gate=generation_gate, arm=arm
+        ),
     )
     metrics = aggregate_metrics(
         arm=arm,
@@ -5626,8 +5729,11 @@ def _assemble_and_write_arm_bundle(
         calls=calls,
         cost_usd=guard.spent_usd,
         budget_guard=guard.as_dict(),
-        memory_stats=_aggregate_memory_stats(
-            config, arm_memory_stats, generation_gate=generation_gate, arm=arm
+        memory_stats=_attach_extraction_unanswered(
+            config,
+            _aggregate_memory_stats(
+                config, arm_memory_stats, generation_gate=generation_gate, arm=arm
+            ),
         ),
     )
     bundle = write_bundle(
@@ -10839,6 +10945,16 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
             routes["langmem"] = _make_langmem_route_proxy(config, egress_bucket)
         gateway = GatewayProxy(routes)
         gateway.start()
+        # Run-level declaration of the gateway prompt_cache_key stamp:
+        # build_manifest writes it into every live bundle's manifest
+        # with this instance's actual base (launch-block precedent).
+        # Routes registered later by server modules are covered by the
+        # same rule; routes_at_start is only the factual starting set.
+        config["gateway_prompt_cache_key"] = {
+            "base": gateway.cache_key_base,
+            "key_pattern": "memroi-gw-<base>-<route>",
+            "routes_at_start": sorted(routes),
+        }
         _apply_provider_egress_routing(config, gateway, core_routed)
         if egress_bucket is not None:
             client_limiter = ProviderQuotaLimiter()  # disabled (no-op acquire)

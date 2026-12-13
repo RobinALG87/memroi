@@ -485,3 +485,18 @@ def test_surrogate_client_key_wire_unchanged_ledger_sanitized(tmp_path, upstream
             "k" * 600
         )
         assert _rows(proxy)[-1]["prompt_cache_key"] == "k" * 512
+
+
+def test_cache_key_base_property_matches_stamped_keys(tmp_path, upstream):
+    # The runner declares the gateway's actual base in the manifest
+    # (run-level gateway_prompt_cache_key block); the property must be
+    # that same base, read-only, minted once per instance.
+    raw = json.dumps(_payload()).encode()
+    with _running_gateway(tmp_path, upstream) as (gateway, _proxy):
+        base = gateway.cache_key_base
+        assert re.fullmatch(r"[0-9a-f]{12}", base)
+        assert _post_gateway(gateway, ROUTE, raw) == 200
+        key = _parsed(RecordingUpstream.seen_raw[-1])["prompt_cache_key"]
+        assert key == f"memroi-gw-{base}-{ROUTE}"
+        with pytest.raises(AttributeError):
+            gateway.cache_key_base = "0" * 12  # type: ignore[misc]

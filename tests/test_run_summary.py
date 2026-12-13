@@ -372,7 +372,7 @@ def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path)
     mem0 = _metrics("mem0_oss", 1, 2, 0.4, termination_reasons=reasons)
     raw = _metrics("raw_history", 2, 3, 2.0, termination_reasons=["model_finish"] * 4)
     summary = summarize_run(_write(tmp_path / "run", raw, mem0))
-    assert summary["summary_version"] == 2
+    assert summary["summary_version"] == 3
     rows = {row["arm"]: row for row in summary["arms"]}
     row = rows["mem0_oss"]
     assert row["probes_broken"] == 2
@@ -649,3 +649,155 @@ def test_budget_stop_is_a_broken_probe_not_a_memory_failure(tmp_path):
         "b mem0_oss: 1 probe broken (memory_error: 0, provider_error: 0, "
         "budget_exceeded: 1)"
     ) in render_table(summary)
+
+
+def _write_ledger(run_dir: Path, rel: str, rows: list[dict]) -> None:
+    path = run_dir / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+def test_unanswered_metric_flips_cost_complete(tmp_path):
+    # A terminal forwarded status-0 memory-proxy call may have been
+    # charged upstream with no usage ledgered: the metric key alone
+    # flips the arm to incomplete, whatever metering_complete says.
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        2,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={
+            "metering_complete": True,
+            "extraction_unanswered_calls": 2,
+        },
+    )
+    raw = _metrics("raw_history", 2, 3, 2.0)
+    summary = summarize_run(_write(tmp_path / "run", raw, mem0))
+    rows = {row["arm"]: row for row in summary["arms"]}
+    row = rows["mem0_oss"]
+    assert row["unanswered_proxy_calls"] == 2
+    assert row["memory_cost_status"] == "metered_generation_gate_incomplete"
+    assert row["cost_complete"] is False
+    assert row["comparable"] is False
+    assert row["vs_raw_history"]["comparable"] is False
+    table = render_table(summary)
+    assert "unanswered memory-proxy calls" in table
+
+
+def test_unanswered_metric_zero_leaves_row_untouched(tmp_path):
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        2,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={
+            "metering_complete": True,
+            "extraction_unanswered_calls": 0,
+        },
+    )
+    row = summarize_run(_write(tmp_path / "run", mem0))["arms"][0]
+    assert row["unanswered_proxy_calls"] == 0
+    assert row["memory_cost_status"] == "metered_generation_gate"
+    assert row["cost_complete"] is True
+
+
+def test_unanswered_metric_bad_type_is_ignored(tmp_path):
+    # A hand-edited or buggy bundle (string / bool count) claims
+    # nothing either way instead of raising or flipping the flag.
+    for bad in ("2", True, -1, 1.5):
+        mem0 = _metrics(
+            "mem0_oss",
+            1,
+            2,
+            0.4,
+            status="metered_generation_gate",
+            memory_extraction={
+                "metering_complete": True,
+                "extraction_unanswered_calls": bad,
+            },
+        )
+        row = summarize_run(_write(tmp_path / f"run-{type(bad).__name__}-{bad}", mem0))[
+            "arms"
+        ][0]
+        assert row["unanswered_proxy_calls"] is None
+        assert row["cost_complete"] is True
+
+
+def test_legacy_ledger_scan_flips_cost_complete(tmp_path):
+    # Pre-metric bundles: the arm's own proxy ledger is scanned. Only
+    # terminal forwarded status-0 rows count - not route refusals, not
+    # absorbed pending retries (never status 0), not the shared agent
+    # ledger.
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        2,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    run_dir = _write(tmp_path / "run", mem0)
+    _write_ledger(
+        run_dir,
+        "mem0_proxy/ledger.jsonl",
+        [
+            {"kind": "llm", "upstream_status": 200},
+            {"kind": "llm", "upstream_status": 0},
+            {"kind": "llm", "upstream_status": 0, "upstream_unanswered": True},
+            {"kind": "llm", "upstream_status": 0, "rejected_stream": True},
+            {"kind": "llm", "upstream_status": 0, "rejected_auth": True},
+            {"kind": "llm", "upstream_status": 429, "rate_limited_retry": True},
+            {"kind": "embedding", "upstream_status": 0},
+        ],
+    )
+    _write_ledger(
+        run_dir,
+        "provider_proxy/ledger.jsonl",
+        [{"kind": "llm", "upstream_status": 0, "route": "runner"}],
+    )
+    row = summarize_run(run_dir)["arms"][0]
+    assert row["unanswered_proxy_calls"] == 2
+    assert row["memory_cost_status"] == "metered_generation_gate_incomplete"
+    assert row["cost_complete"] is False
+
+
+def test_legacy_ledger_with_only_refusals_stays_complete(tmp_path):
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        2,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    run_dir = _write(tmp_path / "run", mem0)
+    _write_ledger(
+        run_dir,
+        "mem0_proxy/ledger.jsonl",
+        [
+            {"kind": "llm", "upstream_status": 0, "rejected_stream": True},
+            {"kind": "llm", "upstream_status": 200},
+        ],
+    )
+    row = summarize_run(run_dir)["arms"][0]
+    # The ledger exists and was scanned: known-clean (0), flag untouched.
+    assert row["unanswered_proxy_calls"] == 0
+    assert row["cost_complete"] is True
+
+
+def test_legacy_without_attributable_ledger_is_unknown(tmp_path):
+    # No arm ledger next to the bundles: unknown (None), never clean,
+    # and the flag behaves exactly as before.
+    mem0 = _metrics(
+        "mem0_oss",
+        1,
+        2,
+        0.4,
+        status="metered_generation_gate",
+        memory_extraction={"metering_complete": True},
+    )
+    row = summarize_run(_write(tmp_path / "run", mem0))["arms"][0]
+    assert row["unanswered_proxy_calls"] is None
+    assert row["cost_complete"] is True

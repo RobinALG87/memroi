@@ -82,6 +82,23 @@ FTS5_DEVIATION = (
     "the reference backend indexes one record per round"
 )
 
+# Run-level declaration of the gateway prompt_cache_key stamp (manifest
+# domain): the mechanism lives in GatewayProxy (harness/metering_proxy.py)
+# and applies to every gateway-registered route's LLM leg, so it is
+# declared once per live run with the instance's actual base instead of
+# being restated per arm. Provider prefix-cache isolation is explicitly
+# not claimed: live measurement 2026-12-13, a fresh key still came back
+# 9716/9765 tokens cached (see CHANGELOG Unreleased).
+GATEWAY_PROMPT_CACHE_KEY_DECLARATION = {
+    "applies_to": "every gateway-registered route, llm leg",
+    "existing_string_key": "never overwritten; absent/null/false replaced",
+    "ledger": "prompt_cache_key recorded per row",
+    "provider_cache_isolation": (
+        "not guaranteed: live measurement 2026-12-13 - fresh key still "
+        "9716/9765 tokens cached; see CHANGELOG Unreleased"
+    ),
+}
+
 _TOOL_RE = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
 
@@ -2233,6 +2250,24 @@ def build_manifest(
     launch = config.get("launch")
     if isinstance(launch, Mapping) and launch:
         manifest["launch"] = dict(launch)
+    # Gateway prompt_cache_key declaration (same conditional pattern as
+    # launch): written only when the runner supplies the live gateway's
+    # base in the config, so offline bundles and manifests recorded
+    # before this block existed keep their shape. The per-row keys are
+    # already in the route ledgers.
+    gateway_key = config.get("gateway_prompt_cache_key")
+    if isinstance(gateway_key, Mapping) and gateway_key.get("base"):
+        gateway_block: dict[str, Any] = {
+            "base": str(gateway_key["base"]),
+            "key_pattern": str(
+                gateway_key.get("key_pattern") or "memroi-gw-<base>-<route>"
+            ),
+            **GATEWAY_PROMPT_CACHE_KEY_DECLARATION,
+        }
+        routes_at_start = gateway_key.get("routes_at_start")
+        if isinstance(routes_at_start, (list, tuple)):
+            gateway_block["routes_at_start"] = [str(route) for route in routes_at_start]
+        manifest["gateway_prompt_cache_key"] = gateway_block
     timestamp_clock = config.get("_timestamp_clock")
     if isinstance(timestamp_clock, Mapping):
         clock_block = dict(timestamp_clock)

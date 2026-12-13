@@ -195,3 +195,34 @@ where the results are published.
 Deleting `fields_total` is not blocked either. The bundle is accepted; when
 its empty traces leave fields out, the audit adds a `legacy_warnings` entry,
 and the table marks the arm `l` in any case.
+
+### Bundle digests: the external anchor
+
+Consistency is not provenance, so each published arm bundle also carries
+SHA-256 digests in a committed registry, `docs/bundle-digests.json`: the raw
+bytes of `manifest.json`, `metrics.json`, `probes.jsonl` and `calls.jsonl`,
+plus one integral digest over the sorted `<file> <hex>` lines
+(`harness/bundle_digest.py`, `tools/bundle_digest.py`). Because the registry
+lives in git history, a bundle replaced quietly afterwards no longer matches
+its published entry. Publish and check with:
+
+```
+python3 tools/bundle_digest.py publish runs/<name>/<arm>
+python3 tools/bundle_digest.py verify runs/<name>/<arm>
+python3 tools/audit_bundle.py --verify-digest runs/<name>/<arm>
+```
+
+Publishing is append-only: a different digest for an existing entry is
+refused unless `--replace` marks the supersession deliberate. In the audit,
+`--verify-digest` fails the bundle on a mismatch (exit code 1); a bundle
+with no entry only gets a `warn:` line, so bundles published by other hands
+are neither failed nor silently passed. Without the flag the audit behaves
+exactly as before.
+
+The honest frame: a digest proves the files unchanged since the digest was
+published, not since the run. The cycle1 baseline entries were computed
+post-hoc (2026-12-13) from the on-disk bundles, and the registry `note`
+says so. Proxy ledgers are outside v1 scope: they live outside the arm
+bundle, and the shared `provider_proxy` ledger is not attributable to one
+arm. A digest is not a signature; it anchors the files to a public,
+append-only record anyone can re-check.
