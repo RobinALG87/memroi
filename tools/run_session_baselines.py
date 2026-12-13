@@ -7426,7 +7426,8 @@ def _load_claude_mem_overlay(
             "auto-update off (CLAUDE_MEM_AUTO_UPDATE=false, product default "
             "true): the pinned version does not change during a run",
             "observer output cap CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS=16384 "
-            "(llm.max_output_tokens; claude-mem's product default is 4096): a "
+            "(llm.max_output_tokens; claude-mem's product default is 4096; field "
+            "compression takes the same cap): a "
             "reply cut at the cap loses its unfinished tail, and LedgerMind's "
             "memory route uses the same ceiling",
             "replay paced to the observer: before each PostToolUse and Stop hook "
@@ -7441,7 +7442,9 @@ def _load_claude_mem_overlay(
             "PostCompact and SubagentStart hooks are not replayed. PostCompact only "
             "marks codex-compaction-pending (the next PostToolUse re-injects the "
             "context); SubagentStart builds the context and clears that mark on "
-            "Codex; neither writes observations or summaries. The corpus has one "
+            "Codex, except for a forked transcript, where the vendor returns before "
+            "either step and the mark stays set; neither writes observations or "
+            "summaries. The corpus has one "
             "recorded context compaction and one subagent launch (delegate_task), "
             "replayed as their recorded messages and tool calls",
             "one local claude-mem install (HOME, data dir, worker port) per family",
