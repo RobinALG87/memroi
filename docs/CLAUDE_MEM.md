@@ -109,10 +109,12 @@ wait per paced hook.
 `discardedObserverInputs`, `expiredObserverInputs`,
 `evictedParkedObserverInputs` and `skippedFullBufferObserverInputs`. The status
 also lists `abandonedStallSessions`, one `{sessionDbId, pendingCount}` entry per
-session whose queued inputs no generator or timer will process. Any entry at
-the barrier fails the family; the metric `abandoned_stall_sessions` is the
-longest list seen. An unreadable status or database, a missing database, or a
-field in another shape is an error, not a zero, so no check is skipped.
+session whose queued inputs no generator or timer will process. Any entry fails
+the family at once, on the poll of the stage barrier or of the pacing gate that
+sees it, and the error names the sessions. The metric `abandoned_stall_sessions`
+is the longest list seen over those polls. An unreadable status or database, a
+missing database, or a field in another shape is an error, not a zero, so no
+check is skipped.
 
 **Reads.** A probe opens a fresh Codex session in the same project: only
 `SessionStart` fires, and its `additionalContext` (claude-mem's context
@@ -148,9 +150,13 @@ That form was not probed live against the endpoint. The route's egress ledger
 does not record the reasoning setting of these requests yet (`reasoning_effort`
 is None on this route); a ledger field is planned, not implemented. The worker
 only sees the route's per-start client key. claude-mem asks for streaming
-first; the metering route refuses streaming and claude-mem's own fallback
-resends without it (one refused call per worker, counted as
-`rejected_stream_calls`).
+first (`stream` and `stream_options` on every endpoint except its own cloud
+origin). The metering route answers a streamed request with a 400 before any
+upstream call, so the refusal costs nothing and is not an upstream failure.
+The pinned bundle (`scripts/worker-service.cjs`) then drops the stream fields
+and resends the same request at once, and keeps that endpoint non-streamed for
+the rest of the worker process: one refused call per worker. The refusal is
+counted as `rejected_stream_calls` in the arm's metrics; no work is lost.
 
 ## Deviations (also in the manifest)
 
@@ -180,7 +186,9 @@ resends without it (one refused call per worker, counted as
 - `PostCompact` and `SubagentStart` are not replayed. `PostCompact` only sets
   claude-mem's `codex-compaction-pending` flag, which the next `PostToolUse`
   takes to re-inject the context; `SubagentStart` builds the context and clears
-  that flag on Codex. Neither writes observations or summaries. The corpus does
+  that flag on Codex, except for a forked transcript, where the vendor returns
+  before either step and the flag stays set. Neither writes observations or
+  summaries. The corpus does
   contain events for them: one recorded context compaction (a handoff message
   opening scenario E1, history boundary `recorded_context_compaction`) and one
   subagent launch (a `delegate_task` call in E1). Both are replayed as their

@@ -1509,7 +1509,9 @@ class ClaudeMemBackend:
         return dict(status)
 
     def _idle_now(self) -> bool:
-        status = self._observer_status()
+        return self._idle_from(self._observer_status())
+
+    def _idle_from(self, status: Mapping[str, Any] | None) -> bool:
         if status is None:
             return False
         if status.get("isProcessing") or int(status.get("queueDepth") or 0) > 0:
@@ -1658,6 +1660,37 @@ class ClaudeMemBackend:
             entries.append(dict(entry))
         return entries
 
+    def _check_stalls(self, status: Mapping[str, Any], where: str) -> None:
+        """Fail at once when the worker lists an abandoned stall session.
+
+        Its queued inputs are never processed, so the queue cannot drain and
+        waiting for it only ends in a timeout. Run on every poll of the stage
+        barrier and of the pacing gate, before the idle test; the stat keeps
+        the longest list seen.
+        """
+
+        stalled = self._stalled_sessions(status)
+        with self._lock:
+            self._stats.abandoned_stall_sessions = max(
+                self._stats.abandoned_stall_sessions, len(stalled)
+            )
+        if stalled:
+            raise self._stall_error(stalled, where)
+
+    def _stall_error(
+        self, stalled: list[dict[str, Any]], where: str
+    ) -> MemoryBackendError:
+        listed = [
+            f"sessionDbId {entry['sessionDbId']} pendingCount {entry['pendingCount']}"
+            for entry in stalled[:5]
+        ]
+        if len(stalled) > 5:
+            listed.append(f"and {len(stalled) - 5} more")
+        return self._error(
+            f"claude_mem: abandoned stall sessions of {self.scenario_id} {where} "
+            f"({'; '.join(listed)}); their queued inputs are not drained"
+        )
+
     def _require_healthy(self, when: str) -> None:
         """The worker answers ``/api/health`` as ok, else the stage fails.
 
@@ -1688,6 +1721,7 @@ class ClaudeMemBackend:
         keeps up with them. A replay fires them back to back; before each
         observer-queueing hook this waits until ``queueDepth`` is at most
         ``observer_backlog_max``, bounded by ``observer_backlog_timeout_s``.
+        An abandoned stall session in the status fails the wait at once.
         """
 
         cfg = self.config
@@ -1695,6 +1729,8 @@ class ClaudeMemBackend:
         deadline = started + cfg.observer_backlog_timeout_s
         while True:
             status = self._observer_status()
+            if status is not None:
+                self._check_stalls(status, "at the pacing gate")
             depth = None if status is None else int(status.get("queueDepth") or 0)
             if depth is not None and depth <= cfg.observer_backlog_max:
                 break
@@ -1714,7 +1750,10 @@ class ClaudeMemBackend:
         deadline = started + cfg.barrier_timeout_s
         idle_polls = 0
         while True:
-            if self._idle_now():
+            status = self._observer_status()
+            if status is not None:
+                self._check_stalls(status, "at the stage barrier")
+            if self._idle_from(status):
                 idle_polls += 1
                 if idle_polls >= cfg.settle_polls:
                     break
@@ -1746,18 +1785,7 @@ class ClaudeMemBackend:
                 f"lost stage is not drained"
             )
         if loss_after.stalled:
-            listed = [
-                f"sessionDbId {entry['sessionDbId']} pendingCount "
-                f"{entry['pendingCount']}"
-                for entry in loss_after.stalled[:5]
-            ]
-            if len(loss_after.stalled) > 5:
-                listed.append(f"and {len(loss_after.stalled) - 5} more")
-            raise self._error(
-                f"claude_mem: abandoned stall sessions of {self.scenario_id} at "
-                f"the stage barrier ({'; '.join(listed)}); their queued inputs "
-                f"are not drained"
-            )
+            raise self._stall_error(loss_after.stalled, "at the stage barrier")
         waited = self._clock() - started
         counts = self._db_counts()
         with self._lock:

@@ -308,6 +308,7 @@ def _backend(
 ) -> tuple[cm.ClaudeMemBackend, FakeWorker]:
     meter = meter if meter is not None else FakeMeter()
     worker = worker or FakeWorker(meter)
+    clock = _Clock()
     backend = cm.ClaudeMemBackend(
         resolved or _resolved(),
         scenario_id="S1",
@@ -326,7 +327,8 @@ def _backend(
         # launcher that replaces the whole start.
         worker_launcher=None if start_worker else worker.launch,
         worker_stopper=worker.stop,
-        sleep=lambda _s: None,
+        clock=clock,
+        sleep=clock.sleep,
         port=39001,
         run_counter=run_counter,
     )
@@ -741,20 +743,68 @@ def test_barrier_fails_when_observer_inputs_are_discarded(tmp_path) -> None:
     assert backend.stats()["discarded_observer_inputs"] == 2
 
 
-def test_barrier_fails_when_stall_sessions_are_abandoned(tmp_path) -> None:
+class _StallWorker(FakeWorker):
+    """Vendor shape: queueDepth stays above zero while a stall session holds
+    input. The session is listed once the hook named ``after`` has run, or
+    from the start when ``after`` is None."""
+
+    def __init__(self, meter, *, stalled, depth, after=None):  # noqa: ANN001
+        super().__init__(meter)
+        self.stalled = stalled
+        self.depth = depth
+        self.after = after
+
+    def status(self, url: str, *, timeout: float) -> dict[str, Any]:
+        if url.endswith("/api/processing-status"):
+            ran = [name for name, _ in self.calls]
+            listed = self.after is None or self.after in ran
+            return _processing_status(
+                isProcessing=self.depth > 0,
+                queueDepth=self.depth,
+                abandonedStallSessions=self.stalled if listed else [],
+            )
+        return super().status(url, timeout=timeout)
+
+
+def test_barrier_fails_at_once_on_an_abandoned_stall_session(tmp_path) -> None:
     meter = FakeMeter()
     stalled = [
-        {"sessionDbId": 7, "pendingCount": 2},
+        {"sessionDbId": 7, "pendingCount": 1},
         {"sessionDbId": 9, "pendingCount": 1},
     ]
-    worker = _LossWorker(meter, [{}, {"abandonedStallSessions": stalled}])
-    backend, _ = _backend(tmp_path, worker=worker, meter=meter)
+    # Listed only after the last hook, so the barrier is the first check that
+    # sees it (the pacing gate passes at depth 1).
+    worker = _StallWorker(meter, stalled=stalled, depth=1, after="summarize")
+    backend = _timed_backend(
+        tmp_path, worker, resolved=_resolved(barrier_timeout_s=1.0), meter=meter
+    )
     with pytest.raises(MemoryBackendError) as failure:
-        backend.ingest_rounds([_round("r1")])
+        backend.ingest_rounds([_round("r1", n=1)])
     message = str(failure.value)
-    assert "sessionDbId 7 pendingCount 2" in message
+    assert "abandoned stall sessions of S1 at the stage barrier" in message
+    assert "sessionDbId 7 pendingCount 1" in message
     assert "sessionDbId 9 pendingCount 1" in message
+    assert "still busy" not in message
     assert backend.stats()["abandoned_stall_sessions"] == 2
+
+
+def test_pacing_gate_fails_at_once_on_an_abandoned_stall_session(tmp_path) -> None:
+    meter = FakeMeter()
+    stalled = [{"sessionDbId": 7, "pendingCount": 1}]
+    worker = _StallWorker(meter, stalled=stalled, depth=9)
+    backend = _timed_backend(
+        tmp_path,
+        worker,
+        resolved=_resolved(observer_backlog_timeout_s=1.0),
+        meter=meter,
+    )
+    with pytest.raises(MemoryBackendError) as failure:
+        backend.ingest_rounds([_round("r1", n=1)])
+    message = str(failure.value)
+    assert "abandoned stall sessions of S1 at the pacing gate" in message
+    assert "sessionDbId 7 pendingCount 1" in message
+    assert "did not drain" not in message
+    assert [c for c, _ in worker.calls] == ["context", "session-init"]
 
 
 def test_empty_stall_list_is_not_a_loss(tmp_path) -> None:
@@ -1165,6 +1215,7 @@ def _offline_claude_mem_config(tmp_path: Path, workers: dict[str, FakeWorker]) -
         meter = FakeMeter()
         worker = FakeWorker(meter)
         workers[common["scenario_id"]] = worker
+        clock = _Clock()
         return cm.ClaudeMemBackend(
             resolved,
             llm_base_url="http://127.0.0.1:9/v1",
@@ -1174,7 +1225,8 @@ def _offline_claude_mem_config(tmp_path: Path, workers: dict[str, FakeWorker]) -
             status_fetcher=worker.status,
             worker_launcher=worker.launch,
             worker_stopper=worker.stop,
-            sleep=lambda _s: None,
+            clock=clock,
+            sleep=clock.sleep,
             port=39002,
             **common,
         )

@@ -102,9 +102,10 @@
   metrics carry `backpressure_wait_s` and `backlog_peak` (the highest polled
   `queueDepth`). Four loss counters (discarded, expired, evicted parked,
   skipped on a full buffer) fail a stage on growth, and a non-empty
-  `abandonedStallSessions` list fails it at the barrier. An unreadable status
-  or database, a missing database, or a field in another shape is an error, not
-  a skipped check. The probe checks `/api/health` before and after its hook.
+  `abandonedStallSessions` list fails it at once, on the first barrier or
+  pacing-gate poll that sees it. An unreadable status or database, a missing
+  database, or a field in another shape is an error, not a skipped check. The
+  probe checks `/api/health` before and after its hook.
   The route no longer rewrites claude-mem's requests to the run's effort, so
   its retry with reasoning disabled is not turned back into `minimal`; the
   run's effort reaches the first call through claude-mem's own settings, and
