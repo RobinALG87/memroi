@@ -174,13 +174,28 @@ as set. The reason is the cut-off case: when a reply ends at
 `finish_reason=length`, claude-mem keeps only its complete blocks, the
 unfinished tail is lost, and its log advises "Raise
 CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS if this repeats" (line 4123). One smoke
-reply hit the 4096 cap that way. The request's `max_tokens` is the cap plus a
-reasoning budget (`gLe`, line 4136), and that budget is 0 unless the host is
-openrouter.ai (`ls`, line 89). This route is a local metering endpoint, so
-`max_tokens` is exactly 16384. The same ceiling is set for LedgerMind's memory
-route (`generation.max_output_tokens` in `configs/ledgermind.json`). claude-mem's
-own presets are 3072 (lower-cost), 4096 (standard) and 8192 (thorough, line
-4083), so 16384 is above them.
+reply hit the 4096 cap that way.
+
+On the openai-compatible route `max_tokens` is the cap itself, with nothing
+added. `queryChatCompletions` (line 4150) sets `f = mm()` and passes it on to
+the request, and `Yte` (line 4136) sends it unchanged as `max_tokens` (or as
+`max_completion_tokens` in its second form; its stream-field stripping, `djn`,
+leaves the cap alone). The cap plus a reasoning budget belongs to the OpenRouter
+builder (`Qte`, line 4136). That budget (`gLe`, line 4136) is 0 for any host
+other than openrouter.ai (`ls`, line 89), so on this route `max_tokens` is
+exactly 16384.
+
+Field compression takes the same value. `CLAUDE_MEM_FIELD_CONDENSE_ENABLED` is
+`true` by default (line 89), and `fieldCompressionMaxOutputTokens()` returns
+`mm()` (lines 4129 and 4132; the openai-compatible class inherits the second).
+Its calls at lines 4131 and 4134 pass that function to the field-compression
+helpers (`sZ`, line 4101, and `jSt`, line 4095), which call it to budget each
+compression call. So 16384 applies to those calls too.
+
+The same ceiling is set for LedgerMind's memory route
+(`generation.max_output_tokens` in `configs/ledgermind.json`). claude-mem's own
+presets are 3072 (lower-cost), 4096 (standard) and 8192 (thorough, line 4083),
+so 16384 is above them.
 
 ## Deviations (also in the manifest)
 
