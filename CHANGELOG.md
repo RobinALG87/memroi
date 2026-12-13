@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- **Honcho: silent losses fail the family; deriver, dream and embedding work is
+  checked at the barrier:** the proxy hop waits the provider's `timeout_s` (300
+  s; it was a fixed 180 s, `HONCHO_PROXY_REQUEST_TIMEOUT_S` in
+  `harness/honcho_server.py`). A 400 the provider sends inside a family's LLM
+  window fails that family (`llm_4xx_silent`): in the shipped configuration
+  (`structured_output_mode` unset) Honcho's structured-output path catches the
+  `BadRequestError` and stores an empty result with no error. The route is
+  shared by the parallel families and its ledger names no family, so such a 400
+  fails every family whose window covers it, including families whose own calls
+  succeeded: a silent 400 is a proven loss, so the arm is not comparable either
+  way, and failing every covering family keeps the family that lost data from
+  being scored as memory weakness. A 400 the route refuses itself (a streamed
+  body) is counted in `llm_4xx` but is not silent: Honcho's streaming path does
+  not catch it, so the error reaches the caller; the deriver and the dreamer do
+  not stream in this image, so the harness does not reach this refusal. After
+  the drain, a queue item of the family's workspace that ended with an error,
+  of any task type (`deriver_failed_items`), or fewer stored messages than the
+  plugin's own chunking sends fails the family; extra stored messages, from a
+  batch the plugin sends again after a failed upload, are counted
+  (`duplicate_messages`). A torn line in the plugin's queue file (a non-blank
+  line that does not parse) fails the family (`torn_queue_lines`). A dream run
+  that ended `failed` fails its family (the dreamer swallows specialist
+  exceptions); runs that ended `interrupted` (set only by the 24-hour sweep,
+  and the item is re-run) or are still `running` at the check are counted
+  (`dreams_interrupted`, `dreams_unfinished`). Zero explicit conclusions is a
+  warning (`families_without_conclusions`), not a failure, and so is an
+  unreadable conclusion count (`conclusion_read_errors`); a workspace count
+  read is retried up to 3 times before the family fails (`db_read_retries`).
+  The barrier waits for the family's pending, due embedding rows (messages and
+  live documents) before the dream request, so the dreamer's vector searches
+  see them, without shortening the dream's own time, and again before the cost
+  settle; a timeout or a failed read is counted, not failed, because the
+  plugin's SessionStart recall sends no search query. A vector row the vendor
+  marks `failed` after its 20 attempts fails the family
+  (`embedding_sync_failed`). A deriver answer cut at `max_tokens` is counted
+  (`extraction_length_truncated`); a cut that leaves no explicit facts is
+  refused by the deriver and fails the family through the queue after its
+  retries. Hooks slower than the plugin's own timeouts are counted
+  (`hooks_over_vendor_timeout`). The manifest declares the snapshot recall, no
+  MCP (the benchmark injects only), embedding cost and MCP calls as constants,
+  1536-wide embeddings as a `dimensions` cut of the 2048 that the other arms
+  configure, insert-time `created_at`, and that the plugin's commit (2b0444cc)
+  is the developer's stated commit, not confirmed by an artifact: the run
+  verifies the entrypoint and package.json sha256 pins only. `.env.example` and
+  `configs/honcho.json` now give the plugin path under `memroi-env`.
+
 - **Graphiti: per-family counters for dropped edge data; embedding width
   checked at start:** graphiti-core logs and goes on past several losses, and
   drops an edge with an empty fact without a log line. The arm counts them per
