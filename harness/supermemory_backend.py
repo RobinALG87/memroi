@@ -54,17 +54,19 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   (``poll_interval_s``) first checks that the server process is alive: a dead
   process fails the family at once. Then it reads
   ``GET .../document/{id}?include=memories``. A read that fails with the
-  process alive (timeout, connection error, 5xx, unreadable body) is counted
-  in ``status_poll_failures`` and the next poll reads again; inside the window
-  such failures never fail the family. A 404 after a saved Stop, a refused key
-  (401/403) and any other non-2xx answer fail it at once. The end-of-window
-  read must answer: it is retried every poll for at most 120 s
-  (``FINAL_READ_GRACE_S``) after the window's end, and if no read answers
-  within that time with the process alive, the family fails. The first
-  answered read at or after the window's end is the stage's product result:
-  ``done`` (``documents_done``), ``failed`` (``documents_failed``), or any
-  other status (``documents_unfinished``). The probe reads whatever memory
-  exists.
+  process alive (timeout, connection error, 5xx, unreadable body or no
+  ``system.status``) is counted in ``status_poll_failures`` and the next poll
+  reads again; inside the window such failures never fail the family. A 404
+  after a saved Stop, a refused key (401/403) and any other 4xx answer fail it
+  at once. The end-of-window read must answer: it is retried every poll for at
+  most 120 s (``FINAL_READ_GRACE_S``) after the window's end, and if no read
+  answers within that time with the process alive, the family fails. The last
+  attempt may wait one ``status_timeout_s`` (30 s by default) for its answer,
+  so the barrier ends at the latest at the window's end + 120 s + one read
+  timeout. The first answered read at or after the window's end is the
+  stage's product result: ``done`` (``documents_done``), ``failed``
+  (``documents_failed``), or any other status (``documents_unfinished``). The
+  probe reads whatever memory exists.
 - memory model: the server's own OpenAI-compatible LLM slot
   (``OPENAI_BASE_URL``/``OPENAI_MODEL``) points at the run's metering
   proxy, which forwards to the run's provider model and sets the run's
@@ -696,12 +698,14 @@ def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
 
     The body comes from ``?include=memories``: the server adds a
     ``memories`` array (possibly empty) to it, and reports the status under
-    ``system``.
+    ``system``. A body with no status there is unreadable, not a status.
     """
 
     system = payload.get("system")
-    source: Mapping[str, Any] = system if isinstance(system, Mapping) else payload
-    status = str(source.get("status") or "").strip().lower()
+    raw = system.get("status") if isinstance(system, Mapping) else None
+    if not isinstance(raw, str) or not raw.strip():
+        raise _StatusPollError("no system.status in the document body")
+    status = raw.strip().lower()
     memories = payload.get("memories")
     return status, len(memories) if isinstance(memories, list) else 0
 
@@ -1316,9 +1320,12 @@ class SupermemoryBackend:
         ``"empty"`` when a cursor moved without the marker (the delta had
         nothing left after the ``<private>`` filter: normal); ``"missed"``
         when no cursor moved: the POST did not go through, and the next Stop
-        resends the same rows. A hook process that fails (non-zero exit,
-        timeout, unreadable output) fails the family at once, whatever the
-        cursor did.
+        resends the same rows. The plugin's flush.js always exits 0 and
+        swallows its own exceptions, so a plugin failure appears as
+        ``"missed"``; the family fails only if the rows stay unsaved after the
+        extra Stop. The harness keeps a safety net of its own: a hook process
+        that exits non-zero, times out or prints output that is not a JSON
+        object fails the family at once, whatever the cursor did.
         """
 
         before = self._cursor_state()
@@ -1462,10 +1469,11 @@ class SupermemoryBackend:
 
         The barrier runs only after a saved Stop of its stage, so the document
         exists. A read that fails with the server process alive (a timeout or
-        connection error, a 5xx answer, an unreadable body) raises
-        ``_StatusPollError``, and the barrier counts it and polls again. A
-        404 (the document is gone after a saved Stop), a refused key (401/403)
-        and any other non-2xx answer are harness errors at once.
+        connection error, a 5xx answer, an unreadable body or one with no
+        ``system.status``) raises ``_StatusPollError``, and the barrier counts
+        it and polls again. A 404 (the document is gone after a saved Stop), a
+        refused key (401/403) and any other 4xx answer are harness errors at
+        once.
         """
 
         try:
@@ -1516,13 +1524,16 @@ class SupermemoryBackend:
         Every poll (``poll_interval_s``) first checks that the server process
         is alive: a dead process fails the family at once. A read that fails
         with the process alive (timeout, connection error, 5xx, unreadable
-        body) is counted in ``status_poll_failures`` and the next poll reads
-        again; inside the window such failures never fail the family.
+        body or no ``system.status``) is counted in ``status_poll_failures``
+        and the next poll reads again; inside the window such failures never
+        fail the family.
 
         The end-of-window read must answer. It is retried every poll, for at
         most ``FINAL_READ_GRACE_S`` (120 s) after the window's end; if no read
         answers within that time with the process alive, the family fails
-        ("server alive but not answering status reads").
+        ("server alive but not answering status reads"). The last attempt may
+        wait one ``status_timeout_s`` for its answer, so the barrier ends at
+        the latest 120 s plus one read timeout after the window's end.
 
         The status of the first answered read at or after the window's end is
         the stage's product result: ``done`` (``documents_done``), ``failed``

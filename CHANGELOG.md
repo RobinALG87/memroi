@@ -78,14 +78,18 @@
   `documents_unfinished` (any other status). The probe reads whatever memory
   exists. Every poll first checks that the server process is alive; a dead
   process fails the family at once. A read that fails with the server alive
-  (timeout, connection error, 5xx, unreadable body) is counted in
-  `status_poll_failures` and the next poll reads again; inside the window such
-  failures never fail the family. The end-of-window read must answer: it is
-  retried every poll for at most 120 s (`FINAL_READ_GRACE_S`) after the window's
-  end, and if no read answers within that time with the server alive, the
-  family fails.
+  (timeout, connection error, 5xx, unreadable body or no `system.status`) is
+  counted in `status_poll_failures` and the next poll reads again; inside the
+  window such failures never fail the family. The end-of-window read must
+  answer: it is retried every poll for at most 120 s (`FINAL_READ_GRACE_S`)
+  after the window's end, and if no read answers within that time with the
+  server alive, the family fails. The last attempt may wait one read timeout
+  (`status_timeout_s`, 30 s by default), so the barrier ends at the latest at
+  the window's end + 120 s + one read timeout.
   A refused status (401/403), a document missing after a saved Stop (404), any
-  other non-2xx answer and a failed hook process fail the family at once.
+  other 4xx answer fail the family at once; so does a hook process that exits
+  non-zero or times out (a harness safety net: flush.js always exits 0, so its
+  own failures show up as unsaved rows).
   Each Codex turn fires one Stop (the plugin's 25 s POST, no retry inside the
   plugin). The plugin moves its cursor only on an accepted POST, so a missed
   delta is resent by the next Stop; at the end of a stage one extra Stop of

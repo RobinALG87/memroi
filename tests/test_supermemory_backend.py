@@ -308,6 +308,12 @@ class FakePlugin:
             # A 2xx body that is not a JSON object: the default fetcher answers
             # None for it, and the barrier reads it as unreadable.
             return 200, None
+        if status == "nosystem":
+            # A 2xx JSON object with no system.status: unreadable, not a status.
+            return 200, {"id": "x", "memories": []}
+        if status == "nostatus":
+            # system.status present but not a string: unreadable too.
+            return 200, {"id": "x", "system": {"status": None}, "memories": []}
         return 200, {
             "id": "x",
             "system": {"status": status},
@@ -820,7 +826,7 @@ def test_barrier_timeout_caps_the_window(tmp_path: Path) -> None:
     assert stats["barrier_wait_s"] == pytest.approx(90.0)
 
 
-@pytest.mark.parametrize("kind", ["boom", "500", "text"])
+@pytest.mark.parametrize("kind", ["boom", "500", "text", "nosystem", "nostatus"])
 def test_single_failed_poll_is_retried_and_counted(tmp_path: Path, kind: str) -> None:
     plugin = FakePlugin()
     plugin.status_script = [("queued", 0), (kind, 0)]
@@ -903,6 +909,30 @@ def test_failed_read_at_the_window_end_is_retried_after_one_poll(
     assert stats["barrier_polls"] == 362
     assert stats["barrier_wait_s"] == pytest.approx(1805.0)
     assert stats["documents_done"] == 1
+
+
+def test_end_of_window_read_without_a_status_is_retried_until_it_answers(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    # Polls 1 to 360 read done. Poll 361, at the window's end (1800 s), has no
+    # system.status, so it is unreadable and retried; poll 362, at 1805 s,
+    # answers.
+    plugin.status_script = [("done", 1)] * 360 + [("nosystem", 0), ("done", 1)]
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert not stats.get("error")
+    assert stats["status_poll_failures"] == 1
+    assert stats["barrier_polls"] == 362
+    assert stats["barrier_wait_s"] == pytest.approx(1805.0)
+    assert stats["documents_done"] == 1
+    assert stats["documents_unfinished"] == 0
 
 
 def test_end_of_window_read_is_retried_every_poll_until_it_answers(
