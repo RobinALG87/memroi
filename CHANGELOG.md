@@ -64,11 +64,15 @@
   "dreaming" and for a ready document; both are gone. The window polls the
   family's session document (`GET .../document/{id}?include=memories`) every
   `poll_interval_s` and holds to its end; `barrier_timeout_s` caps it. The
-  status at the end is the stage's product result: `documents_done`,
-  `documents_failed` or `documents_unfinished` (any other status). The probe
-  reads whatever memory exists. Every poll checks that the server process is
-  alive; a dead process, an unreadable or refused status, a document missing
-  after a saved Stop (404) or a failed hook process fails the family at once.
+  status of the first successful read at or after the window's end is the
+  stage's product result: `documents_done`, `documents_failed` or
+  `documents_unfinished` (any other status). The probe reads whatever memory
+  exists. Every poll first checks that the server process is alive; a dead
+  process fails the family at once. A read that fails with the server alive
+  (timeout, connection error, 5xx, unreadable body) is retried on the next
+  poll and counted in `status_poll_failures`; three in a row fail the family.
+  A refused status (401/403), a document missing after a saved Stop (404), any
+  other non-2xx answer and a failed hook process fail the family at once.
   Each Codex turn fires one Stop (the plugin's 25 s POST, no retry inside the
   plugin). The plugin moves its cursor only on an accepted POST, so a missed
   delta is resent by the next Stop; at the end of a stage one extra Stop of

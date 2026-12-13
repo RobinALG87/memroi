@@ -381,7 +381,13 @@ agent (no `dreamingStatus` in the v5 GET; `status=done` precedes the
 memory agent), so each stage is probed a fixed `stage_deadline_s`
 (1800 s) after its last Stop: the window polls the session document
 every `poll_interval_s` and holds to its end (`barrier_timeout_s` caps
-it), whatever the status says. The probe's UserPromptSubmit has a 75 s
+it), whatever the status says. Each poll first checks that the server
+process is alive; a dead process fails the family at once. A read that
+fails with the server alive (timeout, connection error, 5xx, unreadable
+body) is retried on the next poll and counted in `status_poll_failures`;
+three in a row fail the family. The end-of-window read is the first
+successful read at or after the window's end. The probe's UserPromptSubmit
+has a 75 s
 harness timeout, above the plugin's own 60 s recall timeout. The recall
 block ends with a hint to call the plugin's `search_memory` MCP tool; the
 agent has no MCP tools, so that hint cannot be followed (the same rule
@@ -394,10 +400,12 @@ at the window's end), `documents_failed` (`failed`) and
 delivered, including a delta that the next Stop recovered. A document's
 product result (done, failed or unfinished) is not an error: the probe
 reads whatever memory exists. A family fails at once on a harness error:
-a status that cannot be read (transport error, non-2xx answer, malformed
-body) or refused, a document missing after a saved Stop (404), a dead
-server process, or a failed hook process. A POST that stays unsaved after
-the extra Stop also fails the family.
+a dead server process, a refused status (401/403), a document missing
+after a saved Stop (404), any other non-2xx answer, or a failed hook
+process. A status read that fails with the server alive is retried on
+the next poll: each failed read counts in `status_poll_failures` (also in
+the arm totals), and three in a row fail the family. A POST that stays
+unsaved after the extra Stop also fails the family.
 
 ## Hooks
 
