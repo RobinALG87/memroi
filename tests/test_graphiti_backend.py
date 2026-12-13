@@ -152,7 +152,8 @@ class LoopBackedClient(FakeClient):
     """Emits edge warnings from tasks on its own loop, as LiveGraphitiClient does.
 
     ``kind``: "timestamp" (WARNING on edge_operations), "valid_at" (WARNING on
-    edge_operations) or "debug_date" (DEBUG on temporal_edge_utils).
+    edge_operations), "empty_endpoint" (WARNING on edge_operations: one edge
+    dropped) or "debug_date" (DEBUG on temporal_edge_utils).
     """
 
     def __init__(self, warnings_per_episode: int, *, kind: str = "timestamp") -> None:
@@ -171,6 +172,8 @@ class LoopBackedClient(FakeClient):
                 edge_logger.warning(gb.EDGE_TIMESTAMP_WARNING, f"{name}-{index}")
             elif self.kind == "valid_at":
                 edge_logger.warning(gb.EDGE_VALID_AT_WARNING)
+            elif self.kind == "empty_endpoint":
+                edge_logger.warning(gb.EDGE_EMPTY_ENDPOINT_WARNING)
             else:
                 date_logger.debug("Error parsing valid_at: %s", f"{name}-{index}")
 
@@ -534,23 +537,40 @@ def test_embedding_width_probe_failure_is_session_error() -> None:
     assert client.closed is True
 
 
-def test_width_probe_reads_the_raw_vector_before_graphiti_core_slices_it() -> None:
+@pytest.mark.parametrize("raw_width", [4096, 2048])
+def test_width_probe_reads_the_raw_vector_before_graphiti_core_slices_it(
+    raw_width,
+) -> None:
     embedder_module = pytest.importorskip("graphiti_core.embedder.openai")
 
     async def create(*, input: Any, model: str) -> Any:
-        return SimpleNamespace(data=[SimpleNamespace(embedding=[0.5] * 4096)])
+        return SimpleNamespace(data=[SimpleNamespace(embedding=[0.5] * raw_width)])
 
     fake_openai = SimpleNamespace(embeddings=SimpleNamespace(create=create))
     config = embedder_module.OpenAIEmbedderConfig(
         embedding_model="probe-model", embedding_dim=2048
     )
     embedder = embedder_module.OpenAIEmbedder(config=config, client=fake_openai)
-    # create() keeps the first embedding_dim values, so the width is hidden there.
+    # create() keeps the first embedding_dim values, so a wider vector is hidden there.
     assert len(asyncio.run(embedder.create("probe"))) == 2048
-    assert asyncio.run(gb._raw_embedding_width(embedder, "probe")) == 4096
+    assert asyncio.run(gb._raw_embedding_width(embedder, "probe")) == raw_width
 
 
 # -- edge timestamps (graphiti-core logs and swallows them) ---------------------------
+
+
+@pytest.fixture(autouse=True)
+def _temporal_logger_as_shipped():
+    # graphiti-core ships the temporal-date logger without a level (WARNING in
+    # effect). Each test starts there, so the DEBUG counts depend on the install
+    # that GraphitiBackend does, not on an earlier test in the same process.
+    date_logger = logging.getLogger(gb.TEMPORAL_DATE_LOGGER)
+    saved = date_logger.level
+    date_logger.setLevel(logging.NOTSET)
+    try:
+        yield
+    finally:
+        date_logger.setLevel(saved)
 
 
 @pytest.mark.parametrize(
@@ -559,6 +579,7 @@ def test_width_probe_reads_the_raw_vector_before_graphiti_core_slices_it() -> No
         ("timestamp", "edge_timestamp_failures"),
         ("valid_at", "edge_date_parse_failures"),
         ("debug_date", "edge_date_parse_failures"),
+        ("empty_endpoint", "edges_dropped"),
     ],
 )
 def test_edge_warnings_are_counted_on_their_own_family(kind, stat) -> None:
@@ -593,7 +614,11 @@ def test_edge_warnings_are_counted_on_their_own_family(kind, stat) -> None:
         thread.join(timeout=30)
     try:
         assert errors == []
-        other = {"edge_timestamp_failures", "edge_date_parse_failures"} - {stat}
+        other = {
+            "edge_timestamp_failures",
+            "edge_date_parse_failures",
+            "edges_dropped",
+        } - {stat}
         assert backends["E1"].stats()["episodes"] == 2
         assert backends["E1"].stats()[stat] == 2 * 3
         assert backends["E2"].stats()[stat] == 2 * 1
@@ -603,16 +628,75 @@ def test_edge_warnings_are_counted_on_their_own_family(kind, stat) -> None:
             client.close()
 
 
-def test_other_graphiti_warnings_are_not_counted_as_edge_failures() -> None:
+@pytest.mark.parametrize(
+    "message", [gb.EDGE_EMPTY_ENDPOINT_WARNING, gb.EDGE_NODE_NOT_FOUND_WARNING]
+)
+def test_dropped_edges_are_counted_as_edges_dropped_not_as_failures(message) -> None:
+    # One warning is one edge graphiti-core dropped: a data-quality count of its
+    # own, never a failure stat.
+    client = FakeClient()
+    client.log_messages = [(message, ()), (message, ())]
+    backend = _backend(client)
+    backend.ingest_rounds([_record(1)])
+    assert backend.stats()["edges_dropped"] == 2
+    assert backend.stats()["edge_timestamp_failures"] == 0
+    assert backend.stats()["edge_date_parse_failures"] == 0
+
+
+def test_other_edge_warnings_are_not_counted_as_drops() -> None:
     client = FakeClient()
     client.log_messages = [
-        ("Skipping edge with empty source or target entity name", ()),
-        ("Could not find source or target node for extracted edge", ()),
+        ("Materialized %d dangling edge endpoint node(s) for group_id=%s", (1, "g")),
     ]
     backend = _backend(client)
     backend.ingest_rounds([_record(1)])
+    assert backend.stats()["edges_dropped"] == 0
     assert backend.stats()["edge_timestamp_failures"] == 0
     assert backend.stats()["edge_date_parse_failures"] == 0
+
+
+def test_edge_drop_warning_without_a_family_is_arm_level() -> None:
+    gb.install_edge_warning_counter()
+    before = gb.unattributed_edge_warnings()["edges_dropped"]
+    logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).warning(
+        gb.EDGE_EMPTY_ENDPOINT_WARNING
+    )
+    assert gb.unattributed_edge_warnings()["edges_dropped"] == before + 1
+
+
+def test_install_lowers_only_the_temporal_logger_to_debug() -> None:
+    date_logger = logging.getLogger(gb.TEMPORAL_DATE_LOGGER)
+    assert not date_logger.isEnabledFor(logging.DEBUG)
+    gb.install_edge_warning_counter()
+    assert date_logger.isEnabledFor(logging.DEBUG)
+    assert not logging.getLogger(gb.EDGE_TIMESTAMP_LOGGER).isEnabledFor(logging.DEBUG)
+
+
+# Each counted text, with the logger and module that must log it at that level. A
+# graphiti-core release that changes a text would otherwise zero its counter silently.
+_COUNTED_TEXTS = [
+    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_TIMESTAMP_WARNING, "warning"),
+    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_VALID_AT_WARNING, "warning"),
+    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_INVALID_AT_WARNING_PREFIX, "warning"),
+    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_EMPTY_ENDPOINT_WARNING, "warning"),
+    (gb.EDGE_TIMESTAMP_LOGGER, "utils/maintenance/edge_operations.py", gb.EDGE_NODE_NOT_FOUND_WARNING, "warning"),
+    (gb.TEMPORAL_DATE_LOGGER, "utils/maintenance/temporal_edge_utils.py", gb.TEMPORAL_DATE_DEBUG_MESSAGES[0], "debug"),
+    (gb.TEMPORAL_DATE_LOGGER, "utils/maintenance/temporal_edge_utils.py", gb.TEMPORAL_DATE_DEBUG_MESSAGES[1], "debug"),
+]
+
+
+@pytest.mark.parametrize(("logger_name", "module", "text", "level"), _COUNTED_TEXTS)
+def test_counted_texts_match_the_installed_graphiti_core(
+    logger_name, module, text, level
+) -> None:
+    graphiti_core = pytest.importorskip("graphiti_core")
+    assert logger_name == "graphiti_core." + module.removesuffix(".py").replace(
+        "/", "."
+    )
+    source = (Path(graphiti_core.__file__).parent / module).read_text(encoding="utf-8")
+    assert any(
+        text in line and f"logger.{level}(" in line for line in source.splitlines()
+    ), f"{text!r} is no longer logged with logger.{level}() in {module}"
 
 
 def test_edge_timestamp_failures_are_additive_stage_deltas() -> None:
@@ -1083,3 +1167,107 @@ def test_runner_refuses_to_start_on_embedding_width_mismatch(tmp_path) -> None:
         runner.run(config)
     assert clients
     assert all(client.episodes == [] for client in clients.values())
+
+
+SECOND_FAMILY = "LG"
+
+
+def _add_second_family(monkeypatch) -> None:
+    """Runs the offline family next to a second family with its own scenario id."""
+    real = runner._scenario_families
+
+    def two_families(jobs, **kwargs):
+        (first,) = real(jobs, **kwargs)
+        return [first, dict(first, scenario_id=SECOND_FAMILY)]
+
+    monkeypatch.setattr(runner, "_scenario_families", two_families)
+
+
+def test_width_mismatch_in_any_family_stops_the_run_before_any_ingest(
+    tmp_path, monkeypatch
+) -> None:
+    # The start check covers every family. The second family is narrow; the first
+    # one is correct and must not ingest either.
+    _add_second_family(monkeypatch)
+    clients: dict[str, FakeClient] = {}
+    config = _offline_graphiti_config(tmp_path, clients)
+    inner = config["_graphiti_client_factory"]
+
+    def factory(resolved, *, group_id: str, scenario_id: str) -> FakeClient:
+        client = inner(resolved, group_id=group_id, scenario_id=scenario_id)
+        if scenario_id == SECOND_FAMILY:
+            client.embedding_width_value = 1536
+        return client
+
+    config["_graphiti_client_factory"] = factory
+    with pytest.raises(SessionActionError, match="embedding.dimensions is 2048"):
+        runner.run(config)
+    assert len(clients) == 2 and SECOND_FAMILY in clients
+    assert clients[SECOND_FAMILY].width_probes >= 1
+    assert all(client.episodes == [] for client in clients.values())
+
+
+class _LoopMeteredClient(LoopBackedClient):
+    """LoopBackedClient that charges its meter once per add_episode, as FakeClient does."""
+
+    def add_episode(self, **kwargs: Any) -> dict[str, int]:
+        result = super().add_episode(**kwargs)
+        if self.meter is not None:
+            self.meter.charge(llm=True)
+        return result
+
+
+def test_two_parallel_families_attribute_loop_warnings_to_their_own_rows(
+    tmp_path, monkeypatch
+) -> None:
+    # Two families ingest in parallel. Each family's loop warnings land in its own
+    # stage rows, and the rows add up to the warnings that family caused.
+    _add_second_family(monkeypatch)
+    per_episode = {SECOND_FAMILY: 1}
+    clients: dict[str, _LoopMeteredClient] = {}
+    meters: dict[str, FakeMeter] = {}
+    config = _offline_graphiti_config(tmp_path, {})
+    meter_inner = config["_graphiti_meter_factory"]
+
+    def meter_factory(scenario_id: str) -> FakeMeter:
+        meters[scenario_id] = meter_inner(scenario_id)
+        return meters[scenario_id]
+
+    def client_factory(resolved, *, group_id: str, scenario_id: str):
+        client = _LoopMeteredClient(per_episode.get(scenario_id, 3), kind="timestamp")
+        client.meter = meters.get(scenario_id)
+        clients[scenario_id] = client
+        return client
+
+    config["_graphiti_meter_factory"] = meter_factory
+    config["_graphiti_client_factory"] = client_factory
+    rows: dict[str, list[dict]] = {}
+    real_delta = gb.GraphitiBackend.stats_delta
+
+    def recording(self, before):
+        row = real_delta(self, before)
+        rows.setdefault(self.scenario_id, []).append(row)
+        return row
+
+    monkeypatch.setattr(gb.GraphitiBackend, "stats_delta", recording)
+    runner.run(config)
+    try:
+        metrics = json.loads(
+            (tmp_path / config["name"] / "graphiti" / "metrics.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert set(rows) == set(clients) and len(rows) == 2
+        assert metrics["memory_extraction"]["edge_timestamp_failures_unattributed"] == 0
+        assert metrics["memory_extraction"]["family_errors"] == []
+        for scenario, family_rows in rows.items():
+            episodes = sum(row["episodes"] for row in family_rows)
+            assert episodes > 0
+            expected = per_episode.get(scenario, 3) * episodes
+            assert sum(row["edge_timestamp_failures"] for row in family_rows) == expected
+            assert sum(row["embedding_calls"] for row in family_rows) == (
+                meters[scenario].snapshot()["embedding_calls"]
+            )
+    finally:
+        for client in clients.values():
+            client.close()

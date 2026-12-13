@@ -6932,14 +6932,28 @@ def _load_graphiti_overlay(
             "sampling and output limits are graphiti-core's values, declared as "
             "shipped: temperature null (server schema default, sent as JSON null; "
             "the provider accepts it, live probe 2026-12-13); max_tokens: edge "
-            "extraction 16384 (hard-coded in graphiti-core), node deduplication "
-            "min(client max_tokens, 16384) = 4096 (the server default "
-            "llm.max_tokens); the provider accepts both values (live probe "
-            "2026-12-13)",
-            "retries are graphiti-core's, not the benchmark's: tenacity, 4 attempts, "
-            "on RateLimitError, EmptyResponseError, JSONDecodeError and httpx 5xx "
-            "errors (is_server_or_retry_error); other errors fail at once; the "
-            "OpenAI SDK's own retries apply below that",
+            "extraction 16384 (hard-coded in graphiti-core, edge_operations.py), "
+            "node deduplication min(client max_tokens, 16384) = 4096 "
+            "(node_operations.py), and every other add_episode LLM call, which "
+            "passes no value, gets the client's max_tokens = 4096 (the server "
+            "default llm.max_tokens; client.py, openai_generic_client.py); the "
+            "provider accepts both values (live probe 2026-12-13)",
+            "retries, three layers: (1) the OpenAI SDK: AsyncOpenAI default "
+            "max_retries 2 (3 HTTP attempts) on 408, 409, 429, 5xx, timeouts and "
+            "connection errors; the MCP config's max_retries (schema.py, 3) is "
+            "never passed to it; a 5xx the SDK gives up on surfaces as "
+            "openai.InternalServerError, which is not retried again; (2) "
+            "graphiti-core's tenacity wrapper around its LLM call (client.py): 4 "
+            "attempts on graphiti's RateLimitError (an SDK 429 after its "
+            "retries), EmptyResponseError, JSONDecodeError and httpx 5xx "
+            "(is_server_or_retry_error); the httpx 5xx branch never fires on the "
+            "OpenAI path; (3) the benchmark route (retry_rate_limited, "
+            "metering_proxy.py): on the LLM leg only, 429 up to 6 retries, "
+            "502/503/504 up to 3 retries on 2/5/15 s pauses, a retry taken only "
+            "if its pause fits within the route's request timeout; the proxy "
+            "does not retry 500 or the embedding leg. The reranker calls the SDK "
+            "directly with layers 1 and 3 (no tenacity); the embedder has layer 1 "
+            "only",
             "ingest is synchronous: each add_episode is awaited before the next "
             "episode and before ingest returns (the stage barrier). The server "
             "answers add_memory once the episode is queued, and its worker logs a "
@@ -6960,7 +6974,20 @@ def _load_graphiti_overlay(
             "filter on that logger, so the DEBUG line reaches no handler). Counted per "
             "family as edge_date_parse_failures (a data-quality counter; the run goes "
             "on); drops with no family in context as "
-            "edge_date_parse_failures_unattributed (expected 0)",
+            "edge_date_parse_failures_unattributed (expected 0). The counters set "
+            "two logger levels: edge_operations is raised to WARNING if quieter, and "
+            "temporal_edge_utils is lowered to DEBUG (its records below the level "
+            "it had before are filtered out; no other graphiti-core logger changes)",
+            "edges dropped: graphiti-core drops a whole edge with a WARNING when its "
+            "source or target entity name is empty ('Skipping edge with empty source "
+            "or target entity name') or its source or target node is not found "
+            "('Could not find source or target node for extracted edge'). Both are "
+            "counted per family as edges_dropped (one per dropped edge; a "
+            "data-quality counter; the run goes on) and as edges_dropped_unattributed "
+            "with no family in context (expected 0). Not counted, by design: an edge "
+            "with an empty fact is dropped with no log line (edge_operations.py); an "
+            "edge type outside a strict ontology would be dropped at DEBUG, but "
+            "strict_edge_types stays False here, so that drop cannot occur",
             "memory_injection_budget_tokens in the overlay does not apply to graphiti: "
             "the arm gets budget_tokens=None under the owner rule for memory arms "
             "(MEMORY_ARM_INJECTION_BUDGET, 2026-12-11); the field stays in the "
@@ -7056,6 +7083,10 @@ def _aggregate_graphiti_stats(
         "edge_date_parse_failures": total("edge_date_parse_failures"),
         "edge_date_parse_failures_unattributed": int(
             continuous.get("edge_date_parse_failures_unattributed") or 0
+        ),
+        "edges_dropped": total("edges_dropped"),
+        "edges_dropped_unattributed": int(
+            continuous.get("edges_dropped_unattributed") or 0
         ),
         "community_builds": total("community_builds"),
         "search_calls": total("search_calls"),

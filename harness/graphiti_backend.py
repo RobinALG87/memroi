@@ -78,7 +78,12 @@ step is logged at DEBUG (``TEMPORAL_DATE_DEBUG_MESSAGES``), and a filter
 counts it without letting the line reach any handler. The dates are dropped
 either way. These are counted per family as ``edge_timestamp_failures`` and
 ``edge_date_parse_failures``; they are data-quality evidence, not a family
-failure.
+failure. The counters cover only the log lines named here. An edge dropped
+with a WARNING (``EDGE_EMPTY_ENDPOINT_WARNING``,
+``EDGE_NODE_NOT_FOUND_WARNING``) is counted as ``edges_dropped``, one per
+warning. graphiti-core also drops an edge with an empty fact without any
+log line; that drop cannot be counted without changing graphiti-core and is
+declared in the manifest and in docs/GRAPHITI.md.
 
 Reflection: graphiti-core resolves and invalidates contradicting facts
 inside ``add_episode`` itself (its temporal consolidation). Community
@@ -157,10 +162,16 @@ _LOGICAL_EPOCH = 1767225600.0
 # - extract_edges: an unparseable valid_at or invalid_at in the extraction
 #   output (EDGE_VALID_AT_WARNING; EDGE_INVALID_AT_WARNING_PREFIX starts the
 #   f-string message that carries the error and the input).
+# Whole edges dropped with a warning, one warning per dropped edge:
+# - extract_edges: an empty source or target entity name
+#   (EDGE_EMPTY_ENDPOINT_WARNING), or a source or target node that is not
+#   found (EDGE_NODE_NOT_FOUND_WARNING).
 EDGE_TIMESTAMP_LOGGER = "graphiti_core.utils.maintenance.edge_operations"
 EDGE_TIMESTAMP_WARNING = "Failed to extract timestamps for edge %s"
 EDGE_VALID_AT_WARNING = "Error parsing valid_at date, skipping"
 EDGE_INVALID_AT_WARNING_PREFIX = "WARNING: Error parsing invalid_at date:"
+EDGE_EMPTY_ENDPOINT_WARNING = "Skipping edge with empty source or target entity name"
+EDGE_NODE_NOT_FOUND_WARNING = "Could not find source or target node for extracted edge"
 
 # apply_extracted_timestamps (temporal_edge_utils.py) drops an unparseable
 # valid_at or invalid_at string from the per-edge timestamp output and logs the
@@ -990,7 +1001,11 @@ class LiveGraphitiClient:
 _family_edge_warning_sink: contextvars.ContextVar[Callable[[str], None] | None] = (
     contextvars.ContextVar("graphiti_family_edge_warning_sink", default=None)
 )
-_EDGE_WARNING_STATS = ("edge_timestamp_failures", "edge_date_parse_failures")
+_EDGE_WARNING_STATS = (
+    "edge_timestamp_failures",
+    "edge_date_parse_failures",
+    "edges_dropped",
+)
 
 # Arm-level counts for drops with no family in context. A leaf lock: nothing
 # else is acquired while it is held.
@@ -1022,11 +1037,14 @@ def _edge_warning_stat(record: logging.LogRecord) -> str | None:
         EDGE_INVALID_AT_WARNING_PREFIX
     ):
         return "edge_date_parse_failures"
+    if message in (EDGE_EMPTY_ENDPOINT_WARNING, EDGE_NODE_NOT_FOUND_WARNING):
+        return "edges_dropped"
     return None
 
 
 class _EdgeWarningCounter(logging.Handler):
-    """Counts the WARNINGs graphiti-core's edge_operations logger swallows.
+    """Counts the WARNINGs graphiti-core's edge_operations logger logs for a
+    swallowed failure or a dropped edge.
 
     ``logging.Handler.handle`` serializes ``emit``.
     """
@@ -1114,6 +1132,7 @@ class _Stats:
     edges_written: int = 0
     edge_timestamp_failures: int = 0
     edge_date_parse_failures: int = 0
+    edges_dropped: int = 0
     community_builds: int = 0
     communities: int = 0
     search_calls: int = 0
@@ -1142,6 +1161,7 @@ _ADDITIVE = (
     "edges_written",
     "edge_timestamp_failures",
     "edge_date_parse_failures",
+    "edges_dropped",
     "community_builds",
     "communities",
     "search_calls",
@@ -1529,7 +1549,9 @@ def resolve_graphiti_secrets(resolved: ResolvedGraphitiConfig) -> tuple[str, str
 
 
 __all__ = [
+    "EDGE_EMPTY_ENDPOINT_WARNING",
     "EDGE_INVALID_AT_WARNING_PREFIX",
+    "EDGE_NODE_NOT_FOUND_WARNING",
     "EDGE_TIMESTAMP_LOGGER",
     "EDGE_TIMESTAMP_WARNING",
     "EDGE_VALID_AT_WARNING",

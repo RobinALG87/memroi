@@ -27,14 +27,29 @@ silently.
   Temperature is the schema default, `null`: the request carries
   `"temperature": null` (checked on the request body; the provider
   accepts it, live probe 2026-12-13). `max_tokens` 4096 is the server
-  default; graphiti-core itself passes 16384 for edge extraction and
-  `min(4096, 16384)` = 4096 for node deduplication. The provider accepts
-  both values (live probe 2026-12-13).
-- Retries: graphiti-core's tenacity wrapper around its LLM call, 4
-  attempts, on `RateLimitError`, `EmptyResponseError`, `JSONDecodeError`
-  and httpx 5xx errors (`is_server_or_retry_error`); other errors fail at
-  once. The OpenAI SDK's own retries apply below that. Not changed by the
-  benchmark.
+  default. Two graphiti-core calls pass their own value: edge extraction
+  16384 (`edge_operations.py`) and node deduplication `min(4096, 16384)` =
+  4096 (`node_operations.py`). Every other LLM call in `add_episode` passes
+  none and gets the client's 4096 (`client.py`, `openai_generic_client.py`).
+  The provider accepts both values (live probe 2026-12-13).
+- Retries, three layers. (1) The OpenAI SDK inside graphiti-core's
+  `AsyncOpenAI` client: default `max_retries` 2, so 3 HTTP attempts, on
+  408, 409, 429, 5xx, timeouts and connection errors. The MCP config's
+  `max_retries` (`config/schema.py`, 3) is never passed to it. A 5xx the
+  SDK gives up on surfaces as `openai.InternalServerError`, and
+  graphiti-core does not retry that. (2) graphiti-core's tenacity wrapper
+  around its LLM call (`llm_client/client.py`): 4 attempts on its own
+  `RateLimitError` (an SDK 429 after its retries), `EmptyResponseError`,
+  `JSONDecodeError` and httpx 5xx errors (`is_server_or_retry_error`); the
+  httpx 5xx branch never fires on the OpenAI path. (3) The benchmark route
+  (`retry_rate_limited`, `harness/metering_proxy.py`), on the LLM leg only:
+  429 up to 6 retries, 502/503/504 up to 3 retries on 2, 5 and 15 s
+  pauses, each taken only if its pause fits in the route's request timeout;
+  the proxy does not retry 500 or the embedding leg. Reranker calls use the
+  SDK directly with layers 1 and 3; the embedder has layer 1 only. Checked
+  offline with `httpx.MockTransport`: a 429 through `generate_response`
+  made 12 HTTP requests (3 SDK attempts x 4 tenacity attempts), a 500 made
+  3 and was not retried by tenacity. The proxy's own retries come on top.
 - Cross-encoder: for `provider="openai"` the server's
   `CrossEncoderFactory` returns graphiti-core's `OpenAIRerankerClient`
   pointed at the same metering proxy (core default model
@@ -87,8 +102,12 @@ silently.
   `add_episode`, so parallel families do not mix. It is a data-quality
   counter; the run goes on and the family is not failed.
 - **`edge_timestamp_failures_unattributed` (arm).** Warnings with no family
-  in context. None are expected: the `add_episode` path has no thread
-  hop, so the context reaches the warning.
+  in context. None are expected. `add_episode` does not run on the calling
+  thread: `LiveGraphitiClient` hands it to the family's loop thread with
+  `run_coroutine_threadsafe` (`_LoopThread.run`). The context still
+  arrives: `call_soon_threadsafe` makes a `Handle` that copies the calling
+  thread's context at that moment, the callback runs in that copy, and the
+  task it creates copies it again.
 - **`edge_date_parse_failures` (per family).** graphiti-core drops an
   unparseable `valid_at` or `invalid_at` from the LLM output and keeps the
   edge. Four log sites record it. `extract_edges` (`edge_operations.py`)
@@ -103,6 +122,27 @@ silently.
   the family is not failed.
 - **`edge_date_parse_failures_unattributed` (arm).** Date drops from any of
   the four sites with no family in context. None are expected.
+- **`edges_dropped` (per family).** graphiti-core drops a whole edge with
+  a WARNING when its source or target entity name is empty ("Skipping edge
+  with empty source or target entity name") or its source or target node is
+  not found ("Could not find source or target node for extracted edge"), in
+  `extract_edges` (`edge_operations.py`). One warning is one dropped edge.
+  The arm counts both per family, as the date counters are counted. It is a
+  data-quality counter; the run goes on and the family is not failed.
+- **`edges_dropped_unattributed` (arm).** Drops with no family in context.
+  None are expected.
+- **Not counted (declared).** An edge with an empty fact is skipped with no
+  log line (`edge_operations.py`, `if not edge_data.fact.strip()`), so no
+  counter can see it without changing graphiti-core. A drop for a relation
+  type outside a strict ontology logs only at DEBUG, which is not counted;
+  it cannot occur here, because `strict_edge_types` stays False (the
+  `add_episode` default; the harness does not pass it).
+- **Logger levels (side effects).** The counters change two graphiti-core
+  loggers and no others. `edge_operations` is raised to WARNING if it is
+  quieter. `temporal_edge_utils` is lowered to DEBUG, with a filter on that
+  logger that counts its DEBUG date drops and drops the records below the
+  level it had before, so those reach no handler, root included. WARNING
+  records from that module pass unchanged, and propagation is not touched.
 - **Memory injection budget.** The overlay's `memory_injection_budget_tokens`
   (4096) does not apply to this arm. Memory arms get no benchmark cap
   (owner rule, 2026-12-11; `MEMORY_ARM_INJECTION_BUDGET` is `None`, so the
