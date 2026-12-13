@@ -1390,6 +1390,16 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "timestamps_passed": False,
             "dependency_versions": langmem_dependency_versions(),
             "timeout_s": resolved_langmem.timeout_s,
+            "egress_route": "langmem",
+            "deviations": [
+                "own gateway route /langmem/ instead of the shared runner route: the manager's LLM calls and its embedding calls both go through it (the embedding endpoint used to be reached directly); the route ledger (langmem_proxy/ledger.jsonl) is informational, and the manager generations' money still settles through the arm guard and the counting-only manager gate, as before",
+                'tool_choice rewritten to "auto" on the LLM leg (forced): the Meta upstream (muse-ember-1.1) accepts only "auto" and answers 400 to "required", named function choices and "none" (measured against this upstream); langchain_openai sends trustcall\'s "any" as "required", and trustcall binds a named tool once memories exist; every rewrite is flagged per row in the ledger as tool_choice_rewritten/tool_choice_original; a generation that demanded a tool call and got none is counted in required_tool_call_missing, not failed, because "auto" lets the model answer without one',
+                'embedding encoding_format base64 rewritten to float on the embedding leg (forced): the openai SDK sends base64 by default and the local Nemotron endpoint accepts float only; every rewrite is flagged per row in the ledger as encoding_format_rewritten',
+                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled",
+                "memory_reasoning_effort (provider.json) is set on every LLM call by the route, in the upstream's request style; the chat model sends no effort of its own, and the ledger keeps reasoning_effort_original per row",
+                "a failed store write (store_put_failures) and a generation that raised (llm_call_failures, also when trustcall absorbed the error and retried past it) fail the round and so the family (memory_error): LangMem never reads its store-write futures, so the store records failed writes",
+                "counted, not failed: length_truncations (finish_reason length), empty_responses (no text and no tool call), empty_extractions (a manager turn that wrote no memory), trustcall_validation_drops (trustcall WARNING/ERROR records for dropped tool calls); trustcall's silent re-asks are not counted because no signal for them exists without editing vendor code",
+            ],
         }
     validate_config(config)
     return config
@@ -4515,16 +4525,16 @@ def _make_runner_egress_route_proxy(
 ) -> MeteringProxy:
     """Build the embedded gateway route proxy for runner clients.
 
-    Agent/judge clients and langmem manager generations (same process)
-    are pointed at this proxy by
-    :func:`_apply_provider_egress_routing`; mem0 extraction uses its
-    own ``/mem0/`` route when registered (the mem0 key stays in
-    ``additional_client_api_keys`` here only for the unrouted fallback).
+    Agent/judge clients are pointed at this proxy by
+    :func:`_apply_provider_egress_routing`; mem0 extraction and LangMem
+    manager calls use their own ``/mem0/`` and ``/langmem/`` routes when
+    registered (their keys stay in ``additional_client_api_keys`` here
+    only for the unrouted fallback).
     The proxy forwards to the run's original provider ``base_url`` with
     the real upstream key and acquires from the shared run-wide bucket
     on every LLM attempt. Its ledger is informational only —
-    agent/judge/langmem money still settles through the runner
-    guard/gate as before.
+    agent/judge money still settles through the runner guard/gate as
+    before.
     """
 
     upstream = str(config.get("base_url") or "").rstrip("/")
@@ -4549,6 +4559,8 @@ def _make_runner_egress_route_proxy(
             pass
     langmem_cfg = config.get("_langmem_config")
     if langmem_cfg is not None:
+        # Kept for the unrouted fallback only, as for mem0: LangMem's own
+        # /langmem/ route accepts its key.
         try:
             additional_keys.append(
                 resolve_langmem_secret(
@@ -4654,6 +4666,58 @@ def _make_mem0_route_proxy(config: Mapping[str, Any], bucket: Any) -> MeteringPr
     )
 
 
+def _make_langmem_route_proxy(config: Mapping[str, Any], bucket: Any) -> MeteringProxy:
+    """Build the embedded gateway route proxy for LangMem manager calls.
+
+    LangMem gets its own route (instead of the shared runner route) so its
+    LLM calls get the treatment every memory arm gets on its route: the
+    one ``memory_reasoning_effort``, shared-quota 429 and overload
+    retries, and the ``tool_choice`` rewrite the provider requires. Its
+    embedding calls go to the local embedding endpoint, which LangMem used
+    to reach directly; ``encoding_format`` base64 becomes float there, the
+    only form that endpoint accepts. Money still settles through the
+    runner guard/gate as before; this route's ledger is informational.
+    """
+
+    langmem_cfg = config["_langmem_config"]
+    try:
+        llm_key = resolve_langmem_secret(
+            langmem_cfg.llm_api_key_env, langmem_cfg.llm_api_key_token_file, "llm"
+        )
+        embedding_key = resolve_langmem_secret(
+            langmem_cfg.embedder_api_key_env,
+            langmem_cfg.embedder_api_key_token_file,
+            "embedder",
+        )
+    except Exception as exc:
+        raise SessionActionError(
+            f"provider egress proxy: cannot resolve the langmem keys: {exc}"
+        ) from exc
+    upstream = str(langmem_cfg.llm_base_url).rstrip("/")
+    return MeteringProxy(
+        upstream_llm_base_url=upstream,
+        upstream_embedding_base_url=str(langmem_cfg.embedder_base_url).rstrip("/"),
+        llm_api_key=llm_key,
+        embedding_api_key=embedding_key,
+        rates=_reme_rates(config),
+        ledger_path=_egress_ledger_path(config, "langmem_proxy"),
+        client_api_key=llm_key,
+        # LangMem's OpenAIEmbeddings authenticates with the embedder's own
+        # key, which the LLM key does not cover.
+        additional_client_api_keys=[embedding_key],
+        limiter=bucket,
+        accept_upstream_key_as_client=True,
+        embedded=True,
+        normalize_embedding_encoding_format=True,
+        normalize_tool_choice=True,
+        reasoning_effort=config.get("memory_reasoning_effort"),
+        reasoning_style=reasoning_style(upstream),
+        # Shared-quota 429s and overload answers are the benchmark's, not
+        # the product's (same reasoning as the mem0 and core routes).
+        retry_rate_limited=True,
+    )
+
+
 def _apply_provider_egress_routing(
     config: dict[str, Any],
     gateway: GatewayProxy,
@@ -4666,14 +4730,15 @@ def _apply_provider_egress_routing(
     resolved mem0 ``llm_base_url`` goes to its own ``/mem0/`` route when
     registered (otherwise ``/runner/``), so ``memory_reasoning_effort``
     applies to mem0 extraction; the frozen resolved langmem
-    ``llm_base_url`` goes to ``/runner/`` (the runner route proxy accepts
-    the langmem key via ``additional_client_api_keys``); the frozen
-    resolved LedgerMind ``generation_base_url`` goes to
-    ``/ledgermind-core/`` when routed. Embedding endpoints (mem0
-    embedder, LedgerMind embedding/reranker) are untouched, and the ReMe
-    resolved config keeps the original provider upstream (ReMe services
-    talk to their per-shard gateway routes with host.docker.internal
-    URLs).
+    ``llm_base_url`` and ``embedder_base_url`` go to its own ``/langmem/``
+    route when registered (otherwise the LLM goes to ``/runner/``, which
+    accepts the langmem key via ``additional_client_api_keys``, and the
+    embedder stays direct); the frozen resolved LedgerMind
+    ``generation_base_url`` goes to ``/ledgermind-core/`` when routed.
+    Other embedding endpoints (mem0 embedder, LedgerMind
+    embedding/reranker) are untouched, and the ReMe resolved config keeps
+    the original provider upstream (ReMe services talk to their per-shard
+    gateway routes with host.docker.internal URLs).
     """
 
     runner_url = gateway.host_route_url("runner")
@@ -4686,9 +4751,16 @@ def _apply_provider_egress_routing(
         config["_mem0_config"] = dataclasses.replace(mem0_cfg, llm_base_url=mem0_url)
     langmem_cfg = config.get("_langmem_config")
     if langmem_cfg is not None:
-        config["_langmem_config"] = dataclasses.replace(
-            langmem_cfg, llm_base_url=runner_url
-        )
+        routes = getattr(gateway, "routes", None) or {}
+        if "langmem" in routes:
+            langmem_url = gateway.host_route_url("langmem")
+            config["_langmem_config"] = dataclasses.replace(
+                langmem_cfg, llm_base_url=langmem_url, embedder_base_url=langmem_url
+            )
+        else:
+            config["_langmem_config"] = dataclasses.replace(
+                langmem_cfg, llm_base_url=runner_url
+            )
     if core_routed:
         lm_cfg = config.get("_ledgermind_config")
         if lm_cfg is not None:
@@ -6216,6 +6288,15 @@ def _aggregate_langmem_stats(
             float(row.get("extraction_cost_usd") or 0.0) for row in arm_memory_stats
         ),
         "failed_generations": total("failed_generations"),
+        # Round failures (a failed LLM call or store write poisons the
+        # family) and the counters that do not fail anything.
+        "llm_call_failures": total("llm_call_failures"),
+        "store_put_failures": total("store_put_failures"),
+        "empty_extractions": total("empty_extractions"),
+        "length_truncations": total("length_truncations"),
+        "empty_responses": total("empty_responses"),
+        "required_tool_call_missing": total("required_tool_call_missing"),
+        "trustcall_validation_drops": total("trustcall_validation_drops"),
         "unparsed_generations": total("unparsed_generations"),
         "metering_complete": metering_complete,
         "caps": {
@@ -10517,7 +10598,8 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
     Path(config["out_dir"]).mkdir(parents=True, exist_ok=True)
     # One run-wide provider token bucket behind ONE gateway listener.
     # In live mode every provider egress path is routed through the
-    # single GatewayProxy (runner route for agent/judge/mem0, core
+    # single GatewayProxy (runner route for agent/judge, mem0 route for
+    # its LLM calls, langmem route for its LLM and embedding calls, core
     # route for LedgerMind generation, per-shard reme-s<i> routes for
     # ReMe containers), sharing this single bucket; in-process client
     # limiters are disabled when a bucket exists — the gateway bucket
@@ -10551,6 +10633,8 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
             )
         if "mem0_oss" in config["arms"] and config.get("_mem0_config") is not None:
             routes["mem0"] = _make_mem0_route_proxy(config, egress_bucket)
+        if "langmem" in config["arms"] and config.get("_langmem_config") is not None:
+            routes["langmem"] = _make_langmem_route_proxy(config, egress_bucket)
         gateway = GatewayProxy(routes)
         gateway.start()
         _apply_provider_egress_routing(config, gateway, core_routed)

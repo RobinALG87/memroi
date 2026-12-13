@@ -8,7 +8,8 @@ finished conversation turns and extracts, updates and consolidates
 memories into a LangGraph ``BaseStore``. The benchmark agent speaks a
 fixed action protocol and cannot call extra tools, so this arm uses the
 background manager, wired exactly like LangMem's own background
-quickstart (``docs/background_quickstart.md``, read 2026-12-11):
+quickstart (https://langchain-ai.github.io/langmem/background_quickstart,
+the link in the langmem 0.0.30 README):
 
 * one ``create_memory_store_manager(model, namespace=("memories",))``
   per scenario family, every other argument left at the shipped default
@@ -48,6 +49,16 @@ time, which is never shown to the extraction model or the agent here.
 The real session timestamps on the corpus messages are therefore not
 passed (there is no field for them in the shipped API).
 
+Provider egress: the manager's LLM calls and its embedding calls go
+through the run's own ``/langmem/`` gateway route
+(``tools/run_session_baselines.py``, ``_make_langmem_route_proxy``). The
+route applies the run's one ``memory_reasoning_effort``, normalizes the
+``tool_choice`` and embedding ``encoding_format`` values the upstreams
+accept, and retries shared-quota 429/5xx answers. LangMem never reads
+its store-write futures, so the store is wrapped to record failed
+writes (``recording_store_class``); a round with a failed LLM call or a
+failed write fails the family.
+
 The heavy optional dependencies (``langmem``, ``langchain-openai``,
 ``langgraph``) are imported lazily, only inside the production factory.
 Unit tests inject a fake ``engine_factory``.
@@ -55,13 +66,17 @@ Unit tests inject a fake ``engine_factory``.
 
 from __future__ import annotations
 
+import functools
 import importlib.metadata
 import json
+import logging
 import os
 import re
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -72,12 +87,14 @@ from harness.session_action_baselines import (
     MemoryContext,
     SessionActionError,
     pack_complete_context,
-    reasoning_style,
     token_count,
 )
 from harness.session_action_providers import GenerationGate, estimate_prompt_tokens
 
 LANGMEM_PIN = "0.0.30"
+# The openai SDK under langchain_openai's ChatOpenAI and OpenAIEmbeddings:
+# the version this arm is measured with (pyproject extra ``langmem``).
+OPENAI_PIN = "2.6.1"
 # LangMem's quickstarts store memories under a fixed namespace; the
 # per-user template ``("memories", "{langgraph_user_id}")`` is the
 # function default, but the background quickstart passes ``("memories",)``
@@ -545,6 +562,135 @@ def usage_from_chat_result(result: Any) -> tuple[int, int, int]:
     return _usage_from_chat_result(result)[0]
 
 
+def _describe_exception(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
+def tool_call_required(tool_choice: Any) -> bool:
+    """True when a bound ``tool_choice`` demands a tool call.
+
+    ``bind_tools`` has already mapped ``any`` to ``required`` and a tool
+    name to a named-function object; ``any`` is accepted as well for a
+    caller that binds the raw value. ``auto`` and ``none`` demand nothing.
+    """
+
+    if isinstance(tool_choice, str):
+        return tool_choice in ("required", "any")
+    if isinstance(tool_choice, Mapping):
+        return tool_choice.get("type") == "function"
+    return False
+
+
+class StoreWriteRecorder:
+    """Failed and in-flight store writes of one family (thread-safe).
+
+    LangMem submits its store writes to a thread pool and never reads the
+    futures, so a write that raises is otherwise lost without a trace.
+    The recording store counts every write that raised here, and the
+    backend waits for the writes still in flight (``wait_idle``) before it
+    judges a round.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._in_flight = 0
+        self.started = 0
+        self.failed = 0
+        self.last_error: str | None = None
+
+    @contextmanager
+    def write(self) -> Iterator[None]:
+        with self._cond:
+            self._in_flight += 1
+            self.started += 1
+        try:
+            yield
+        except BaseException as exc:
+            with self._cond:
+                self.failed += 1
+                self.last_error = _describe_exception(exc)
+            raise
+        finally:
+            with self._cond:
+                self._in_flight -= 1
+                self._cond.notify_all()
+
+    def failed_count(self) -> int:
+        with self._cond:
+            return self.failed
+
+    def wait_idle(self, timeout_s: float) -> bool:
+        with self._cond:
+            return self._cond.wait_for(lambda: self._in_flight == 0, timeout=timeout_s)
+
+
+@functools.lru_cache(maxsize=1)
+def recording_store_class() -> type:
+    """The quickstart's InMemoryStore, recording its failed batch writes.
+
+    ``BaseStore.put``/``aput`` delegate to ``batch``/``abatch``, so wrapping
+    those two covers every write. Search ops pass through unrecorded: a
+    failed search is not a lost write (it raises to the caller). Langgraph
+    is imported here, lazily, like the rest of the production path.
+    """
+
+    from langgraph.store.base import PutOp
+    from langgraph.store.memory import InMemoryStore
+
+    class RecordingInMemoryStore(InMemoryStore):
+        def __init__(self, *, index: Any, recorder: StoreWriteRecorder) -> None:
+            super().__init__(index=index)
+            self._recorder = recorder
+
+        def batch(self, ops):  # type: ignore[no-untyped-def]
+            ops = list(ops)
+            if not any(isinstance(op, PutOp) for op in ops):
+                return super().batch(ops)
+            with self._recorder.write():
+                return super().batch(ops)
+
+        async def abatch(self, ops):  # type: ignore[no-untyped-def]
+            ops = list(ops)
+            if not any(isinstance(op, PutOp) for op in ops):
+                return await super().abatch(ops)
+            with self._recorder.write():
+                return await super().abatch(ops)
+
+    return RecordingInMemoryStore
+
+
+# Trustcall (LangMem's extractor) logs every tool call it drops on the
+# "extraction" logger at WARNING or ERROR (validation, patch or unknown-
+# schema failures; retries are silent and are not counted). The family
+# meter is carried in a context variable: langgraph copies the context
+# into the threads that run trustcall's nodes, so a drop is attributed to
+# the family whose turn produced it.
+_TRUSTCALL_LOGGER = "extraction"
+_ACTIVE_METER: ContextVar[Any] = ContextVar("memroi_langmem_meter", default=None)
+_observer_lock = threading.Lock()
+_observer_installed = False
+
+
+class _TrustcallDropObserver(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        meter = _ACTIVE_METER.get()
+        if meter is not None and meter.observe_hook is not None:
+            meter.observe_hook("trustcall_validation_drops")
+
+
+def install_trustcall_observer() -> None:
+    """Attach the drop counter to trustcall's logger once per process."""
+
+    global _observer_installed
+    with _observer_lock:
+        if not _observer_installed:
+            logging.getLogger(_TRUSTCALL_LOGGER).addHandler(_TrustcallDropObserver())
+            _observer_installed = True
+
+
 class ManagerMeter:
     """Routes every manager LLM generation through the arm's GenerationGate.
 
@@ -555,26 +701,44 @@ class ManagerMeter:
     unparsed)`` feeds the backend's counters: ``failed`` marks a call
     that raised (its upstream spend, if any, is unknown) and
     ``unparsed`` a completed call whose token usage could not be read.
+
+    ``observe_hook(name)`` counts what a completed reply shows (see
+    ``_observe_reply``) and the trustcall drops of this family. ``writes``
+    records the family's store writes; the engine's store is built on it.
     """
 
     def __init__(
         self,
         gate: GenerationGate | None,
         settle_hook: Callable[[int, int, int, float, bool, bool], None] | None = None,
+        observe_hook: Callable[[str], None] | None = None,
     ) -> None:
         self.gate = gate
         self.settle_hook = settle_hook
+        self.observe_hook = observe_hook
+        self.writes = StoreWriteRecorder()
+        # Text of the last generation that raised, for the round failure
+        # message (the exception object itself is not kept).
+        self.last_failure: str | None = None
 
-    def run(self, messages: Any, call: Callable[[], Any]) -> Any:
+    def run(
+        self,
+        messages: Any,
+        call: Callable[[], Any],
+        *,
+        tool_required: bool = False,
+    ) -> Any:
         gate = self.gate
         if gate is None:
             try:
                 result = call()
-            except BaseException:
+            except BaseException as exc:
+                self.last_failure = _describe_exception(exc)
                 if self.settle_hook is not None:
                     self.settle_hook(0, 0, 0, 0.0, True, False)
                 raise
             (prompt, completion, cached), parsed = _usage_from_chat_result(result)
+            self._observe_reply(result, tool_required)
             if self.settle_hook is not None:
                 self.settle_hook(prompt, completion, cached, 0.0, False, not parsed)
             return result
@@ -589,15 +753,43 @@ class ManagerMeter:
                 result = call()
                 (prompt, completion, cached), parsed = _usage_from_chat_result(result)
                 unparsed = not parsed
+                self._observe_reply(result, tool_required)
                 return result
-            except BaseException:
+            except BaseException as exc:
                 failed = True
+                self.last_failure = _describe_exception(exc)
                 raise
             finally:
                 cost = gate.cost_usd(prompt, completion, cached)
                 gate.guard.record_cost(cost)
                 if self.settle_hook is not None:
                     self.settle_hook(prompt, completion, cached, cost, failed, unparsed)
+
+    def _observe_reply(self, result: Any, tool_required: bool) -> None:
+        """Count what one completed reply shows, per generation.
+
+        ``length_truncations``: finish_reason is ``length`` (cut at the
+        token limit). ``empty_responses``: neither text nor a tool call.
+        ``required_tool_call_missing``: the request demanded a tool call
+        (``tool_required``) and the reply has none. These are counters
+        only; none of them fails the round.
+        """
+
+        observe = self.observe_hook
+        if observe is None:
+            return
+        for generation in getattr(result, "generations", None) or ():
+            message = getattr(generation, "message", None)
+            info = getattr(generation, "generation_info", None) or {}
+            meta = getattr(message, "response_metadata", None) or {}
+            finish = info.get("finish_reason") or meta.get("finish_reason")
+            if finish == "length":
+                observe("length_truncations")
+            tool_calls = getattr(message, "tool_calls", None) or []
+            if not tool_calls and not as_text(getattr(message, "content", "")).strip():
+                observe("empty_responses")
+            if tool_required and not tool_calls:
+                observe("required_tool_call_missing")
 
 
 def _jsonable(messages: Any) -> Any:
@@ -626,9 +818,12 @@ def metered_chat_class(base_cls: type) -> type:
             parent = super()._generate
             if meter is None:
                 return parent(messages, stop=stop, run_manager=run_manager, **kwargs)
+            # The bound tool_choice is read here, before the route rewrites
+            # it for the provider (the route's ledger shows the rewrite).
             return meter.run(
                 messages,
                 lambda: parent(messages, stop=stop, run_manager=run_manager, **kwargs),
+                tool_required=tool_call_required(kwargs.get("tool_choice")),
             )
 
         async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):  # type: ignore[no-untyped-def]
@@ -669,13 +864,24 @@ class LangMemEngine:
         self.store = None
 
 
-def build_engine(chat_model: Any, embeddings: Any, dims: int) -> LangMemEngine:
-    """Wire LangMem exactly as the background quickstart does."""
+def build_engine(
+    chat_model: Any,
+    embeddings: Any,
+    dims: int,
+    recorder: StoreWriteRecorder | None = None,
+) -> LangMemEngine:
+    """Wire LangMem exactly as the background quickstart does.
 
-    from langgraph.store.memory import InMemoryStore
+    The store is the quickstart's InMemoryStore with its failed writes
+    recorded on ``recorder`` (a new one when the caller shares none).
+    """
+
     from langmem import create_memory_store_manager
 
-    store = InMemoryStore(index={"dims": int(dims), "embed": embeddings})
+    recorder = recorder if recorder is not None else StoreWriteRecorder()
+    store = recording_store_class()(
+        index={"dims": int(dims), "embed": embeddings}, recorder=recorder
+    )
     manager = create_memory_store_manager(
         chat_model, namespace=LANGMEM_NAMESPACE, store=store
     )
@@ -689,9 +895,23 @@ def langmem_installed_version() -> str:
         return ""
 
 
+def openai_installed_version() -> str:
+    try:
+        return importlib.metadata.version("openai")
+    except importlib.metadata.PackageNotFoundError:
+        return ""
+
+
 def dependency_versions() -> dict[str, str]:
     out: dict[str, str] = {}
-    for name in ("langmem", "langgraph", "langchain-core", "langchain-openai", "trustcall"):
+    for name in (
+        "langmem",
+        "langgraph",
+        "langchain-core",
+        "langchain-openai",
+        "trustcall",
+        "openai",
+    ):
         try:
             out[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -715,6 +935,12 @@ def production_engine(
             f"langmem arm requires langmem=={LANGMEM_PIN}, found {version}: "
             "pip install '.[langmem]'"
         )
+    openai_version = openai_installed_version()
+    if openai_version != OPENAI_PIN:
+        raise SessionActionError(
+            f"langmem arm requires openai=={OPENAI_PIN}, found "
+            f"{openai_version or 'none'}: pip install '.[langmem]'"
+        )
     from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 
     llm_key = resolve_secret(
@@ -723,6 +949,10 @@ def production_engine(
     emb_key = resolve_secret(
         config.embedder_api_key_env, config.embedder_api_key_token_file, "embedder"
     )
+    # No reasoning option on the chat model: the run's /langmem/ route
+    # sets memory_reasoning_effort on every LLM call, in the upstream's own
+    # request style (one owner, as for the mem0 route). Setting it here as
+    # well would send a second effort that the route then replaces.
     chat_kwargs: dict[str, Any] = {
         "model": config.llm_model,
         "base_url": config.llm_base_url,
@@ -730,14 +960,6 @@ def production_engine(
         "temperature": config.temperature,
         "timeout": config.timeout_s,
     }
-    if config.reasoning_effort:
-        # Same request style as the benchmark's own provider client.
-        if reasoning_style(config.llm_base_url) == "nested_openrouter":
-            chat_kwargs["extra_body"] = {
-                "reasoning": {"effort": config.reasoning_effort}
-            }
-        else:
-            chat_kwargs["reasoning_effort"] = config.reasoning_effort
     chat_model = metered_chat_class(ChatOpenAI)(**chat_kwargs)
     chat_model._memroi_meter = meter
     # check_embedding_ctx_length=False: send text, not tiktoken ids, to a
@@ -755,7 +977,9 @@ def production_engine(
             "langmem config: embedder returned "
             f"{len(probe)} dims, config says {config.embedder_dimensions}"
         )
-    return build_engine(chat_model, embeddings, config.embedder_dimensions)
+    return build_engine(
+        chat_model, embeddings, config.embedder_dimensions, recorder=meter.writes
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -797,6 +1021,16 @@ class _Counters:
     llm_cached_tokens: int = 0
     llm_cost_usd: float = 0.0
     failed_generations: int = 0
+    # Generations that raised. Same event as failed_generations under the
+    # name the round rule uses: such a round fails even when trustcall
+    # absorbed the error and the manager returned normally.
+    llm_call_failures: int = 0
+    store_put_failures: int = 0
+    empty_extractions: int = 0
+    length_truncations: int = 0
+    empty_responses: int = 0
+    required_tool_call_missing: int = 0
+    trustcall_validation_drops: int = 0
     unparsed_generations: int = 0
     metering_complete: bool = False
     search_calls: int = 0
@@ -815,6 +1049,16 @@ class _Counters:
     search_duration_ms_last: float = 0.0
     cap_exceeded: bool = False
 
+
+# Counters that a completed reply or a trustcall drop can increment.
+_OBSERVED_COUNTERS = frozenset(
+    {
+        "length_truncations",
+        "empty_responses",
+        "required_tool_call_missing",
+        "trustcall_validation_drops",
+    }
+)
 
 EngineFactory = Callable[[ResolvedLangMemConfig, ManagerMeter], Any]
 
@@ -848,11 +1092,14 @@ class LangMemBackend:
         self._error: BaseException | None = None
         self._engine: Any = None
         self._sleep = sleep
-        self._meter = ManagerMeter(generation_gate, settle_hook=self._settle)
+        self._meter = ManagerMeter(
+            generation_gate, settle_hook=self._settle, observe_hook=self._observe
+        )
 
     # -- lifecycle -------------------------------------------------------------
 
     def prepare(self) -> None:
+        install_trustcall_observer()
         if self._engine is None:
             self._engine = self._engine_factory(self.config, self._meter)
 
@@ -884,6 +1131,7 @@ class LangMemBackend:
             s.llm_cost_usd += float(cost)
             if failed:
                 s.failed_generations += 1
+                s.llm_call_failures += 1
             if unparsed:
                 s.unparsed_generations += 1
             # Metering is complete only when every generation so far
@@ -893,6 +1141,12 @@ class LangMemBackend:
             s.metering_complete = (
                 s.failed_generations == 0 and s.unparsed_generations == 0
             )
+
+    def _observe(self, name: str) -> None:
+        if name not in _OBSERVED_COUNTERS:
+            raise KeyError(f"unknown langmem counter {name!r}")
+        with self._stats_lock:
+            setattr(self._stats, name, getattr(self._stats, name) + 1)
 
     # -- ingest ----------------------------------------------------------------
 
@@ -954,8 +1208,10 @@ class LangMemBackend:
         attempts = 0
         while True:
             started = time.perf_counter()
+            llm_before, writes_before = self._round_marks()
+            token = _ACTIVE_METER.set(self._meter)
             try:
-                self._engine.process_turn(messages)
+                result = self._engine.process_turn(messages)
             except Exception as exc:
                 self._record_duration("manager", started)
                 if attempts < self.config.manager_max_retries and _is_transient(exc):
@@ -969,8 +1225,53 @@ class LangMemBackend:
                     f"langmem manager failed for family {self.scenario_id} "
                     f"record {round_id}: {type(exc).__name__}: {exc}"
                 ) from exc
+            finally:
+                _ACTIVE_METER.reset(token)
             self._record_duration("manager", started)
+            self._close_round(result, llm_before, writes_before, round_id)
             return
+
+    def _round_marks(self) -> tuple[int, int]:
+        with self._stats_lock:
+            return self._stats.llm_call_failures, self._meter.writes.failed_count()
+
+    def _close_round(
+        self, result: Any, llm_before: int, writes_before: int, round_id: str
+    ) -> None:
+        """Judge one finished round; a failure poisons the family.
+
+        First the round's store writes must have settled: LangMem joins its
+        own writes before ``invoke`` returns, so the wait only bounds a
+        write that did not. Then a round with a failed LLM call (even one
+        trustcall absorbed and then retried past) or a failed store write
+        raises. An empty extraction (the manager returned no memory write)
+        is counted, not failed.
+        """
+
+        writes = self._meter.writes
+        if not writes.wait_idle(self.config.timeout_s):
+            error = MemoryBackendError(
+                f"langmem store writes did not settle within "
+                f"{self.config.timeout_s:g}s for family {self.scenario_id} "
+                f"record {round_id}"
+            )
+            self._error = error
+            raise error
+        with self._stats_lock:
+            llm_failed = self._stats.llm_call_failures - llm_before
+            writes_failed = writes.failed_count() - writes_before
+            self._stats.store_put_failures += writes_failed
+            if isinstance(result, list) and not result:
+                self._stats.empty_extractions += 1
+        if llm_failed or writes_failed:
+            detail = self._meter.last_failure or writes.last_error or "no detail"
+            error = MemoryBackendError(
+                f"langmem round failed for family {self.scenario_id} "
+                f"record {round_id}: {llm_failed} LLM call(s) failed, "
+                f"{writes_failed} store write(s) failed (last: {detail})"
+            )
+            self._error = error
+            raise error
 
     def _record_duration(self, kind: str, started: float) -> None:
         duration = (time.perf_counter() - started) * 1000.0
@@ -1046,6 +1347,13 @@ class LangMemBackend:
                 "extraction_cached_tokens": s.llm_cached_tokens,
                 "extraction_cost_usd": s.llm_cost_usd,
                 "failed_generations": s.failed_generations,
+                "llm_call_failures": s.llm_call_failures,
+                "store_put_failures": s.store_put_failures,
+                "empty_extractions": s.empty_extractions,
+                "length_truncations": s.length_truncations,
+                "empty_responses": s.empty_responses,
+                "required_tool_call_missing": s.required_tool_call_missing,
+                "trustcall_validation_drops": s.trustcall_validation_drops,
                 "unparsed_generations": s.unparsed_generations,
                 "metering_complete": bool(s.metering_complete),
                 "search_calls": s.search_calls,

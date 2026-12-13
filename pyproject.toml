@@ -14,7 +14,9 @@ dependencies = []
 mem0 = ["mem0ai==2.2.1"]
 memobase = ["memobase==0.0.27"]
 # orjson: imported by langmem 0.0.30 but not declared in its metadata.
-langmem = ["langmem==0.0.30", "orjson"]
+# openai: the SDK under langchain_openai's ChatOpenAI/OpenAIEmbeddings, pinned
+# as measured; production_engine refuses any other version at start.
+langmem = ["langmem==0.0.30", "orjson", "openai==2.6.1"]
 # graphiti-core as pinned by the Graphiti MCP server 1.1.5 uv.lock, plus
 # the server modules' own imports (its config/schema.py, factories).
 graphiti = [

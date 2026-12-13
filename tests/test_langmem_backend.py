@@ -13,11 +13,13 @@ Three layers, none of which touch the network:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -67,8 +69,6 @@ def valid_raw() -> dict:
 
 
 def resolved(**overrides: Any) -> lmb.ResolvedLangMemConfig:
-    import dataclasses
-
     cfg = lmb.validate_langmem_config(
         valid_raw(), run_base_url="https://api.example/v1"
     )
@@ -563,9 +563,10 @@ def test_real_langmem_manager_stores_and_search_reads_back():
     model = chat_cls(prompts=[])
 
     def factory(_cfg, meter):
-        # Same wiring as production_engine: the backend's meter on the model.
+        # Same wiring as production_engine: the backend's meter on the model
+        # and the store recording on the meter's write recorder.
         model._memroi_meter = meter
-        return lmb.build_engine(model, FakeEmbeddings(), 8)
+        return lmb.build_engine(model, FakeEmbeddings(), 8, recorder=meter.writes)
 
     backend = lmb.LangMemBackend(
         resolved(),
@@ -803,3 +804,299 @@ def test_scenario_config_loads_the_langmem_template():
     assert config["langmem"]["search_limit"] == lmb.LANGMEM_SEARCH_LIMIT
     assert config["langmem"]["timestamps_passed"] is False
     assert len(config["langmem_file_sha256"]) == 64
+
+
+# ---------------------------------------------------------------------------
+# counters and round judgement (scripted manager, no network)
+# ---------------------------------------------------------------------------
+
+ROUND_2 = [
+    {"role": "user", "content": "the database name is atlas"},
+    {"role": "assistant", "content": "Noted: database atlas."},
+]
+
+
+def _reply(*, finish=None, tool_calls=(), text="", usage=(120, 12)):
+    """A chat result shaped like the one ChatOpenAI returns to the meter."""
+
+    message = SimpleNamespace(
+        content=text,
+        tool_calls=list(tool_calls),
+        response_metadata={},
+        usage_metadata={
+            "input_tokens": usage[0],
+            "output_tokens": usage[1],
+            "input_token_details": {"cache_read": 0},
+        },
+    )
+    info = {"finish_reason": finish} if finish else {}
+    generation = SimpleNamespace(message=message, generation_info=info)
+    return SimpleNamespace(generations=[generation], llm_output=None)
+
+
+def _manager_absorbing_errors(call, **overrides: Any) -> lmb.LangMemBackend:
+    """Manager whose generation may fail; the extractor swallows the error and
+    returns an empty extraction normally, as trustcall does after retries."""
+
+    def factory(_cfg, meter):
+        engine = FakeEngine()
+
+        def process(messages):
+            try:
+                meter.run(messages, call)
+            except Exception:
+                pass
+            engine.turns.append(messages)
+            return []
+
+        engine.process_turn = process
+        return engine
+
+    return lmb.LangMemBackend(
+        resolved(**overrides),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        generation_gate=_gate(),
+        sleep=lambda _s: None,
+    )
+
+
+def test_tool_call_required_maps_only_the_forced_choices():
+    assert lmb.tool_call_required("required") is True
+    assert lmb.tool_call_required("any") is True
+    named = {"type": "function", "function": {"name": "PatchDoc"}}
+    assert lmb.tool_call_required(named) is True
+    assert lmb.tool_call_required("auto") is False
+    assert lmb.tool_call_required("none") is False
+    assert lmb.tool_call_required(None) is False
+
+
+@pytest.mark.parametrize("gated", [False, True])
+def test_meter_counts_truncated_empty_and_missing_tool_replies_without_failing(gated):
+    seen: list[str] = []
+    meter = lmb.ManagerMeter(_gate() if gated else None, observe_hook=seen.append)
+    meter.run(["a"], lambda: _reply(finish="length", text="cut mid"))
+    assert seen == ["length_truncations"]
+    seen.clear()
+    meter.run(["b"], lambda: _reply(text=""))
+    assert seen == ["empty_responses"]
+    seen.clear()
+    meter.run(["c"], lambda: _reply(text="I would rather not"), tool_required=True)
+    assert seen == ["required_tool_call_missing"]
+    seen.clear()
+    call = {"name": "Memory", "args": {"content": "port is 8080"}, "id": "m1"}
+    meter.run(
+        ["d"],
+        lambda: _reply(tool_calls=[call], finish="tool_calls"),
+        tool_required=True,
+    )
+    assert seen == []
+    assert meter.writes.failed_count() == 0
+
+
+def test_observed_counters_start_at_zero_and_refuse_unknown_names():
+    backend = make_backend()
+    stats = backend.stats()
+    for key in (
+        "llm_call_failures",
+        "store_put_failures",
+        "empty_extractions",
+        "length_truncations",
+        "empty_responses",
+        "required_tool_call_missing",
+        "trustcall_validation_drops",
+    ):
+        assert stats[key] == 0
+    backend._observe("length_truncations")
+    assert backend.stats()["length_truncations"] == 1
+    with pytest.raises(KeyError):
+        backend._observe("manager_retries")
+
+
+def test_llm_failure_absorbed_by_the_manager_still_fails_the_round():
+    def refused():
+        raise RuntimeError("Error code: 400 - tool_choice is not supported")
+
+    backend = _manager_absorbing_errors(refused)
+    with pytest.raises(MemoryBackendError, match="1 LLM call"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["llm_call_failures"] == 1
+    assert stats["failed_generations"] == 1
+    assert stats["extraction_cost_usd"] == 0.0
+    assert stats["error"].startswith("MemoryBackendError: langmem round failed")
+    assert "tool_choice is not supported" in stats["error"]
+
+
+def test_empty_extraction_is_counted_and_does_not_fail_the_round():
+    backend = _manager_absorbing_errors(lambda: _reply(text=""))
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["error"] is None
+    assert stats["empty_extractions"] == 1
+    assert stats["empty_responses"] == 1
+    assert stats["llm_call_failures"] == 0
+    assert stats["metering_complete"] is True
+
+
+def test_store_write_failure_the_manager_swallows_still_fails_the_round():
+    def factory(_cfg, meter):
+        engine = FakeEngine()
+
+        def process(messages):
+            try:
+                with meter.writes.write():
+                    raise OSError("store put: disk full")
+            except OSError:
+                pass  # LangMem never reads the futures of its own writes
+            engine.turns.append(messages)
+            return [{"kind": "Memory"}]
+
+        engine.process_turn = process
+        return engine
+
+    backend = lmb.LangMemBackend(
+        resolved(),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        sleep=lambda _s: None,
+    )
+    with pytest.raises(MemoryBackendError, match="1 store write"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["store_put_failures"] == 1
+    assert stats["llm_call_failures"] == 0
+    assert "OSError: store put: disk full" in stats["error"]
+
+
+def test_store_writes_that_do_not_settle_fail_the_round():
+    held: list = []
+
+    def factory(_cfg, meter):
+        engine = FakeEngine()
+
+        def process(messages):
+            write = meter.writes.write()
+            write.__enter__()  # a write still in flight when the manager returns
+            held.append(write)
+            return []
+
+        engine.process_turn = process
+        return engine
+
+    backend = lmb.LangMemBackend(
+        resolved(timeout_s=0.05),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        sleep=lambda _s: None,
+    )
+    try:
+        with pytest.raises(MemoryBackendError, match="did not settle"):
+            backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    finally:
+        for write in held:
+            write.__exit__(None, None, None)
+    assert backend.stats()["store_put_failures"] == 0
+
+
+def test_recording_store_counts_failed_puts_and_leaves_searches_unrecorded():
+    pytest.importorskip("langgraph.store.memory")
+    embeddings_base = pytest.importorskip("langchain_core.embeddings").Embeddings
+
+    class FlakyEmbeddings(embeddings_base):
+        fail_documents = False
+        fail_queries = False
+
+        def embed_documents(self, texts):
+            if self.fail_documents:
+                raise RuntimeError("embedder 500 on documents")
+            return [[0.5] * 8 for _ in texts]
+
+        def embed_query(self, text):
+            if self.fail_queries:
+                raise RuntimeError("embedder 500 on query")
+            return [0.5] * 8
+
+    embeddings = FlakyEmbeddings()
+    recorder = lmb.StoreWriteRecorder()
+    store = lmb.recording_store_class()(
+        index={"dims": 8, "embed": embeddings}, recorder=recorder
+    )
+    embeddings.fail_documents = True
+    with pytest.raises(RuntimeError, match="documents"):
+        store.put(("memories",), "k1", {"content": "port is 8080"})
+    assert recorder.failed_count() == 1
+    assert recorder.last_error == "RuntimeError: embedder 500 on documents"
+    embeddings.fail_documents = False
+    store.put(("memories",), "k2", {"content": "database is atlas"})
+    assert recorder.started == 2
+    assert recorder.failed_count() == 1
+    embeddings.fail_queries = True
+    with pytest.raises(RuntimeError, match="query"):
+        store.search(("memories",), query="which port")
+    # A failed search is not a lost write: it raises to its caller.
+    assert recorder.failed_count() == 1
+    assert recorder.started == 2
+
+
+def test_trustcall_drops_count_only_inside_the_family_that_produced_them():
+    import logging
+
+    seen: list[str] = []
+    meter = lmb.ManagerMeter(None, observe_hook=seen.append)
+    lmb.install_trustcall_observer()
+    lmb.install_trustcall_observer()  # idempotent: one handler per process
+    logger = logging.getLogger("extraction")
+    token = lmb._ACTIVE_METER.set(meter)
+    try:
+        logger.error("ValidationError: content must be a string")
+        logger.info("quiet detail, not a drop")
+    finally:
+        lmb._ACTIVE_METER.reset(token)
+    logger.error("drop outside any family is not attributed")
+    assert seen == ["trustcall_validation_drops"]
+    observers = [
+        h for h in logger.handlers if isinstance(h, lmb._TrustcallDropObserver)
+    ]
+    assert len(observers) == 1
+
+
+def test_production_engine_refuses_a_wrong_openai_pin(monkeypatch):
+    monkeypatch.setattr(lmb, "langmem_installed_version", lambda: lmb.LANGMEM_PIN)
+    monkeypatch.setattr(lmb, "openai_installed_version", lambda: "")
+    with pytest.raises(sab.SessionActionError, match=r"openai==2\.6\.1, found none"):
+        lmb.production_engine(resolved(), lmb.ManagerMeter(None))
+    monkeypatch.setattr(lmb, "openai_installed_version", lambda: "2.7.0")
+    with pytest.raises(sab.SessionActionError, match=r"openai==2\.6\.1, found 2\.7\.0"):
+        lmb.production_engine(resolved(), lmb.ManagerMeter(None))
+
+
+def test_dependency_versions_records_the_openai_pin():
+    assert lmb.dependency_versions()["openai"] == lmb.openai_installed_version()
+
+
+def test_langmem_extra_declares_the_pins_the_arm_checks():
+    import tomllib
+
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    extra = data["project"]["optional-dependencies"]["langmem"]
+    assert f"langmem=={lmb.LANGMEM_PIN}" in extra
+    assert f"openai=={lmb.OPENAI_PIN}" in extra
+
+
+def test_module_docs_link_the_quickstart_that_exists():
+    assert "https://langchain-ai.github.io/langmem/background_quickstart" in lmb.__doc__
+    assert "docs/background_quickstart.md" not in lmb.__doc__
+
+
+def test_offline_run_never_builds_the_langmem_route(tmp_path, monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("offline runs have no gateway route")
+
+    monkeypatch.setattr(runner, "_make_langmem_route_proxy", refuse)
+    config = _langmem_runner_config(tmp_path, lambda _c, _m: FakeEngine())
+    runner.run(config)
+    assert not (tmp_path / config["name"] / "langmem_proxy").exists()

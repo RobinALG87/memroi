@@ -13,6 +13,7 @@ and limiter identity at every consumer site.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import sys
 import threading
@@ -29,11 +30,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from harness import graphiti_backend as gb  # noqa: E402
+from harness import langmem_backend as lgb  # noqa: E402
 from harness import ledgermind_backend as lmb  # noqa: E402
 from harness import mem0_oss_backend as mob  # noqa: E402
 from harness import reme_backend as rb  # noqa: E402
+from harness.mem0_oss_backend import MemoryBackendError  # noqa: E402
 from harness.metering_proxy import GatewayProxy  # noqa: E402
 from harness.reme_server import REME_PROXY_REQUEST_TIMEOUT_S, RemeShardServer  # noqa: E402
+from harness.session_action_baselines import SessionActionError  # noqa: E402
 from harness.session_action_judge import make_live_semantic_judge  # noqa: E402
 from harness.session_action_providers import (  # noqa: E402
     BudgetGuard,
@@ -670,3 +674,479 @@ def test_ledgermind_release_block_is_strict():
         lmb.validate_ledgermind_config(
             raw, run_base_url=ORIGINAL_UPSTREAM, run_model="m", run_language="en"
         )
+
+
+# ---------------------------------------------------------------------------
+# LangMem route (/langmem/): both clients, normalization, shared-quota retries
+# ---------------------------------------------------------------------------
+
+LANGMEM_LLM_KEY = "langmem-llm-key-for-test-only"
+LANGMEM_EMB_KEY = "langmem-embedding-key-for-test-only"
+LANGMEM_LLM_ENV = "TEST_EGRESS_LANGMEM_LLM_KEY"
+LANGMEM_EMB_ENV = "TEST_EGRESS_LANGMEM_EMB_KEY"
+
+
+class ScriptedUpstream(BaseHTTPRequestHandler):
+    """Chat upstream answering the scripted statuses, then 200 forever."""
+
+    statuses: list[int] = []
+    seen_auth: list[str] = []
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)
+        type(self).seen_auth.append(self.headers.get("Authorization") or "")
+        status = type(self).statuses.pop(0) if type(self).statuses else 200
+        if status == 200:
+            body = json.dumps(
+                {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                 "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+            ).encode()
+        else:
+            body = b'{"error":{"message":"busy"}}'
+        self.send_response(status)
+        if status == 429:
+            self.send_header("Retry-After", "0")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture()
+def scripted_upstream():
+    ScriptedUpstream.statuses = []
+    ScriptedUpstream.seen_auth = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ScriptedUpstream)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def _resolved_langmem(llm_base: str, embedder_base: str):
+    return lgb.validate_langmem_config(
+        {
+            "schema_version": 1,
+            "llm": {
+                "model": "muse-ember-1.1",
+                "base_url": None,
+                "api_key_env": LANGMEM_LLM_ENV,
+                "api_key_token_file": None,
+            },
+            "embedder": {
+                "base_url": embedder_base,
+                "model": "nemotron-3-embed-1b-bf16",
+                "dimensions": 8,
+                "api_key_env": LANGMEM_EMB_ENV,
+                "api_key_token_file": None,
+            },
+            "limits": {
+                "max_manager_calls_per_family": 240,
+                "max_manager_calls_per_run": 2000,
+                "timeout_s": 300,
+                "manager_max_retries": 0,
+                "search_max_retries": 2,
+            },
+        },
+        run_base_url=llm_base,
+    )
+
+
+def _langmem_run_config(tmp_path, cfg) -> dict:
+    return {
+        "_langmem_config": cfg,
+        "memory_reasoning_effort": "minimal",
+        "out_dir": str(tmp_path),
+        "name": "egress-test",
+        "input_rate_usd_per_million": 0.07,
+        "cached_input_rate_usd_per_million": 0.002,
+        "output_rate_usd_per_million": 0.35,
+    }
+
+
+def _post_json(url: str, key: str, body: dict):
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read() or b"{}")
+
+
+_CHAT_BODY = {
+    "model": "muse-ember-1.1",
+    "messages": [{"role": "user", "content": "hi"}],
+    "tools": [{"type": "function", "function": {"name": "Memory", "parameters": {}}}],
+    "tool_choice": "required",
+}
+_EMBED_BODY = {
+    "model": "nemotron-3-embed-1b-bf16",
+    "input": ["port is 8080"],
+    "encoding_format": "base64",
+}
+
+
+def test_apply_routing_points_both_langmem_clients_at_its_route():
+    cfg = _resolved_langmem(ORIGINAL_UPSTREAM, "http://127.0.0.1:8766/v1")
+    config: dict = {"base_url": ORIGINAL_UPSTREAM, "_langmem_config": cfg}
+
+    class _FakeGateway:
+        routes = {"runner": object(), "langmem": object()}
+
+        @staticmethod
+        def host_route_url(name: str) -> str:
+            return f"http://127.0.0.1:41002/{name}/v1"
+
+    runner._apply_provider_egress_routing(config, _FakeGateway(), False)  # type: ignore[arg-type]
+    routed = config["_langmem_config"]
+    assert routed.llm_base_url == "http://127.0.0.1:41002/langmem/v1"
+    assert routed.embedder_base_url == "http://127.0.0.1:41002/langmem/v1"
+    # Only the URLs moved: the model and the rest of the frozen config stay.
+    assert routed.llm_model == cfg.llm_model
+    assert routed.embedder_model == cfg.embedder_model
+    assert config["base_url"] == "http://127.0.0.1:41002/runner/v1"
+
+
+def test_apply_routing_langmem_falls_back_without_its_route():
+    cfg = _resolved_langmem(ORIGINAL_UPSTREAM, "http://127.0.0.1:8766/v1")
+    config: dict = {"base_url": ORIGINAL_UPSTREAM, "_langmem_config": cfg}
+
+    class _FakeGateway:
+        routes = {"runner": object()}
+
+        @staticmethod
+        def host_route_url(name: str) -> str:
+            return f"http://127.0.0.1:41001/{name}/v1"
+
+    runner._apply_provider_egress_routing(config, _FakeGateway(), False)  # type: ignore[arg-type]
+    # Unregistered: the LLM falls back to /runner/ as before, and the
+    # embedder stays on its own endpoint (the runner route has no embeddings).
+    assert config["_langmem_config"].llm_base_url == "http://127.0.0.1:41001/runner/v1"
+    assert config["_langmem_config"].embedder_base_url == "http://127.0.0.1:8766/v1"
+
+
+def test_langmem_route_accepts_each_client_key_and_normalizes_upstream_bodies(
+    tmp_path, upstream, monkeypatch
+):
+    monkeypatch.setenv(LANGMEM_LLM_ENV, LANGMEM_LLM_KEY)
+    monkeypatch.setenv(LANGMEM_EMB_ENV, LANGMEM_EMB_KEY)
+    base = f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+    bucket = ProviderQuotaLimiter(rpm=150, tpm=3_000_000)
+    # Both upstreams are the local fake: no test here may reach a provider.
+    cfg = _resolved_langmem(base, base)
+    config = _langmem_run_config(tmp_path, cfg)
+    proxy = runner._make_langmem_route_proxy(config, bucket)
+    gateway = GatewayProxy({"langmem": proxy})
+    gateway.start()
+    try:
+        assert proxy.limiter is bucket and proxy.route_name == "langmem"
+        chat = f"{gateway.host_route_url('langmem')}/chat/completions"
+        embed = f"{gateway.host_route_url('langmem')}/embeddings"
+        assert _post_json(chat, LANGMEM_LLM_KEY, _CHAT_BODY)[0] == 200
+        assert _post_json(embed, LANGMEM_EMB_KEY, _EMBED_BODY)[0] == 200
+        assert _post_json(embed, "stranger-key", _EMBED_BODY)[0] == 401
+        # The upstream sees each leg's own key and the normalized bodies.
+        assert FakeUpstream.seen_auth == [
+            f"Bearer {LANGMEM_LLM_KEY}",
+            f"Bearer {LANGMEM_EMB_KEY}",
+        ]
+        chat_seen, embed_seen = FakeUpstream.seen_bodies
+        assert chat_seen["tool_choice"] == "auto"
+        assert chat_seen["reasoning_effort"] == "minimal"
+        assert embed_seen["encoding_format"] == "float"
+        snap = proxy.snapshot()
+        assert snap["llm_calls"] == 1 and snap["embedding_calls"] == 1
+        ledger = [
+            json.loads(line)
+            for line in (tmp_path / "egress-test" / "langmem_proxy" / "ledger.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert any(
+            row.get("tool_choice_rewritten")
+            and row.get("tool_choice_original") == "required"
+            for row in ledger
+        )
+        assert any(row.get("encoding_format_rewritten") for row in ledger)
+    finally:
+        gateway.stop()
+
+
+def test_langmem_route_retries_shared_quota_answers_without_counting_them_as_failures(
+    tmp_path, scripted_upstream, monkeypatch
+):
+    monkeypatch.setenv(LANGMEM_LLM_ENV, LANGMEM_LLM_KEY)
+    monkeypatch.setenv(LANGMEM_EMB_ENV, LANGMEM_EMB_KEY)
+    ScriptedUpstream.statuses = [429, 503]
+    base = f"http://127.0.0.1:{scripted_upstream.server_address[1]}/v1"
+    cfg = _resolved_langmem(base, "http://127.0.0.1:8766/v1")
+    config = _langmem_run_config(tmp_path, cfg)
+    proxy = runner._make_langmem_route_proxy(config, None)
+    proxy._sleep = lambda _seconds: None  # the overload pause is not under test
+    gateway = GatewayProxy({"langmem": proxy})
+    gateway.start()
+    try:
+        url = f"{gateway.host_route_url('langmem')}/chat/completions"
+        status, _body = _post_json(url, LANGMEM_LLM_KEY, _CHAT_BODY)
+        assert status == 200
+        assert len(ScriptedUpstream.seen_auth) == 3
+        snap = proxy.snapshot()
+        assert snap["llm_rate_limited_retries"] == 1
+        assert snap["upstream_overload_retries"] == 1
+        assert snap["llm_upstream_failures"] == 0
+        assert snap["llm_calls"] == 1
+    finally:
+        gateway.stop()
+
+
+def test_langmem_route_refuses_an_unresolvable_embedder_key(tmp_path, monkeypatch):
+    monkeypatch.setenv(LANGMEM_LLM_ENV, LANGMEM_LLM_KEY)
+    monkeypatch.delenv(LANGMEM_EMB_ENV, raising=False)
+    cfg = _resolved_langmem("http://127.0.0.1:9/v1", "http://127.0.0.1:8766/v1")
+    with pytest.raises(SessionActionError, match="langmem keys"):
+        runner._make_langmem_route_proxy(_langmem_run_config(tmp_path, cfg), None)
+
+
+# ---------------------------------------------------------------------------
+# LangMem end to end through /langmem/: real manager and ChatOpenAI, local upstream
+# ---------------------------------------------------------------------------
+
+
+def _vector(text: str) -> list[float]:
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return [byte / 255 for byte in digest[:8]]
+
+
+class LangMemProvider(BaseHTTPRequestHandler):
+    """Local OpenAI-compatible upstream behind the /langmem/ route.
+
+    It mirrors the measured provider limits: chat accepts only tool_choice
+    auto and embeddings accept only float. The first chat reply writes one
+    memory through the Memory tool; later replies carry neither text nor a
+    tool call. ``chat_statuses`` answers the next chat requests with those
+    statuses instead (a non-200 answer carries no reply).
+    """
+
+    chat_bodies: list = []
+    embed_bodies: list = []
+    chat_statuses: list = []
+    chat_replies = 0
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if self.path.endswith("/chat/completions"):
+            status, payload = type(self)._chat(body)
+        elif self.path.endswith("/embeddings"):
+            status, payload = type(self)._embed(body)
+        else:
+            status, payload = 404, {"error": {"message": "unknown path"}}
+        raw = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    @classmethod
+    def _chat(cls, body: dict) -> tuple[int, dict]:
+        cls.chat_bodies.append(body)
+        if body.get("tool_choice") not in (None, "auto"):
+            return 400, {"error": {"message": "tool_choice: only auto is supported"}}
+        if cls.chat_statuses:
+            status = cls.chat_statuses.pop(0)
+            if status != 200:
+                return status, {"error": {"message": "scripted refusal"}}
+        cls.chat_replies += 1
+        if cls.chat_replies == 1:
+            call = {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                    "name": "Memory",
+                    "arguments": json.dumps({"content": "port is 8080"}),
+                },
+            }
+            message = {"role": "assistant", "content": None, "tool_calls": [call]}
+            finish = "tool_calls"
+        else:
+            message = {"role": "assistant", "content": ""}
+            finish = "stop"
+        return 200, {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": body.get("model"),
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 12,
+                "total_tokens": 132,
+            },
+        }
+
+    @classmethod
+    def _embed(cls, body: dict) -> tuple[int, dict]:
+        cls.embed_bodies.append(body)
+        if body.get("encoding_format") not in (None, "float"):
+            return 400, {"error": {"message": "encoding_format: float only"}}
+        texts = body["input"] if isinstance(body["input"], list) else [body["input"]]
+        data = [
+            {"object": "embedding", "index": i, "embedding": _vector(str(text))}
+            for i, text in enumerate(texts)
+        ]
+        return 200, {
+            "object": "list",
+            "data": data,
+            "model": body.get("model"),
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        }
+
+
+@pytest.fixture()
+def langmem_provider():
+    LangMemProvider.chat_bodies = []
+    LangMemProvider.embed_bodies = []
+    LangMemProvider.chat_statuses = []
+    LangMemProvider.chat_replies = 0
+    server = ThreadingHTTPServer(("127.0.0.1", 0), LangMemProvider)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+_E2E_ROUND_1 = [
+    {"role": "user", "content": "set the port to 8080", "timestamp": 1_700_000_000},
+    {"role": "assistant", "content": "Port set to 8080."},
+]
+_E2E_ROUND_2 = [
+    {"role": "user", "content": "the database name is atlas"},
+    {"role": "assistant", "content": "Noted: database atlas."},
+]
+
+
+def _routed_langmem(tmp_path, server, monkeypatch):
+    """The arm as production wires it: the config routed by
+    _apply_provider_egress_routing onto a live gateway, default engine."""
+
+    monkeypatch.setenv(LANGMEM_LLM_ENV, LANGMEM_LLM_KEY)
+    monkeypatch.setenv(LANGMEM_EMB_ENV, LANGMEM_EMB_KEY)
+    base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    config = _langmem_run_config(tmp_path, _resolved_langmem(base, base))
+    gateway = GatewayProxy({"langmem": runner._make_langmem_route_proxy(config, None)})
+    gateway.start()
+    runner._apply_provider_egress_routing(config, gateway, False)
+    backend = lgb.LangMemBackend(
+        config["_langmem_config"],
+        scenario_id="S1",
+        budget_tokens=4096,
+        sleep=lambda _s: None,
+    )
+    return backend, gateway
+
+
+def test_langmem_through_its_route_stores_reads_back_and_counts_the_silent_reply(
+    tmp_path, langmem_provider, monkeypatch
+):
+    pytest.importorskip("langmem")
+    backend, gateway = _routed_langmem(tmp_path, langmem_provider, monkeypatch)
+    try:
+        backend.ingest_rounds(
+            [
+                {"round_id": "r1", "messages": _E2E_ROUND_1},
+                {"round_id": "r2", "messages": _E2E_ROUND_2},
+            ]
+        )
+        stats = backend.stats()
+        assert stats["error"] is None
+        assert stats["llm_call_failures"] == 0
+        assert stats["store_put_failures"] == 0
+        assert stats["metering_complete"] is True
+        # A forced tool call was bound on the later turns; the provider takes
+        # only auto, so the route sent auto, and the silent reply is counted
+        # as a demanded tool call that did not come (not as a failure).
+        sent = [body.get("tool_choice") for body in LangMemProvider.chat_bodies]
+        assert "auto" in sent
+        assert stats["required_tool_call_missing"] >= 1
+        assert stats["empty_responses"] >= 1
+        assert LangMemProvider.embed_bodies
+        assert all(
+            body.get("encoding_format") == "float"
+            for body in LangMemProvider.embed_bodies
+        )
+        assert backend.recall("which port?").chunks == ["port is 8080"]
+        ledger = [
+            json.loads(line)
+            for line in (tmp_path / "egress-test" / "langmem_proxy" / "ledger.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert any(row.get("tool_choice_rewritten") for row in ledger)
+        assert any(row.get("encoding_format_rewritten") for row in ledger)
+    finally:
+        gateway.stop()
+
+
+def test_llm_refusal_through_the_route_fails_the_round(
+    tmp_path, langmem_provider, monkeypatch
+):
+    pytest.importorskip("langmem")
+    # The first chat request is answered; a later one is refused with 400,
+    # which the route does not retry. The manager may absorb the refusal.
+    LangMemProvider.chat_statuses = [200, 400]
+    backend, gateway = _routed_langmem(tmp_path, langmem_provider, monkeypatch)
+    try:
+        with pytest.raises(MemoryBackendError):
+            backend.ingest_rounds(
+                [
+                    {"round_id": "r1", "messages": _E2E_ROUND_1},
+                    {"round_id": "r2", "messages": _E2E_ROUND_2},
+                ]
+            )
+        stats = backend.stats()
+        assert stats["llm_call_failures"] >= 1
+        assert stats["error"] is not None
+    finally:
+        gateway.stop()
+
+
+def test_live_run_registers_the_langmem_route_and_points_both_clients_at_it(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MODEL_API_KEY", LANGMEM_LLM_KEY)
+    monkeypatch.setenv("LEDGERMIND_INFERENCE_TOKEN", LANGMEM_EMB_KEY)
+    config = runner.load_config(ROOT / "configs" / "scenarios" / "all-langmem.json")
+    config["out_dir"] = str(tmp_path)
+    shipped = config["_langmem_config"]
+    seen: dict = {}
+
+    def capture_arm(run_config, arm, *_args, gateway=None, **_kwargs):
+        seen["routes"] = sorted(gateway.routes)
+        seen["host"] = gateway.host_route_url("langmem")
+        seen["langmem"] = run_config["_langmem_config"]
+        return {"arm": arm, "status": "captured"}
+
+    # No network: the keys are placeholders, the arm is captured, not run.
+    monkeypatch.setattr(runner, "ensure_api_key", lambda _config: None)
+    monkeypatch.setattr(runner, "run_arm", capture_arm)
+    result = runner.run(config)
+    assert result["mode"] == "live"
+    assert seen["routes"] == ["langmem", "runner"]
+    assert seen["langmem"].llm_base_url == seen["host"]
+    assert seen["langmem"].embedder_base_url == seen["host"]
+    assert shipped.llm_base_url != seen["host"]

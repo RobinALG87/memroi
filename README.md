@@ -122,12 +122,23 @@ External memory systems (live only; each has a sidecar template in
   (`pip install '.[graphiti]'`, `configs/graphiti.json`,
   [docs/GRAPHITI.md](docs/GRAPHITI.md)).
 - `langmem` — LangChain LangMem in-process (`pip install '.[langmem]'`,
-  pinned `langmem==0.0.30`): the background memory manager
+  pinned `langmem==0.0.30` and `openai==2.6.1`): the background memory manager
   (`create_memory_store_manager`, background-quickstart wiring: fixed
   `("memories",)` namespace, every other factory argument at its shipped
   default) reads each finished turn into an indexed `InMemoryStore`, and
   the probe injects the `store.search` hits (shipped default limit 10;
-  the scenario `top_k=8` is not applied) (`configs/langmem.json`).
+  the scenario `top_k=8` is not applied) (`configs/langmem.json`). Its LLM
+  and embedding calls go through their own `/langmem/` gateway route, which
+  meters them and sets the run's `memory_reasoning_effort` on every chat
+  call. The route changes two requests, both declared in the manifest and
+  flagged per row in the ledger: a forced `tool_choice` is sent as `auto`
+  (the provider accepts only `auto`; `tool_choice_rewritten`), and
+  `encoding_format` `base64` is sent as `float` (the local embedder accepts
+  only `float`).
+  429 and 502/503/504 answers are retried on the shared benchmark quota, not
+  as product behaviour. A forced tool call that does not come back is
+  counted (`required_tool_call_missing`) and does not fail the round; a
+  failed store write or a failed LLM call fails the round and the family.
 
 The built-in arms keep the benchmark runnable with no keys and no
 services. Deferred axes and the leaderboard model are sketched in
