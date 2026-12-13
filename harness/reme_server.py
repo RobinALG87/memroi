@@ -277,6 +277,17 @@ class RemeShardServer:
         self._current_data_dir = data_dir
         return data_dir
 
+    def family_data_dir(self, scenario_id: str) -> Path | None:
+        """Host folder mounted at the service's /data, for the mounted family only.
+
+        The container mounts one family's workspace at a time. Any other
+        family has no known folder, and callers must not guess one.
+        """
+
+        if self._current_family != str(scenario_id):
+            return None
+        return self._current_data_dir
+
     def close(self) -> None:
         if self.closed:
             return

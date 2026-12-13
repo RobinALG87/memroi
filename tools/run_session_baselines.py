@@ -3754,6 +3754,9 @@ def _aggregate_reme_stats(
     def total(key: str) -> int:
         return sum(int(row.get(key) or 0) for row in arm_memory_stats)
 
+    def largest(key: str) -> int:
+        return max((int(row.get(key) or 0) for row in arm_memory_stats), default=0)
+
     def total_cost(key: str) -> float:
         return sum(float(row.get(key) or 0.0) for row in arm_memory_stats)
 
@@ -3784,6 +3787,8 @@ def _aggregate_reme_stats(
         "dream_failures": total("dream_failures"),
         "dream_deferred_paths": total("dream_deferred_paths"),
         "dream_runs_deferred": total("dream_runs_deferred"),
+        "dream_files_over_cap": total("dream_files_over_cap"),
+        "dream_max_file_chars": largest("dream_max_file_chars"),
         "metering_complete": metering_complete,
         "caps": {
             "max_rounds_per_probe": resolved.limits.max_rounds_per_probe,

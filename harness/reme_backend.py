@@ -873,17 +873,25 @@ REME_PLUGIN_AUTO_MEMORY_INTERVAL = 5
 REME_DREAM_DEVIATION = (
     "auto_dream: instead of the 23:00 wall clock, the plugin's execute_dream "
     "(origin=scheduled) runs at each probe barrier once per transcript day "
-    "with a captured round in the stage, in day order, never twice for the "
-    "same day within one stage. A later stage dreams a day again when it "
-    "captures on it, because the product re-processes daily files whose "
-    "mtime changed since their checkpoint. One run extracts at most max_units "
-    "units (default 5); changed paths the run did not process (beyond the "
-    "unit budget, or failed) are counted in dream_deferred_paths and wait for "
-    "a later run. In the benchmark that run happens only when a stage captures "
-    "on that day or on the next one, since the next day's dream scans "
-    "[day-1, day]. A summary titled 'AutoDream failed' counts in dream_failures "
-    "like a non-zero exit, and the run goes on, as the plugin does. ReMe's "
-    "LongMemEval runner dreams at every day change and dedupes "
+    "with a captured round in the stage, in the order of the stage's captured "
+    "rounds, never twice for the same day within one stage. A later stage "
+    "dreams a day again when it captures on it, because the product "
+    "re-processes daily files whose mtime changed since their checkpoint. One "
+    "run extracts at most max_units units (default 5); changed paths the run "
+    "did not process are counted in dream_deferred_paths and wait for a later "
+    "run. That count is paths not processed per run: the unit budget leaves "
+    "some, and a failed batch leaves its paths too. In the benchmark that run "
+    "happens only when a stage captures on that day or on the next one, since "
+    "the next day's dream scans [day-1, day]. The product packs at most 60000 "
+    "characters of each daily file (the body after front matter) into the "
+    "extraction prompt and drops the tail, so the end of a longer file does "
+    "not reach the dream. dream_files_over_cap counts day-D files over the cap, "
+    "per dream, whether or not the product resends them; dream_max_file_chars "
+    "is the largest such body in the run. The count strips one leading front "
+    "matter block without a YAML parser, so it can differ from the product by "
+    "that block's size. A summary titled 'AutoDream failed' counts in "
+    "dream_failures like a non-zero exit, and the run goes on, as the plugin "
+    "does. ReMe's LongMemEval runner dreams at every day change and dedupes "
     "dream_dates_triggered for the whole item; this arm deliberately does not "
     "dedupe across the item. The service's jobs.dream_cron is disabled so the "
     "schedule is deterministic"
@@ -923,6 +931,63 @@ def _dream_deferred_paths(stdout_text: str) -> int:
     return int(match.group(1)) if match else 0
 
 
+# The product packs at most this many characters of each daily file, the body
+# after front matter, into the dream prompt: pack_paths(limit_per_file=60000),
+# reme/steps/evolve/dream/utils.py:84. The product is not imported here.
+REME_DREAM_PACK_CHAR_LIMIT = 60000
+# Daily folder under the workspace: daily_dir default, application_config.py:52.
+REME_DREAM_DAILY_DIR = "daily"
+
+
+def _dream_body_chars(text: str) -> int:
+    """Characters of a daily file's body, as the dream would pack it.
+
+    The body is the text after one leading ``---`` block, stripped. The
+    product strips a block only when it parses as YAML, and strips consecutive
+    blocks too (``strip_frontmatter``, reme/steps/evolve/_evolve.py:62). This
+    count has no YAML parser, so it strips the first block whatever it holds;
+    the difference is the size of such blocks.
+    """
+
+    body = (text or "").lstrip()
+    if body.startswith("---"):
+        end = body.find("\n---", 3)
+        if end >= 0:
+            body = body[end + 4 :]
+    return len(body.strip())
+
+
+def _dream_day_files(data_dir: Path, day: str) -> list[Path]:
+    """One day's daily files, listed as the product's scan_day_files lists them."""
+
+    daily_root = data_dir / REME_DREAM_DAILY_DIR
+    files: list[Path] = []
+    index = daily_root / f"{day}.md"
+    if index.is_file():
+        files.append(index)
+    day_root = daily_root / day
+    if day_root.is_dir():
+        files.extend(p for p in sorted(day_root.rglob("*.md")) if p.is_file())
+    return files
+
+
+def _dream_day_sizes(data_dir: Path, day: str) -> tuple[int, int]:
+    """Day files over the pack limit, and the largest body among them."""
+
+    over_cap = 0
+    largest = 0
+    for path in _dream_day_files(data_dir, day):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        chars = _dream_body_chars(text)
+        largest = max(largest, chars)
+        if chars > REME_DREAM_PACK_CHAR_LIMIT:
+            over_cap += 1
+    return over_cap, largest
+
+
 @dataclass
 class _Counters:
     rounds_claimed: int = 0
@@ -953,6 +1018,8 @@ class _Counters:
     dream_failures: int = 0
     dream_deferred_paths: int = 0
     dream_runs_deferred: int = 0
+    dream_files_over_cap: int = 0
+    dream_max_file_chars: int = 0
 
 
 _STATS_INT_KEYS = (
@@ -980,6 +1047,7 @@ _STATS_INT_KEYS = (
     "dream_failures",
     "dream_deferred_paths",
     "dream_runs_deferred",
+    "dream_files_over_cap",
 )
 
 
@@ -1778,18 +1846,31 @@ class RemeBackend:
             last = base + max(0.0, self._ts_tick - 1.0)
         return datetime.fromtimestamp(last, tz=timezone.utc).date().isoformat()
 
+    def _service_data_dir(self) -> Path:
+        """Folder the service mounts at /data for this family; never guessed."""
+
+        accessor = getattr(self.server, "family_data_dir", None)
+        data_dir = accessor(self.scenario_id) if callable(accessor) else None
+        if data_dir is None:
+            raise SessionActionError(
+                f"reme: service data folder is unknown for family {self.scenario_id}"
+            )
+        return Path(data_dir)
+
     def _run_auto_dream(self, day: str | None = None) -> None:
         """Run the plugin's own scheduled consolidation (see REME_DREAM_DEVIATION).
 
         Each calendar day dreams at most once per stage (``_dream_done_days``
         is reset by ``ingest_rounds``): the day is recorded before the run,
         so a failed dream is counted in the stats and not retried within
-        the same stage.
+        the same stage. Before the run, the day's own daily files are sized
+        against the product's pack limit (``dream_files_over_cap``).
         """
 
         day = day or self._transcript_day()
         if day in self._dream_done_days:
             return
+        over_cap, largest = _dream_day_sizes(self._service_data_dir(), day)
         self._dream_done_days.add(day)
         plugin_dir = self.config.resolved_hook_script_path().parent.parent
         self._dream_seq += 1
@@ -1802,6 +1883,10 @@ class RemeBackend:
             f"{day}T23:00:00Z#{self._dream_seq}",
         ]
         self._stats.dream_runs += 1
+        self._stats.dream_files_over_cap += over_cap
+        self._stats.dream_max_file_chars = max(
+            self._stats.dream_max_file_chars, largest
+        )
         started = time.perf_counter()
         try:
             exit_code, stdout_text, _stderr = self._run_hook_argv(
@@ -1825,6 +1910,8 @@ class RemeBackend:
                 "exit_code": exit_code,
                 "failed": failed,
                 "deferred_paths": deferred,
+                "files_over_cap": over_cap,
+                "max_file_chars": largest,
                 "duration_ms": round((time.perf_counter() - started) * 1000.0, 3),
             }
         )
@@ -2251,6 +2338,8 @@ class RemeBackend:
             "dream_failures": s.dream_failures,
             "dream_deferred_paths": s.dream_deferred_paths,
             "dream_runs_deferred": s.dream_runs_deferred,
+            "dream_files_over_cap": s.dream_files_over_cap,
+            "dream_max_file_chars": s.dream_max_file_chars,
             "metering_complete": bool(s.metering_complete),
             "cap_exceeded": bool(s.cap_exceeded),
             "error": (
@@ -2265,6 +2354,8 @@ class RemeBackend:
         row: dict[str, Any] = {"scenario_id": self.scenario_id}
         for key in _STATS_INT_KEYS:
             row[key] = int(after.get(key) or 0) - int(before.get(key) or 0)
+        # A running maximum, not a count: the aggregate takes the largest row.
+        row["dream_max_file_chars"] = int(after.get("dream_max_file_chars") or 0)
         row["extraction_cost_usd"] = float(
             after.get("extraction_cost_usd") or 0.0
         ) - float(before.get("extraction_cost_usd") or 0.0)

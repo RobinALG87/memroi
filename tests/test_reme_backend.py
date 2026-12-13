@@ -216,10 +216,14 @@ class FakeServer:
         self.calls: list[str] = []
         self._n_chunks = n_chunks
         self.closed = False
+        self.data_dir: Path | None = counter_path.parent / "data"
 
     @property
     def mcp_url(self) -> str:
         return f"{self.base_url}/mcp"
+
+    def family_data_dir(self, scenario_id: str) -> Path | None:
+        return self.data_dir
 
     def status(self) -> dict:
         self.calls.append("status")
@@ -1630,12 +1634,16 @@ def test_reme_aggregate_sums_the_dream_counters():
             "dream_failures": 1,
             "dream_deferred_paths": 3,
             "dream_runs_deferred": 1,
+            "dream_files_over_cap": 2,
+            "dream_max_file_chars": 60001,
         },
         {
             "dream_runs": 1,
             "dream_failures": 0,
             "dream_deferred_paths": 4,
             "dream_runs_deferred": 1,
+            "dream_files_over_cap": 1,
+            "dream_max_file_chars": 65000,
         },
     ]
     aggregate = runner._aggregate_reme_stats(config, rows)
@@ -1643,6 +1651,9 @@ def test_reme_aggregate_sums_the_dream_counters():
     assert aggregate["dream_failures"] == 1
     assert aggregate["dream_deferred_paths"] == 7
     assert aggregate["dream_runs_deferred"] == 2
+    assert aggregate["dream_files_over_cap"] == 3
+    # The largest body over the rows, not a sum.
+    assert aggregate["dream_max_file_chars"] == 65000
 
 
 def test_probe_two_same_day_segments_in_one_stage_dream_once(tmp_path, monkeypatch):
@@ -1734,3 +1745,107 @@ def test_failed_capture_day_does_not_dream_next_to_a_captured_day(
     runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
     assert [run["date"] for run in runs] == ["2026-06-27"]
     assert backend.stats()["capture_missing"] == 1
+
+
+def _write_daily(
+    data_dir: Path, rel: str, body_chars: int, front_matter: str = ""
+) -> None:
+    path = data_dir / "daily" / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(front_matter + "x" * body_chars, encoding="utf-8")
+
+
+def test_dream_counts_the_day_files_over_the_pack_limit(tmp_path, monkeypatch):
+    import datetime as dt
+
+    hook = _plugin_layout(tmp_path)
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(tmp_path / "dreams.jsonl"))
+    backend, server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    day = backend._transcript_day()
+    today = dt.date.fromisoformat(day)
+    limit = rb.REME_DREAM_PACK_CHAR_LIMIT
+    _write_daily(server.data_dir, f"{day}/session-a.md", limit + 1)
+    _write_daily(server.data_dir, f"{day}/nested/session-b.md", limit + 1)
+    _write_daily(server.data_dir, f"{day}/session-c.md", 10)
+    # Only the dream's own day is counted: neighbouring days are not its files.
+    previous = (today - dt.timedelta(days=1)).isoformat()
+    following = (today + dt.timedelta(days=1)).isoformat()
+    _write_daily(server.data_dir, f"{previous}/d.md", limit * 2)
+    _write_daily(server.data_dir, f"{following}/e.md", limit * 2)
+    before = backend.stats()
+    backend.ingest_rounds([complete_segment("E2-r1")])
+    stats = backend.stats()
+    assert stats["dream_files_over_cap"] == 2
+    assert stats["dream_max_file_chars"] == limit + 1
+    row = backend.stats_delta(before)
+    assert row["dream_files_over_cap"] == 2
+    assert row["dream_max_file_chars"] == limit + 1
+    record = next(r for r in backend.hook_records if r["event"] == "AutoDream")
+    assert record["files_over_cap"] == 2
+    assert record["max_file_chars"] == limit + 1
+
+
+def test_dream_short_and_at_limit_day_files_are_not_counted(tmp_path, monkeypatch):
+    hook = _plugin_layout(tmp_path)
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(tmp_path / "dreams.jsonl"))
+    backend, server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    day = backend._transcript_day()
+    limit = rb.REME_DREAM_PACK_CHAR_LIMIT
+    _write_daily(server.data_dir, f"{day}/short.md", 100)
+    _write_daily(server.data_dir, f"{day}/at-limit.md", limit)
+    backend.ingest_rounds([complete_segment("E2-r1")])
+    stats = backend.stats()
+    assert stats["dream_files_over_cap"] == 0
+    assert stats["dream_max_file_chars"] == limit
+
+
+def test_dream_front_matter_is_left_out_of_the_body_length(tmp_path, monkeypatch):
+    hook = _plugin_layout(tmp_path)
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(tmp_path / "dreams.jsonl"))
+    backend, server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    day = backend._transcript_day()
+    limit = rb.REME_DREAM_PACK_CHAR_LIMIT
+    # Far over the limit as a file, far under it as a body.
+    meta = "---\nname: note\ndescription: " + "d" * limit + "\n---\n"
+    _write_daily(server.data_dir, f"{day}/meta-heavy.md", 100, front_matter=meta)
+    # A body just over the limit, behind a short block: counted at limit + 1.
+    _write_daily(
+        server.data_dir,
+        f"{day}/body-heavy.md",
+        limit + 1,
+        front_matter="---\nname: n\n---\n",
+    )
+    backend.ingest_rounds([complete_segment("E2-r1")])
+    stats = backend.stats()
+    assert stats["dream_files_over_cap"] == 1
+    assert stats["dream_max_file_chars"] == limit + 1
+
+
+def test_dream_without_a_known_data_folder_fails_closed(tmp_path, monkeypatch):
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    backend, server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    server.data_dir = None
+    with pytest.raises(SessionActionError):
+        backend._run_auto_dream(backend._transcript_day())
+    assert not dream_log.exists()
+
+
+def test_service_names_the_data_folder_of_the_mounted_family_only(tmp_path):
+    from harness import reme_server
+
+    server = reme_server.RemeShardServer.__new__(reme_server.RemeShardServer)
+    server._current_family = "E2"
+    server._current_data_dir = tmp_path / "family" / "data"
+    assert server.family_data_dir("E2") == tmp_path / "family" / "data"
+    assert server.family_data_dir("E1") is None
+
+
+def test_dream_body_chars_strips_one_leading_block_without_yaml():
+    # The product keeps a block that does not parse as YAML; this count strips it.
+    assert rb._dream_body_chars("---\na: [\n---\nbody") == 4
+    assert rb._dream_body_chars("  ---\nname: x\n---\n\nbody\n") == 4
+    # No closing marker: nothing is stripped.
+    text = "---\nname: x\nbody"
+    assert rb._dream_body_chars(text) == len(text)

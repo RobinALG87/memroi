@@ -27,15 +27,24 @@
   the day before it too. The product's `auto_dream` re-processes a daily file
   whose mtime changed since its checkpoint, so the dedupe is now per stage. Each
   day with a captured round in a stage dreams once at that stage's barrier,
-  before the probe. Three related fixes:
+  before the probe. Three related fixes and one count:
   - a day whose rounds are all incomplete, or whose capture failed, no longer
     dreams: the product had no notes to extract, but the barrier still waited;
   - a dream whose summary starts with "AutoDream failed" exits 0 with the
     product's answer; it now counts in `dream_failures`, and the run goes on;
-  - one run extracts at most `max_units` (default 5) units. Changed paths it
-    did not process are counted in `dream_deferred_paths`, and
-    `dream_runs_deferred` counts the runs that deferred some. The ReMe aggregate
-    in the runner carries these with `dream_runs` and `dream_failures`.
+  - one run extracts at most `max_units` (default 5) units. Changed paths the
+    run did not process are counted in `dream_deferred_paths`: not processed per
+    run, so the paths of a failed batch count too. `dream_runs_deferred` counts
+    the runs that deferred some. The ReMe aggregate in the runner carries these
+    with `dream_runs` and `dream_failures`;
+  - the product packs at most 60000 characters of each daily file (the body
+    after front matter) into the dream prompt and drops the tail, so the end of
+    a longer file does not reach the dream. `dream_files_over_cap` counts the
+    day-D daily files over that cap, per dream, whether or not the product
+    resends them; `dream_max_file_chars` is the largest such body in the run.
+    The count strips one leading front matter block without a YAML parser. The
+    product strips only blocks that parse as YAML and keeps any other block in
+    the body, so the two differ by the size of such blocks.
   `REME_DREAM_DEVIATION` declares the rules. ReMe runs made before this fix
   must be rerun: P2 can change wherever a stage-2 capture lands on a day that
   was already dreamed.
