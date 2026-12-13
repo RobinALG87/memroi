@@ -48,11 +48,12 @@ silently.
   `JSONDecodeError` and httpx 5xx errors (`is_server_or_retry_error`); the
   httpx 5xx branch never fires on the OpenAI path. (3) The benchmark route
   (`retry_rate_limited`, `harness/metering_proxy.py`), on the LLM leg only:
-  429 up to 6 retries, each after the upstream's `Retry-After` (seconds or an
-  HTTP date), or after 1, 2, 4 ... s (2^n) when there is none, capped at 60 s
-  (`_retry_after_delay`, `harness/metering_proxy.py`, lines 140-167);
-  502/503/504 up to 3 retries on 2, 5 and 15 s pauses, each taken only if
-  its pause fits in the route's request timeout;
+  429 up to 6 retries (`_RATE_LIMIT_MAX_RETRIES`), each after the upstream's
+  `Retry-After` (seconds or an HTTP date), or after 1, 2, 4 ... s (2^n) when
+  there is none, capped at 60 s (`_retry_after_delay`,
+  `harness/metering_proxy.py`);
+  502/503/504 up to 3 retries (`_OVERLOAD_RETRY_PAUSES_S`) on 2, 5 and 15 s
+  pauses, each taken only if its pause fits in the route's request timeout;
   the proxy does not retry 500 or the embedding leg. Reranker calls use the
   SDK directly with layers 1 and 3; the embedder has layer 1 only. Checked
   offline with `httpx.MockTransport`: a 429 through `generate_response`

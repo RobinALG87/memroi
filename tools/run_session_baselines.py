@@ -6951,9 +6951,10 @@ def _load_graphiti_overlay(
             "JSONDecodeError and httpx 5xx (is_server_or_retry_error); the httpx 5xx "
             "branch never fires on the OpenAI path. (3) The benchmark route "
             "(retry_rate_limited, metering_proxy.py), on the LLM leg only: 429 up to "
-            "6 retries, pausing for Retry-After or 1, 2, 4 ... s capped at 60 s "
-            "(_retry_after_delay, metering_proxy.py:140-167); 502/503/504 up to 3 "
-            "retries on 2/5/15 s pauses; a retry is taken only if its pause fits "
+            "6 retries (_RATE_LIMIT_MAX_RETRIES), pausing for Retry-After or 1, 2, 4 "
+            "... s capped at 60 s (_retry_after_delay, metering_proxy.py); "
+            "502/503/504 up to 3 retries (_OVERLOAD_RETRY_PAUSES_S) on 2/5/15 s "
+            "pauses; a retry is taken only if its pause fits "
             "within the route's request timeout; the proxy does not retry 500 or the "
             "embedding leg. The reranker calls the SDK directly with layers 1 and 3 "
             "(no tenacity); the embedder has layer 1 only",
