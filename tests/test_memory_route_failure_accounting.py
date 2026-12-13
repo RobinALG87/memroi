@@ -626,8 +626,8 @@ def test_memobase_and_runner_built_memory_routes_opt_in():
     memobase = (ROOT / "harness/memobase_server.py").read_text(encoding="utf-8")
     assert '"retry_rate_limited": True' in memobase
     tools = (ROOT / "tools/run_session_baselines.py").read_text(encoding="utf-8")
-    # ledgermind-core, mem0, claude-mem routes + the graphiti kwargs dict.
-    assert tools.count("retry_rate_limited=True") == 3
+    # ledgermind-core, mem0, claude-mem, langmem routes + the graphiti kwargs dict.
+    assert tools.count("retry_rate_limited=True") == 4
     assert tools.count('"retry_rate_limited": True') == 1
 
 

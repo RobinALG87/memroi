@@ -899,7 +899,7 @@ def test_observed_counters_start_at_zero_and_refuse_unknown_names():
     backend = make_backend()
     stats = backend.stats()
     for key in (
-        "llm_call_failures",
+        "failed_generations",
         "store_put_failures",
         "empty_extractions",
         "length_truncations",
@@ -922,7 +922,6 @@ def test_llm_failure_absorbed_by_the_manager_still_fails_the_round():
     with pytest.raises(MemoryBackendError, match="1 LLM call"):
         backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
     stats = backend.stats()
-    assert stats["llm_call_failures"] == 1
     assert stats["failed_generations"] == 1
     assert stats["extraction_cost_usd"] == 0.0
     assert stats["error"].startswith("MemoryBackendError: langmem round failed")
@@ -936,7 +935,7 @@ def test_empty_extraction_is_counted_and_does_not_fail_the_round():
     assert stats["error"] is None
     assert stats["empty_extractions"] == 1
     assert stats["empty_responses"] == 1
-    assert stats["llm_call_failures"] == 0
+    assert stats["failed_generations"] == 0
     assert stats["metering_complete"] is True
 
 
@@ -967,7 +966,7 @@ def test_store_write_failure_the_manager_swallows_still_fails_the_round():
         backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
     stats = backend.stats()
     assert stats["store_put_failures"] == 1
-    assert stats["llm_call_failures"] == 0
+    assert stats["failed_generations"] == 0
     assert "OSError: store put: disk full" in stats["error"]
 
 

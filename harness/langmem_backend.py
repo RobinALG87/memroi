@@ -1020,11 +1020,10 @@ class _Counters:
     llm_completion_tokens: int = 0
     llm_cached_tokens: int = 0
     llm_cost_usd: float = 0.0
+    # Generations that raised: no answer came back. Counted at the meter, so a
+    # failure that trustcall absorbed and retried past is counted too; a round
+    # with one fails the family (see _close_round).
     failed_generations: int = 0
-    # Generations that raised. Same event as failed_generations under the
-    # name the round rule uses: such a round fails even when trustcall
-    # absorbed the error and the manager returned normally.
-    llm_call_failures: int = 0
     store_put_failures: int = 0
     empty_extractions: int = 0
     length_truncations: int = 0
@@ -1131,7 +1130,6 @@ class LangMemBackend:
             s.llm_cost_usd += float(cost)
             if failed:
                 s.failed_generations += 1
-                s.llm_call_failures += 1
             if unparsed:
                 s.unparsed_generations += 1
             # Metering is complete only when every generation so far
@@ -1233,7 +1231,7 @@ class LangMemBackend:
 
     def _round_marks(self) -> tuple[int, int]:
         with self._stats_lock:
-            return self._stats.llm_call_failures, self._meter.writes.failed_count()
+            return self._stats.failed_generations, self._meter.writes.failed_count()
 
     def _close_round(
         self, result: Any, llm_before: int, writes_before: int, round_id: str
@@ -1258,7 +1256,7 @@ class LangMemBackend:
             self._error = error
             raise error
         with self._stats_lock:
-            llm_failed = self._stats.llm_call_failures - llm_before
+            llm_failed = self._stats.failed_generations - llm_before
             writes_failed = writes.failed_count() - writes_before
             self._stats.store_put_failures += writes_failed
             if isinstance(result, list) and not result:
@@ -1347,7 +1345,6 @@ class LangMemBackend:
                 "extraction_cached_tokens": s.llm_cached_tokens,
                 "extraction_cost_usd": s.llm_cost_usd,
                 "failed_generations": s.failed_generations,
-                "llm_call_failures": s.llm_call_failures,
                 "store_put_failures": s.store_put_failures,
                 "empty_extractions": s.empty_extractions,
                 "length_truncations": s.length_truncations,

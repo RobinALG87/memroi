@@ -1397,7 +1397,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 'embedding encoding_format base64 rewritten to float on the embedding leg (forced): the openai SDK sends base64 by default and the local Nemotron endpoint accepts float only; every rewrite is flagged per row in the ledger as encoding_format_rewritten',
                 "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled",
                 "memory_reasoning_effort (provider.json) is set on every LLM call by the route, in the upstream's request style; the chat model sends no effort of its own, and the ledger keeps reasoning_effort_original per row",
-                "a failed store write (store_put_failures) and a generation that raised (llm_call_failures, also when trustcall absorbed the error and retried past it) fail the round and so the family (memory_error): LangMem never reads its store-write futures, so the store records failed writes",
+                "a failed store write (store_put_failures) and a generation that raised (failed_generations, also when trustcall absorbed the error and retried past it) fail the round and so the family (memory_error): LangMem never reads its store-write futures, so the store records failed writes",
                 "counted, not failed: length_truncations (finish_reason length), empty_responses (no text and no tool call), empty_extractions (a manager turn that wrote no memory), trustcall_validation_drops (trustcall WARNING/ERROR records for dropped tool calls); trustcall's silent re-asks are not counted because no signal for them exists without editing vendor code",
             ],
         }
@@ -6288,9 +6288,8 @@ def _aggregate_langmem_stats(
             float(row.get("extraction_cost_usd") or 0.0) for row in arm_memory_stats
         ),
         "failed_generations": total("failed_generations"),
-        # Round failures (a failed LLM call or store write poisons the
-        # family) and the counters that do not fail anything.
-        "llm_call_failures": total("llm_call_failures"),
+        # A failed store write poisons the family like a generation that
+        # raised (failed_generations, above); the counters below fail nothing.
         "store_put_failures": total("store_put_failures"),
         "empty_extractions": total("empty_extractions"),
         "length_truncations": total("length_truncations"),

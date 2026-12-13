@@ -1074,7 +1074,7 @@ def test_langmem_through_its_route_stores_reads_back_and_counts_the_silent_reply
         )
         stats = backend.stats()
         assert stats["error"] is None
-        assert stats["llm_call_failures"] == 0
+        assert stats["failed_generations"] == 0
         assert stats["store_put_failures"] == 0
         assert stats["metering_complete"] is True
         # A forced tool call was bound on the later turns; the provider takes
@@ -1119,7 +1119,7 @@ def test_llm_refusal_through_the_route_fails_the_round(
                 ]
             )
         stats = backend.stats()
-        assert stats["llm_call_failures"] >= 1
+        assert stats["failed_generations"] >= 1
         assert stats["error"] is not None
     finally:
         gateway.stop()
