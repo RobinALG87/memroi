@@ -11,9 +11,13 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+
+from tests.honcho_fakes import FakeServer
 
 _NOW = "2026-01-01T00:00:00Z"
 
@@ -27,6 +31,8 @@ class FakeHonchoApi:
         self.queue: dict[str, dict[str, int]] = {}
         self.conclusions: dict[tuple[str, str], int] = {}
         self.dreams: list[dict[str, Any]] = []
+        # /deriver/metrics body; None answers 503 (no measurement yet).
+        self.deriver_metrics: dict[str, Any] | None = None
         self.fail_messages = False
         self._lock = threading.Lock()
         api = self
@@ -82,6 +88,10 @@ class FakeHonchoApi:
             return 200, {"status": "ok"}
         if bare == "/openapi.json":
             return 200, {"info": {"version": "3.8.0"}}
+        if bare == "/deriver/metrics":
+            if self.deriver_metrics is None:
+                return 503, {"detail": "No deriver measurement available yet"}
+            return 200, dict(self.deriver_metrics)
         if method == "POST" and bare == "/v3/workspaces":
             return 200, self._obj(body.get("id"))
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/(peers|sessions)", bare)
@@ -134,8 +144,16 @@ class FakeHonchoApi:
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/conclusions/list", bare)
         if m:
             filters = (body or {}).get("filters") or {}
-            key = (m.group(1), str(filters.get("observer_id")))
-            return 200, {"items": [], "total": self.conclusions.get(key, 0), "page": 1, "size": 1, "pages": 1}
+            if "observer_id" in filters:
+                key = (m.group(1), str(filters.get("observer_id")))
+                total = self.conclusions.get(key, 0)
+            else:
+                # Workspace-wide (the family check): every observer's total.
+                total = sum(
+                    count for (ws, _observer), count in self.conclusions.items()
+                    if ws == m.group(1)
+                )
+            return 200, {"items": [], "total": total, "page": 1, "size": 1, "pages": 1}
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/schedule_dream", bare)
         if m:
             self.dreams.append({"workspace": m.group(1), **(body or {})})
@@ -152,3 +170,60 @@ class FakeHonchoApi:
             "is_active": True,
             **extra,
         }
+
+
+class ObservedFakeServer(FakeServer):
+    """``FakeServer`` plus the server observations the family check reads.
+
+    Defaults describe a healthy run: no provider 4xx rows, no failed queue
+    items, every queued entry stored (``messages_by_workspace`` gives each
+    workspace's stored count), one explicit conclusion, no embedding work
+    due, and fresh deriver measurements. Tests change the attributes.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.llm_rejections: list[tuple[float, int]] = []
+        self.embedding_rejections = 0
+        self.metrics_script: list[dict[str, Any]] = []
+        self.metrics_pending = 0
+        self.metrics_pending_due = 0
+        self.metrics_measured_at: float | None = None
+        self.metrics_calls = 0
+        self.failed_items = 0
+        self.dreams_manual = 0
+        self.dreams_auto = 0
+        self.messages_by_workspace: dict[str, Callable[[], int]] = {}
+        self.explicit_total: int | None = 1
+
+    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
+        return [(at, status) for at, status in self.llm_rejections if start <= at <= end]
+
+    def llm_rejections_total(self) -> int:
+        return len(self.llm_rejections)
+
+    def embedding_rejections_total(self) -> int:
+        return self.embedding_rejections
+
+    def deriver_metrics(self) -> dict[str, Any]:
+        self.metrics_calls += 1
+        if self.metrics_script:
+            return dict(self.metrics_script.pop(0))
+        measured = self.metrics_measured_at
+        return {
+            "embeddings_pending": self.metrics_pending,
+            "embeddings_pending_due": self.metrics_pending_due,
+            "measured_at": measured if measured is not None else time.time(),
+        }
+
+    def workspace_db_counts(self, workspace: str) -> dict[str, int]:
+        stored = self.messages_by_workspace.get(workspace)
+        return {
+            "failed_items": self.failed_items,
+            "messages": int(stored()) if stored is not None else 0,
+            "dreams_manual": self.dreams_manual,
+            "dreams_auto": self.dreams_auto,
+        }
+
+    def explicit_conclusion_total(self, workspace: str) -> int | None:
+        return self.explicit_total

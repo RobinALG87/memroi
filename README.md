@@ -95,7 +95,12 @@ External memory systems (live only; each has a sidecar template in
   `configs/memobase.json`). Memobase Cloud is never used.
 - `honcho` — Honcho's Codex plugin (`@honcho-ai/codex-honcho`) against a
   self-hosted Honcho server (API, deriver, Postgres with pgvector, Redis)
-  in Docker, pinned images; no Honcho cloud (`configs/honcho.json`).
+  in Docker, pinned images; no Honcho cloud (`configs/honcho.json`). The
+  probe's memory read is the plugin's session-start snapshot: it is not
+  conditioned on the probe goal and does not use embeddings. No MCP server
+  is registered, embeddings are truncated to 1536 dimensions, and the proxy
+  hop waits the provider's 300 s. The deviations are declared in
+  `HONCHO_DEVIATIONS` (`harness/honcho_backend.py`) and in the run manifest.
 - `letta` — Letta Code on its local backend: `letta dream` over the
   history at each probe checkpoint, the probe gets the dreamed agent's
   core memory as Letta Code compiles it (the `<available_skills>` list is not

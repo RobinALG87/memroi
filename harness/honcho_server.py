@@ -52,14 +52,15 @@ from harness.session_action_baselines import SessionActionError
 
 DockerRunner = Callable[[Sequence[str]], tuple[int, str, str]]
 
+# Workspace names are built from [A-Za-z0-9_-] only (honcho_workspace_name);
+# the SQL literal in workspace_db_counts relies on that.
+_WORKSPACE_RE = re.compile(r"[A-Za-z0-9_-]+")
+
 _DEFAULT_RATES: dict[str, float] = {
     "input": 0.07,
     "cached_input": 0.002,
     "output": 0.35,
 }
-
-# Finite upstream timeout, same bound as the other server-backed arms.
-HONCHO_PROXY_REQUEST_TIMEOUT_S = 180.0
 
 # Every Honcho module that makes an LLM call (src/config.py at v3.8.0).
 # Each gets the run model through the proxy with the openai transport.
@@ -96,6 +97,41 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def _final_llm_rejection(row: Mapping[str, Any]) -> int | None:
+    """The HTTP status of a provider-leg answer the container got as final 4xx.
+
+    Route retries (429 and 502/503/504) are rows of their own, flagged as
+    retries, and a call that succeeded after them is a 200 row. A local
+    rejection (wrong key, streamed body) is the route's own 401/400 answer.
+    """
+
+    if row.get("kind") != "llm":
+        return None
+    if row.get("rate_limited_retry") or row.get("upstream_overload_retry"):
+        return None
+    if row.get("rejected_auth"):
+        return 401
+    if row.get("rejected_stream"):
+        return 400
+    status = row.get("upstream_status")
+    if isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 500:
+        return status
+    return None
+
+
+def _final_embedding_rejection(row: Mapping[str, Any]) -> int | None:
+    """A final 4xx on the embedding leg (the reconciler repairs those rows)."""
+
+    if row.get("kind") != "embedding":
+        return None
+    if row.get("rejected_auth"):
+        return 401
+    status = row.get("upstream_status")
+    if isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 500:
+        return status
+    return None
 
 
 _INIT_SQL = (
@@ -157,6 +193,13 @@ class HonchoServer:
         self.container_starts_ms: list[float] = []
         self.image_digest = resolved.image_digest
         self.api_version: str | None = None
+        # Final 4xx answers of the provider legs, read incrementally from
+        # the proxy ledger (complete lines only; see _scan_ledger_locked).
+        self._ledger_path: Path | None = None
+        self._ledger_offset = 0
+        self._ledger_lock = threading.Lock()
+        self._ledger_llm_rejections: list[tuple[float, int]] = []
+        self._ledger_embedding_rejections = 0
 
     # -- identity / urls ------------------------------------------------------
 
@@ -277,6 +320,7 @@ class HonchoServer:
         )
         self.workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         ledger_path = self.workdir / f"honcho-proxy-ledger-{self.run_token}.jsonl"
+        self._ledger_path = ledger_path
         embedded = self._gateway is not None
         self.proxy = MeteringProxy(
             upstream_llm_base_url=cfg.llm_base_url,
@@ -286,7 +330,10 @@ class HonchoServer:
             rates=self._rates,
             ledger_path=ledger_path,
             limiter=self._limiter,
-            request_timeout_s=HONCHO_PROXY_REQUEST_TIMEOUT_S,
+            # The provider's own timeout (configs/honcho.json, checked
+            # against provider.json): a call the provider may finish is not
+            # cut at the hop.
+            request_timeout_s=cfg.llm_request_timeout_s,
             embedded=embedded,
             # Honcho picks encoding_format="float" itself for hosts it
             # does not know to accept base64 (resolve_encoding_format).
@@ -574,21 +621,31 @@ class HonchoServer:
     ) -> int | None:
         """Explicit conclusions of one collection (the dream threshold count)."""
 
+        return self._conclusion_total(
+            workspace,
+            {
+                "observer_id": str(observer),
+                "observed_id": str(observed),
+                "level": "explicit",
+            },
+        )
+
+    def explicit_conclusion_total(self, workspace: str) -> int | None:
+        """Explicit conclusions of the whole workspace (the family check)."""
+
+        return self._conclusion_total(workspace, {"level": "explicit"})
+
+    def _conclusion_total(self, workspace: str, filters: Mapping[str, Any]) -> int | None:
         if self._api_port is None:
             return None
         path = (
             f"/v3/workspaces/{urllib.parse.quote(str(workspace), safe='')}"
             "/conclusions/list?page=1&size=1"
         )
-        body_obj = {
-            "filters": {
-                "observer_id": str(observer),
-                "observed_id": str(observed),
-                "level": "explicit",
-            }
-        }
         try:
-            status, body = self._request_json("POST", path, body_obj=body_obj)
+            status, body = self._request_json(
+                "POST", path, body_obj={"filters": dict(filters)}
+            )
         except Exception:
             return None
         if status != 200 or not isinstance(body, Mapping):
@@ -612,6 +669,163 @@ class HonchoServer:
         }
         status, _body = self._request_json("POST", path, body_obj=body_obj)
         return status in (200, 202, 204)
+
+    def deriver_metrics(self) -> dict[str, Any] | None:
+        """The server's deriver snapshot (``/deriver/metrics``; None until measured).
+
+        ``embeddings_pending`` counts message-embedding rows still pending
+        (including rows in sync backoff); ``embeddings_pending_due`` the ones
+        eligible for a sync now. ``measured_at`` is wall-clock seconds.
+        """
+
+        if self._api_port is None:
+            return None
+        try:
+            status, body = self._request_json("GET", "/deriver/metrics")
+        except Exception:
+            return None
+        if status != 200 or not isinstance(body, Mapping):
+            return None
+        out: dict[str, Any] = {}
+        for key in ("embeddings_pending", "embeddings_pending_due"):
+            value = body.get(key)
+            if not isinstance(value, int) or isinstance(value, bool):
+                return None
+            out[key] = int(value)
+        measured = body.get("measured_at")
+        if not isinstance(measured, (int, float)) or isinstance(measured, bool):
+            return None
+        out["measured_at"] = float(measured)
+        return out
+
+    def workspace_db_counts(self, workspace: str) -> dict[str, int]:
+        """Counts only the server's own Postgres can show (one SELECT).
+
+        ``failed_items``: queue items of the workspace processed with an
+        error (the cleanup keeps those for the retention window).
+        ``messages``: stored, not deleted. ``dreams_manual`` and
+        ``dreams_auto``: ``dream_runs`` rows by trigger reason (manual is the
+        ``schedule_dream`` trigger; the other rows are the product's own).
+        """
+
+        name = str(workspace)
+        if not _WORKSPACE_RE.fullmatch(name):
+            raise SessionActionError(f"honcho server: unsafe workspace name {name!r}")
+        literal = f"'{name}'"
+        sql = (
+            "SELECT"
+            f" (SELECT count(*) FROM queue WHERE workspace_name = {literal}"
+            " AND processed AND error IS NOT NULL),"
+            f" (SELECT count(*) FROM messages WHERE workspace_name = {literal}"
+            " AND deleted_at IS NULL),"
+            f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
+            " AND trigger_reason = 'manual'),"
+            f" (SELECT count(*) FROM dream_runs WHERE workspace_name = {literal}"
+            " AND trigger_reason IS DISTINCT FROM 'manual')"
+        )
+        code, stdout, stderr = self._docker(
+            [
+                "docker",
+                "exec",
+                self._name("db"),
+                "psql",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                "postgres",
+                "-d",
+                "postgres",
+                "-X",
+                "-q",
+                "-t",
+                "-A",
+                "-F",
+                ",",
+                "-c",
+                sql,
+            ]
+        )
+        if code != 0:
+            raise SessionActionError(
+                f"honcho server: workspace count query failed (exit={code}): "
+                f"{(stderr or stdout).strip()[:400]}"
+            )
+        fields = stdout.strip().split(",")
+        if len(fields) != 4 or not all(field.isdigit() for field in fields):
+            raise SessionActionError(
+                f"honcho server: unreadable workspace counts {stdout.strip()[:200]!r}"
+            )
+        failed, messages, manual, auto = (int(field) for field in fields)
+        return {
+            "failed_items": failed,
+            "messages": messages,
+            "dreams_manual": manual,
+            "dreams_auto": auto,
+        }
+
+    # -- provider-leg answers (proxy ledger) ---------------------------------------
+
+    def _scan_ledger_locked(self) -> None:
+        """Parse the ledger rows appended since the last scan (complete lines only)."""
+
+        if self._ledger_path is None:
+            return
+        try:
+            with self._ledger_path.open("rb") as handle:
+                handle.seek(self._ledger_offset)
+                data = handle.read()
+        except FileNotFoundError:
+            return
+        cut = data.rfind(b"\n")
+        if cut < 0:
+            return
+        llm: list[tuple[float, int]] = []
+        embedding = 0
+        for raw in data[: cut + 1].splitlines():
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError as exc:
+                # Nothing of this chunk is kept: the offset stays, so a
+                # later scan fails the same way instead of skipping rows.
+                raise SessionActionError(
+                    "honcho server: the proxy ledger holds an unreadable row"
+                ) from exc
+            if not isinstance(row, Mapping):
+                continue
+            status = _final_llm_rejection(row)
+            if status is not None:
+                llm.append((float(row.get("ts") or 0.0), status))
+            elif _final_embedding_rejection(row) is not None:
+                embedding += 1
+        self._ledger_offset += cut + 1
+        self._ledger_llm_rejections.extend(llm)
+        self._ledger_embedding_rejections += embedding
+
+    def llm_rejections_between(self, start: float, end: float) -> list[tuple[float, int]]:
+        """Final LLM 4xx answers stamped by the ledger inside ``[start, end]``.
+
+        Wall-clock seconds, the same clock as the ledger's ``ts``.
+        """
+
+        with self._ledger_lock:
+            self._scan_ledger_locked()
+            return [
+                (stamp, status)
+                for stamp, status in self._ledger_llm_rejections
+                if start <= stamp <= end
+            ]
+
+    def llm_rejections_total(self) -> int:
+        with self._ledger_lock:
+            self._scan_ledger_locked()
+            return len(self._ledger_llm_rejections)
+
+    def embedding_rejections_total(self) -> int:
+        with self._ledger_lock:
+            self._scan_ledger_locked()
+            return int(self._ledger_embedding_rejections)
 
     # -- preflight ------------------------------------------------------------------
 

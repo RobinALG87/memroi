@@ -290,3 +290,161 @@ def test_observational_calls_against_fake_api(tmp_path, monkeypatch, secrets):
     finally:
         server._api_port = None
         api.stop()
+
+
+class FakePsql(FakeDocker):
+    """A docker runner that answers the one psql call with canned output."""
+
+    def __init__(self, stdout: str = "", code: int = 0) -> None:
+        super().__init__()
+        self.stdout = stdout
+        self.code = code
+
+    def __call__(self, argv):
+        if "psql" not in argv:
+            return super().__call__(argv)
+        self.calls.append(list(argv))
+        return self.code, self.stdout, "" if self.code == 0 else "psql: refused"
+
+
+def test_proxy_hop_waits_for_the_provider_timeout(tmp_path, monkeypatch, secrets):
+    api = FakeHonchoApi().start()
+    embed = FakeEmbeddings(1536)
+    monkeypatch.setattr(hs, "_free_port", lambda: api.port)
+    proxies = []
+    real_proxy = hs.MeteringProxy
+
+    class RecordingProxy(real_proxy):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            proxies.append(self)
+
+    monkeypatch.setattr(hs, "MeteringProxy", RecordingProxy)
+    server = _server(tmp_path, docker=FakeDocker(), embed_url=embed.base_url)
+    try:
+        server.start()
+        assert server.config.llm_request_timeout_s == 300.0
+        assert proxies[-1]._request_timeout_s == 300.0
+    finally:
+        server.close()
+        api.stop()
+        embed.stop()
+    assert not hasattr(hs, "HONCHO_PROXY_REQUEST_TIMEOUT_S")
+
+
+def test_ledger_counts_only_final_provider_rejections(tmp_path):
+    server = _server(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    server._ledger_path = ledger
+    rows = [
+        {"kind": "llm", "ts": 100.0, "upstream_status": 429, "rate_limited_retry": True},
+        {"kind": "llm", "ts": 101.0, "upstream_status": 503, "upstream_overload_retry": True},
+        {"kind": "llm", "ts": 102.0, "upstream_status": 400},
+        {"kind": "llm", "ts": 103.0, "upstream_status": 200},
+        {"kind": "llm", "ts": 104.0, "upstream_status": 0, "rejected_auth": True},
+        {"kind": "llm", "ts": 105.0, "upstream_status": 400, "rejected_stream": True},
+        {"kind": "llm", "ts": 106.0, "upstream_status": 429},
+        {"kind": "llm", "ts": 107.0, "upstream_status": 500},
+        {"kind": "embedding", "ts": 108.0, "upstream_status": 400},
+    ]
+    ledger.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    assert server.llm_rejections_total() == 4
+    assert server.llm_rejections_between(101.5, 104.5) == [(102.0, 400), (104.0, 401)]
+    assert server.embedding_rejections_total() == 1
+    # A row still being written is read only once its newline arrives.
+    with ledger.open("a", encoding="utf-8") as handle:
+        handle.write('{"kind": "llm", "ts": 109.0, "upstream_status": 404}')
+    assert server.llm_rejections_total() == 4
+    with ledger.open("a", encoding="utf-8") as handle:
+        handle.write("\n")
+    assert server.llm_rejections_total() == 5
+    assert server.llm_rejections_between(109.0, 109.0) == [(109.0, 404)]
+
+
+def test_unreadable_ledger_row_is_a_failure_not_a_skip(tmp_path):
+    server = _server(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    server._ledger_path = ledger
+    ledger.write_text(
+        '{"kind": "llm", "ts": 1.0, "upstream_status": 400}\nnot json\n', encoding="utf-8"
+    )
+    with pytest.raises(SessionActionError, match="unreadable row"):
+        server.llm_rejections_total()
+    with pytest.raises(SessionActionError, match="unreadable row"):
+        server.llm_rejections_total()
+
+
+def test_deriver_metrics_reads_the_snapshot_or_none(tmp_path, monkeypatch):
+    api = FakeHonchoApi().start()
+    monkeypatch.setattr(hs, "_free_port", lambda: api.port)
+    server = _server(tmp_path)
+    server._api_port = api.port
+    try:
+        # 503 until the server's first measurement.
+        assert server.deriver_metrics() is None
+        api.deriver_metrics = {
+            "embeddings_pending": 7,
+            "embeddings_pending_due": 0,
+            "measured_at": 1_765_400_000.5,
+        }
+        assert server.deriver_metrics() == {
+            "embeddings_pending": 7,
+            "embeddings_pending_due": 0,
+            "measured_at": 1_765_400_000.5,
+        }
+        api.deriver_metrics = {
+            "embeddings_pending": "7",
+            "embeddings_pending_due": 0,
+            "measured_at": 1.0,
+        }
+        assert server.deriver_metrics() is None
+    finally:
+        server._api_port = None
+        api.stop()
+
+
+def test_workspace_counts_are_one_select_against_our_database(tmp_path):
+    docker = FakePsql("1,4,2,0\n")
+    server = _server(tmp_path, docker=docker)
+    counts = server.workspace_db_counts("memroi-hon-tok1-K1")
+    assert counts == {
+        "failed_items": 1,
+        "messages": 4,
+        "dreams_manual": 2,
+        "dreams_auto": 0,
+    }
+    argv = docker.calls[-1]
+    assert argv[:4] == ["docker", "exec", server._name("db"), "psql"]
+    sql = argv[-1]
+    assert sql.startswith("SELECT")
+    assert "memroi-hon-tok1-K1" in sql
+    for keyword in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE"):
+        assert keyword not in sql
+
+
+def test_workspace_counts_refuse_unsafe_names_and_odd_output(tmp_path):
+    server = _server(tmp_path, docker=FakePsql("1,4,2\n"))
+    with pytest.raises(SessionActionError, match="unsafe workspace"):
+        server.workspace_db_counts("x'; DROP TABLE queue; --")
+    with pytest.raises(SessionActionError, match="unreadable workspace counts"):
+        server.workspace_db_counts("memroi-hon-tok1-K1")
+    failing = _server(tmp_path, docker=FakePsql("", code=2))
+    with pytest.raises(SessionActionError, match="query failed"):
+        failing.workspace_db_counts("memroi-hon-tok1-K1")
+
+
+def test_explicit_conclusion_total_counts_the_whole_workspace(tmp_path, monkeypatch):
+    api = FakeHonchoApi().start()
+    monkeypatch.setattr(hs, "_free_port", lambda: api.port)
+    server = _server(tmp_path)
+    server._api_port = api.port
+    workspace = "memroi-hon-tok1-K1"
+    try:
+        api.conclusions[(workspace, "user")] = 3
+        api.conclusions[(workspace, "assistant")] = 2
+        assert server.explicit_conclusion_total(workspace) == 5
+        assert server.explicit_conclusion_count(workspace, "user", "user") == 3
+        assert server.explicit_conclusion_total("memroi-hon-tok1-other") == 0
+    finally:
+        server._api_port = None
+        api.stop()

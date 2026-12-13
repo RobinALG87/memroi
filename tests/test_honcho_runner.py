@@ -19,12 +19,13 @@ if str(ROOT) not in sys.path:
 
 from harness import honcho_backend as hb  # noqa: E402
 from harness import session_action_baselines as sab  # noqa: E402
-from tests.honcho_fakes import FakePluginHooks, FakeServer, resolved_for_tests  # noqa: E402
+from tests.fake_honcho_api import ObservedFakeServer  # noqa: E402
+from tests.honcho_fakes import FakePluginHooks, resolved_for_tests  # noqa: E402
 from tests.test_cognee_runner import MINI_CONFIG, _trim_offline  # noqa: E402
 from tools import run_session_baselines as runner  # noqa: E402
 
 
-class FakeRunServer(FakeServer):
+class FakeRunServer(ObservedFakeServer):
     def __init__(self, resolved, **kwargs) -> None:
         super().__init__()
         self.image_digest = resolved.image_digest
@@ -59,9 +60,17 @@ def _offline_honcho_config(tmp_path: Path, hooks: FakePluginHooks) -> dict:
     resolved = resolved_for_tests(tmp_path)
     config["_honcho_config"] = resolved
     config["_honcho_server_factory"] = lambda resolved, **kw: FakeRunServer(resolved, **kw)
-    config["_honcho_backend_factory"] = lambda resolved, **kw: hb.HonchoBackend(
-        resolved, hook_runner=hooks, sleep_fn=lambda _s: None, **kw
-    )
+    def backend_factory(resolved, **kw):
+        backend = hb.HonchoBackend(
+            resolved, hook_runner=hooks, sleep_fn=lambda _s: None, **kw
+        )
+        # The server stores what the plugin queued (one message per entry).
+        kw["server"].messages_by_workspace[backend.workspace] = lambda: (
+            backend._queue_lines(backend._seed_home, backend._seed_session_id())[0]
+        )
+        return backend
+
+    config["_honcho_backend_factory"] = backend_factory
     config["honcho_file_sha256"] = "a" * 64
     config["honcho_config_digest"] = "sha256:" + "b" * 64
     config["honcho_plugin_sha256"] = "sha256:" + "c" * 64
@@ -106,9 +115,45 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert extraction["metering_complete"] is True
     assert extraction["extraction_calls"] > 0
     assert extraction["mcp_tool_calls"] == 0
+    assert extraction["llm_4xx"] == 0
+    assert extraction["embedding_4xx"] == 0
+    assert extraction["extraction_length_truncated"] == 0
+    assert extraction["deriver_failed_items"] == 0
+    assert extraction["families_without_conclusions"] == 0
+    assert extraction["embedding_wait_timeouts"] == 0
+    assert extraction["embedding_wait_s"] >= 0
+    assert extraction["messages_expected"] > 0
+    assert extraction["messages_on_server"] == extraction["messages_expected"]
+    assert extraction["duplicate_messages"] == 0
+    assert extraction["dream_requests"] >= 0
+    assert extraction["dreams_confirmed"] == 0
+    assert extraction["dreams_auto"] == 0
+    assert extraction["hooks_over_vendor_timeout"] == 0
 
     # Every probe read went through a recall-only fork home.
     fork_verbs = {
         c["verb"] for c in hooks.calls if "home_fork_" in c["env"]["HONCHO_CONFIG_DIR"]
     }
     assert fork_verbs == {"recall", "prompt"}
+
+
+def test_runner_reports_provider_4xx_per_arm_and_fails_only_covering_families(tmp_path):
+    hooks = FakePluginHooks()
+    config = _offline_honcho_config(tmp_path, hooks)
+
+    def server_factory(resolved, **kw):
+        server = FakeRunServer(resolved, **kw)
+        # Stamped before any family's window opened: counted for the arm,
+        # attributed to no family, so the families still pass.
+        server.llm_rejections = [(1.0, 400)]
+        server.embedding_rejections = 2
+        return server
+
+    config["_honcho_server_factory"] = server_factory
+    runner.run(config)
+    bundle_dir = tmp_path / "out" / config["name"] / "honcho"
+    metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
+    extraction = metrics["memory_extraction"]
+    assert extraction["llm_4xx"] == 1
+    assert extraction["embedding_4xx"] == 2
+    assert extraction["deriver_failed_items"] == 0

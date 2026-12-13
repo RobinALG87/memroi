@@ -109,7 +109,12 @@ and salt later can confirm them with `heldout_commit.py verify`.
 
 - Memory is recalled once per probe, with the probe goal as the query,
   before the action loop; the agent does not query memory between
-  actions.
+  actions. The honcho arm is the exception: its probe read is the Codex
+  plugin's session-start snapshot (`recall.ts:34`), which the plugin does
+  not condition on the probe goal and which does not wait for or use
+  embeddings. The goal reaches the plugin's prompt hook, which injects
+  nothing (`injectPerPrompt` is off), so it does not change what the probe
+  reads.
 - mem0 OSS `add()` takes no timestamp, so that arm stores messages at
   ingest time; every other arm sees each message's recorded time.
 - No second review and no held-out set have been published yet.

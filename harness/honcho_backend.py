@@ -39,7 +39,13 @@ reflection, then the probe):
    Honcho deriver queue of this family's workspace is drained. The
    deriver keeps the developer's batching defaults (a work unit waits
    for 512 tokens or 30 minutes of wall time), so a small tail can
-   hold a barrier for up to 30 minutes.
+   hold a barrier for up to 30 minutes. After the dream gate the
+   barrier waits for the embedding work that is due (``_wait_embeddings``),
+   settles the metering, and then checks the family for what the deriver
+   can lose without an error (``_check_family``): a final 4xx answer on
+   the LLM leg inside the family's window, queue items that ended in an
+   error, messages that never reached the server, and a workspace with no
+   explicit conclusions.
 3. Dreams. Honcho consolidates ("dreams") per collection after 50 new
    explicit conclusions, once the collection has been idle for 60
    minutes, and at most once per 8 hours. Those gates run on the wall
@@ -153,12 +159,25 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "between dreams) are applied on the recorded session clock at each "
     "barrier and scheduled through the developer's schedule_dream endpoint; "
     "the wall-clock idle timer is set to its maximum (1440 min) so it never "
-    "fires on replay time",
+    "fires on replay time; dream_requests counts schedule_dream answers (204, "
+    "also when the deriver deduplicates the request), dreams_confirmed and "
+    "dreams_auto count the server's dream_runs rows by trigger (manual, or "
+    "the product's own backlog rule, which can fire on the wall clock)",
     "embeddings via the /honcho/ metering route to the local 127.0.0.1:8766 "
-    "Nemotron at 1536 dimensions (Honcho's default schema size; Honcho's "
-    "pgvector HNSW store caps at 2000, so the 2048 used by other arms is not "
-    "possible without replacing the developer's vector store); Honcho sends "
-    "encoding_format=float itself for unknown hosts",
+    "Nemotron, truncated to 1536 dimensions through the request's dimensions "
+    "parameter (the other arms use the native 2048): Honcho's vector schema is "
+    "1536 and its pgvector HNSW store caps at 2000, so 2048 would need a "
+    "replaced vector store; the preflight checks the returned size; Honcho "
+    "sends encoding_format=float itself for unknown hosts",
+    "LLM proxy hop timeout = the run provider's timeout_s (300 s): "
+    "configs/honcho.json llm.request_timeout_s, checked against provider.json "
+    "timeout_s at run start; the hop used to cut a deriver call at 180 s, so a "
+    "call the provider allows to run 300 s came back as a 502",
+    "recall is the plugin's SessionStart snapshot as shipped: recall.ts reads "
+    "userPeer.context({maxConclusions, includeMostFrequent}) with no search "
+    "query (recall.ts:34), so it neither depends on the probe query nor on "
+    "embeddings, and the probe does not wait for embedding work; the "
+    "UserPromptSubmit prompt hook injects nothing (injectPerPrompt off)",
     "every Honcho LLM module (deriver, summary, dream deduction/induction, "
     "dialectic levels) uses the run model through the metering route with "
     "thinking_effort = provider.json memory_reasoning_effort; the organizer "
@@ -169,6 +188,30 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "metering route (BudgetGuard.reserve per capture + record_cost settle)",
     "Hermes tool names in the corpus (terminal, read_file, ...) are not Codex "
     "shell names, so the plugin's summarizer records them as 'used <tool>'",
+    "hook timeouts: the harness bounds every hook at limits.hook_timeout_s "
+    "(60 s); the plugin's own bounds are recall 30 s, prompt 20 s, observe 10 s, "
+    "writeback 30 s (codex.ts:44-74). A hook slower than its plugin bound is "
+    "counted in hooks_over_vendor_timeout and is not failed: the harness is "
+    "more tolerant under the benchmark's parallel load, which never lowers "
+    "the product's result",
+    "created_at of documents and conclusions is the server's insertion time "
+    "(crud/document.py:284, crud/collection.py:312-350), not the recorded "
+    "session time; messages keep the recorded row time (the plugin's createdAt). "
+    "Recent-first ordering of conclusions follows the replay's insertion order",
+    "mcp_tool_calls = 0 and embedding_cost_usd = 0.0 are constants by design, "
+    "not measurements: no MCP server is registered (the benchmark's rule is "
+    "injection only) and the local embedding infrastructure is not tariffed",
+    "plugin.commit (2b0444cc, configs/honcho.json) is the developer's stated "
+    "commit and is not confirmed by the artifact; the run verifies the entrypoint "
+    "and package.json sha256 pins only",
+    "embedding gate before settle: the barrier waits until /deriver/metrics "
+    "reports embeddings_pending_due == 0 on a measurement taken after the wait "
+    "started; embeddings_pending is not the gate because it is shared by every "
+    "family and also counts rows in sync backoff (up to 20 tries, 10 minutes "
+    "apart), so one failing row would hold every settle for hours. The count is "
+    "global, so the other families' embedding work is inside the wait too. A "
+    "wait still due at the barrier deadline fails that family (counted as "
+    "embedding_wait_timeouts)",
     "timezone=UTC in hook env and server TZ",
 )
 
@@ -214,7 +257,9 @@ _PLUGIN_KEYS = frozenset(
     }
 )
 _SERVICE_KEYS = frozenset({"port", "timezone"})
-_LLM_KEYS = frozenset({"model", "base_url", "api_key_env", "api_key_token_file"})
+_LLM_KEYS = frozenset(
+    {"model", "base_url", "api_key_env", "api_key_token_file", "request_timeout_s"}
+)
 _EMBEDDING_KEYS = frozenset(
     {"upstream_base_url", "model", "dimensions", "api_key_env", "api_key_token_file"}
 )
@@ -251,6 +296,28 @@ _TELESCOPE_SETTLED_KEYS: dict[str, str] = {
     "embedding_calls": "honcho_settled_embedding_calls",
     "embedding_tokens": "honcho_settled_embedding_tokens",
 }
+
+# The pinned plugin's own hook bounds (src/connectors/codex.ts:44-74). The
+# harness runs every hook under limits.hook_timeout_s; a hook slower than the
+# plugin's bound would have been killed by a real Codex host.
+_VENDOR_HOOK_TIMEOUT_S: dict[str, float] = {
+    "recall": 30.0,
+    "prompt": 20.0,
+    "observe": 10.0,
+    "writeback": 30.0,
+}
+
+# The plugin's flush (src/hooks/flush.ts:13-40) splits an entry longer than
+# MAX_CHARS into parts and sends at most BATCH_LIMIT parts per entry. Mirrored
+# so the server's message count can be compared with what was queued.
+_PLUGIN_MAX_CHARS = 24000
+_PLUGIN_BATCH_LIMIT = 100
+# What JavaScript's trimStart() strips (WhiteSpace and LineTerminator).
+_JS_WHITESPACE = (
+    "\t\n\x0b\x0c\r         "
+    "         　﻿"
+)
+_WORKSPACE_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 # ---------------------------------------------------------------------------
@@ -419,6 +486,7 @@ class ResolvedHonchoConfig:
     llm_base_url: str
     llm_api_key_env: str | None
     llm_api_key_token_file: str | None
+    llm_request_timeout_s: float
     embedding_upstream_base_url: str
     embedding_model: str
     embedding_dimensions: int
@@ -502,6 +570,7 @@ class ResolvedHonchoConfig:
                 "base_url": self.llm_base_url,
                 "api_key_env": self.llm_api_key_env,
                 "api_key_token_file": self.llm_api_key_token_file,
+                "request_timeout_s": self.llm_request_timeout_s,
             },
             "embedding": {
                 "upstream_base_url": self.embedding_upstream_base_url,
@@ -541,8 +610,14 @@ def validate_honcho_config(
     *,
     run_base_url: str | None = None,
     run_model: str | None = None,
+    run_timeout_s: float | None = None,
 ) -> ResolvedHonchoConfig:
-    """Validate the honcho template strictly; inherit run model/url."""
+    """Validate the honcho template strictly; inherit run model/url.
+
+    ``run_timeout_s`` is the run provider's ``timeout_s``: when given, the
+    template's ``llm.request_timeout_s`` must equal it, so the proxy hop
+    never cuts a call the provider is allowed to finish.
+    """
 
     if not isinstance(raw, Mapping):
         raise _err("expected a JSON object")
@@ -617,6 +692,13 @@ def validate_honcho_config(
     if not llm_key_env and not llm_key_file:
         raise _err(
             "llm credential reference is required (api_key_env or api_key_token_file)"
+        )
+    llm_timeout = _positive_float(llm.get("request_timeout_s"), "llm.request_timeout_s")
+    if run_timeout_s is not None and llm_timeout != float(run_timeout_s):
+        raise _err(
+            f"llm.request_timeout_s ({llm_timeout:g}) must equal the run provider "
+            f"timeout_s ({float(run_timeout_s):g}): the proxy hop may not cut a "
+            "call the provider is allowed to finish"
         )
 
     embedding = _section(raw, "embedding")
@@ -713,6 +795,7 @@ def validate_honcho_config(
         llm_base_url=llm_base_url,
         llm_api_key_env=llm_key_env,
         llm_api_key_token_file=llm_key_file,
+        llm_request_timeout_s=llm_timeout,
         embedding_upstream_base_url=emb_base,
         embedding_model=emb_model,
         embedding_dimensions=emb_dims,
@@ -819,6 +902,59 @@ def honcho_recall_items(additional_context: str) -> tuple[list[str], str, int]:
     return items, open_tag, dropped
 
 
+def _utf16_units(text: str) -> str:
+    """The text with one Python character per UTF-16 code unit.
+
+    The plugin measures and cuts strings in UTF-16 code units, where an
+    emoji is two units; counting code points would split long texts apart.
+    """
+
+    data = text.encode("utf-16-le", "surrogatepass")
+    return "".join(chr(data[i] | (data[i + 1] << 8)) for i in range(0, len(data), 2))
+
+
+def _plugin_split(text: str, max_len: int) -> list[str]:
+    """Mirror of the plugin's splitText (flush.ts), on UTF-16 code units."""
+
+    chunks: list[str] = []
+    rest = text
+    while len(rest) > max_len:
+        cut = rest.rfind("\n", 0, max_len + 1)
+        if cut < max_len * 0.25:
+            cut = rest.rfind(" ", 0, max_len + 1)
+        if cut < max_len * 0.25:
+            cut = max_len
+        chunks.append(rest[:cut])
+        rest = rest[cut:].lstrip(_JS_WHITESPACE)
+    if rest:
+        chunks.append(rest)
+    return chunks
+
+
+def plugin_message_parts(role: str, text: str) -> int:
+    """Messages the plugin's flush sends for one queue entry (chunkText mirror).
+
+    A tool entry is sent as ``[tool] <text>``; an entry above the plugin's
+    character ceiling is sent as ``[part i/n]`` pieces, at most the batch limit.
+    """
+
+    body = _utf16_units(f"[tool] {text}" if role == "tool" else text)
+    if len(body) <= _PLUGIN_MAX_CHARS:
+        return 1
+    total = 1
+    chunks: list[str] = []
+    for _ in range(16):
+        label_budget = len(f"[part {total}/{total}] ")
+        chunks = _plugin_split(body, max(1, _PLUGIN_MAX_CHARS - label_budget))
+        if len(chunks) == total or (
+            len(f"[part {len(chunks)}/{len(chunks)}] ") == label_budget
+        ):
+            total = len(chunks)
+            break
+        total = len(chunks)
+    return min(len(chunks), _PLUGIN_BATCH_LIMIT)
+
+
 # ---------------------------------------------------------------------------
 # Hook subprocess
 # ---------------------------------------------------------------------------
@@ -873,8 +1009,19 @@ class _Counters:
     recall_lines_dropped: int = 0
     flush_calls: int = 0
     messages_queued: int = 0
-    dreams_scheduled: int = 0
+    dream_requests: int = 0
+    dreams_confirmed: int = 0
+    dreams_auto: int = 0
     barrier_wait_s: float = 0.0
+    embedding_wait_s: float = 0.0
+    embedding_wait_timeouts: int = 0
+    llm_4xx: int = 0
+    deriver_failed_items: int = 0
+    families_without_conclusions: int = 0
+    hooks_over_vendor_timeout: int = 0
+    messages_on_server: int = 0
+    messages_expected: int = 0
+    duplicate_messages: int = 0
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
     extraction_completion_tokens: int = 0
@@ -908,7 +1055,17 @@ _STATS_INT_KEYS = (
     "search_calls",
     "flush_calls",
     "messages_queued",
-    "dreams_scheduled",
+    "dream_requests",
+    "dreams_confirmed",
+    "dreams_auto",
+    "embedding_wait_timeouts",
+    "llm_4xx",
+    "deriver_failed_items",
+    "families_without_conclusions",
+    "hooks_over_vendor_timeout",
+    "messages_on_server",
+    "messages_expected",
+    "duplicate_messages",
     "extraction_calls",
     "extraction_prompt_tokens",
     "extraction_completion_tokens",
@@ -945,6 +1102,7 @@ class HonchoBackend:
         guard: BudgetGuard | None = None,
         sleep_fn: Callable[[float], None] | None = None,
         clock: Callable[[], float] | None = None,
+        wall_clock: Callable[[], float] | None = None,
     ) -> None:
         if (budget_tokens is not None and budget_tokens <= 0) or top_k <= 0:
             raise SessionActionError("honcho backend budgets must be positive")
@@ -967,6 +1125,11 @@ class HonchoBackend:
         self.guard = guard
         self._sleep = sleep_fn or time.sleep
         self._clock = clock or time.monotonic
+        # Wall clock: the proxy ledger stamps rows with time.time(), so the
+        # family window and the settle gate are compared on that clock.
+        self._wall = wall_clock or time.time
+        # The family window opens at its first hook call (see _call_hook).
+        self._window_start_wall: float | None = None
         self._stats = _Counters()
         self._error: BaseException | None = None
         self._prepared = False
@@ -1098,6 +1261,27 @@ class HonchoBackend:
             sent = 0
         return total, max(0, sent)
 
+    def _queue_entries(self, home: Path, session_id: str) -> list[Mapping[str, Any]]:
+        """The plugin's queue entries (``{role, text, at}`` lines) of one session."""
+
+        queue_dir = home / "codex" / "queue"
+        key = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
+        try:
+            raw = (queue_dir / f"{key}.jsonl").read_text(encoding="utf-8")
+        except OSError:
+            return []
+        entries: list[Mapping[str, Any]] = []
+        for line in raw.split("\n"):
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, Mapping):
+                entries.append(item)
+        return entries
+
     def _context_cache_written(self, home: Path, session_id: str) -> bool:
         key = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
         return (home / "codex" / "context" / f"{key}.json").is_file()
@@ -1192,6 +1376,9 @@ class HonchoBackend:
         clock_ms: int | None = None,
     ) -> tuple[dict[str, Any], bool]:
         self._stats.hook_calls += 1
+        if self._window_start_wall is None:
+            self._window_start_wall = self._wall()
+        started = time.monotonic()
         try:
             code, stdout, _stderr = self._hook_runner(
                 self._argv(verb, clock=clock_ms is not None),
@@ -1201,8 +1388,10 @@ class HonchoBackend:
                 env=self._hook_env(home, clock_ms),
             )
         except Exception:
+            self._note_hook_duration(verb, started)
             self._stats.hook_failures += 1
             return {}, False
+        self._note_hook_duration(verb, started)
         if code != 0:
             self._stats.hook_failures += 1
             return {}, False
@@ -1214,6 +1403,11 @@ class HonchoBackend:
         except ValueError:
             return {"additionalContext": text}, True
         return (dict(parsed) if isinstance(parsed, Mapping) else {}), True
+
+    def _note_hook_duration(self, verb: str, started: float) -> None:
+        bound = _VENDOR_HOOK_TIMEOUT_S.get(verb)
+        if bound is not None and time.monotonic() - started > bound:
+            self._stats.hooks_over_vendor_timeout += 1
 
     def _fail(self, message: str, exc: BaseException | None = None) -> Any:
         error = MemoryBackendError(message)
@@ -1527,7 +1721,7 @@ class HonchoBackend:
                 )
             self._dream_baseline[observer] = count
             self._last_dream_ts[observer] = source_now
-            self._stats.dreams_scheduled += 1
+            self._stats.dream_requests += 1
             self.dream_log.append(
                 {
                     "observer": observer,
@@ -1546,8 +1740,180 @@ class HonchoBackend:
         self._flush_queue(deadline)
         self._wait_drained(deadline, phase="derive")
         self._dream_gate(deadline)
+        self._wait_embeddings(deadline)
         self._stats.barrier_wait_s += max(0.0, self._clock() - started)
         self._settle_proxy(stage_captures=stage_captures)
+        self._check_family()
+
+    def _server_call(self, name: str, *args: Any) -> Any:
+        """A server observation the family check needs; unknown means failure."""
+
+        fn = getattr(self.server, name, None)
+        if not callable(fn):
+            self._fail(
+                f"honcho: server exposes no {name}; the family check cannot run "
+                f"for scenario {self.scenario_id}"
+            )
+        try:
+            return fn(*args)
+        except MemoryBackendError:
+            raise
+        except Exception as exc:
+            self._fail(
+                f"honcho: {name} failed for scenario {self.scenario_id}: "
+                f"{type(exc).__name__}: {exc}",
+                exc,
+            )
+
+    def _deriver_metrics(self) -> Mapping[str, Any] | None:
+        fn = getattr(self.server, "deriver_metrics", None)
+        if not callable(fn):
+            self._fail(
+                "honcho: server exposes no deriver_metrics; the embedding gate "
+                f"cannot run for scenario {self.scenario_id}"
+            )
+        try:
+            value = fn()
+        except Exception:
+            return None
+        if not isinstance(value, Mapping):
+            return None
+        for key in ("embeddings_pending", "embeddings_pending_due", "measured_at"):
+            number = value.get(key)
+            if not isinstance(number, (int, float)) or isinstance(number, bool):
+                return None
+        return value
+
+    def _wait_embeddings(self, deadline: float) -> None:
+        """Wait for due embedding work before the settle reads the counters.
+
+        The gate is a server measurement taken after this wait began (the
+        server polls its counts every 30 s) with ``embeddings_pending_due == 0``.
+        ``embeddings_pending`` is not the gate: it includes rows in sync
+        backoff (up to 20 attempts, 10 minutes apart), so one failing row
+        would hold every settle for hours. The count is global, so the other
+        families' embedding work is inside the wait as well. Past the barrier
+        deadline the family fails: a settle read before the vectors are
+        written would miss their cost.
+        """
+
+        started_wall = self._wall()
+        started = self._clock()
+        while True:
+            metrics = self._deriver_metrics()
+            if (
+                metrics is not None
+                and float(metrics["measured_at"]) >= started_wall
+                and int(metrics["embeddings_pending_due"]) == 0
+            ):
+                self._stats.embedding_wait_s += max(0.0, self._clock() - started)
+                return
+            if self._clock() >= deadline:
+                self._stats.embedding_wait_s += max(0.0, self._clock() - started)
+                self._stats.embedding_wait_timeouts += 1
+                self._fail(
+                    "honcho: embedding work still due at the barrier deadline "
+                    f"for scenario {self.scenario_id} "
+                    f"(barrier_timeout_s={self.config.limits.barrier_timeout_s}); "
+                    "the settle would miss the cost of unwritten vectors"
+                )
+            self._sleep(self.config.limits.poll_interval_s)
+
+    def _expected_plugin_messages(self) -> int:
+        total = 0
+        for entry in self._queue_entries(self._seed_home, self._seed_session_id()):
+            text = entry.get("text")
+            total += plugin_message_parts(
+                str(entry.get("role") or ""), text if isinstance(text, str) else ""
+            )
+        return total
+
+    def _check_family(self) -> None:
+        """What the deriver can lose without an error, checked after settle.
+
+        The LLM window is ``[first hook call, now]`` of this family. The
+        provider route is shared by the parallel families, so a final 4xx
+        inside the window fails every family whose window covers it: the
+        attribution is conservative and may fail a family for a neighbour's
+        answer. Server-side counts are read per workspace (the family's own).
+        """
+
+        window_end = self._wall()
+        window_start = (
+            self._window_start_wall
+            if self._window_start_wall is not None
+            else window_end
+        )
+        rejections = self._server_call(
+            "llm_rejections_between", window_start, window_end
+        )
+        self._stats.llm_4xx = len(rejections)
+        if rejections:
+            codes = sorted({int(status) for _at, status in rejections})
+            self._fail(
+                "honcho: "
+                f"{len(rejections)} LLM call(s) answered HTTP "
+                f"{'/'.join(str(code) for code in codes)} inside family "
+                f"{self.scenario_id}'s window; the deriver stores such a call "
+                "as an empty result without an error, so this family's memory "
+                "is incomplete"
+            )
+        counts = self._workspace_db_counts()
+        self._stats.deriver_failed_items = counts["failed_items"]
+        self._stats.dreams_confirmed = counts["dreams_manual"]
+        self._stats.dreams_auto = counts["dreams_auto"]
+        if counts["failed_items"] > 0:
+            self._fail(
+                f"honcho: {counts['failed_items']} deriver queue item(s) ended in "
+                f"an error for scenario {self.scenario_id}; their messages were "
+                "not derived"
+            )
+        # Every queued entry was delivered before this point (_flush_queue),
+        # and the server stores each message it receives (create_messages
+        # does not deduplicate). So fewer stored messages than the plugin's
+        # split of the queue is a loss; more is a duplicate that the plugin's
+        # retry sent, counted and not failed.
+        queued = self._queue_lines(self._seed_home, self._seed_session_id())[0]
+        expected = self._expected_plugin_messages()
+        self._stats.messages_on_server = counts["messages"]
+        self._stats.messages_expected = expected
+        self._stats.duplicate_messages = max(0, counts["messages"] - expected)
+        if counts["messages"] < expected:
+            self._fail(
+                f"honcho: {expected - counts['messages']} message(s) of the plugin "
+                f"queue never reached the server for scenario {self.scenario_id} "
+                f"({counts['messages']} stored, {expected} expected from "
+                f"{queued} queued entries)"
+            )
+        explicit = self._explicit_conclusions_total()
+        if explicit == 0 and self._stats.captures > 0:
+            self._stats.families_without_conclusions = 1
+            self._fail(
+                f"honcho: no explicit conclusions in workspace of scenario "
+                f"{self.scenario_id} after {self._stats.captures} captures; the "
+                "deriver produced nothing, or lost what it derived"
+            )
+
+    def _workspace_db_counts(self) -> dict[str, int]:
+        value = self._server_call("workspace_db_counts", self.workspace)
+        keys = ("failed_items", "messages", "dreams_manual", "dreams_auto")
+        if not isinstance(value, Mapping) or any(
+            not isinstance(value.get(key), int) or isinstance(value.get(key), bool)
+            for key in keys
+        ):
+            self._fail(
+                f"honcho: database counts unreadable for scenario {self.scenario_id}"
+            )
+        return {key: int(value[key]) for key in keys}
+
+    def _explicit_conclusions_total(self) -> int:
+        value = self._server_call("explicit_conclusion_total", self.workspace)
+        if not isinstance(value, int) or isinstance(value, bool):
+            self._fail(
+                "honcho: explicit conclusion total unknown for scenario "
+                f"{self.scenario_id}; refusing to pass the family check"
+            )
+        return int(value)
 
     # -- metering (telescoping settle) ---------------------------------------------
 
@@ -1731,7 +2097,7 @@ class HonchoBackend:
             "hook_failures": self._stats.hook_failures,
             "seed_recall_discarded": self._stats.seed_recall_calls,
             "workspace": self.workspace,
-            "dreams_scheduled": self._stats.dreams_scheduled,
+            "dream_requests": self._stats.dream_requests,
         }
         return MemoryContext(
             text=text,
@@ -1769,8 +2135,19 @@ class HonchoBackend:
             "search_calls": s.recall_calls,
             "flush_calls": s.flush_calls,
             "messages_queued": s.messages_queued,
-            "dreams_scheduled": s.dreams_scheduled,
+            "dream_requests": s.dream_requests,
+            "dreams_confirmed": s.dreams_confirmed,
+            "dreams_auto": s.dreams_auto,
+            "llm_4xx": s.llm_4xx,
+            "deriver_failed_items": s.deriver_failed_items,
+            "families_without_conclusions": s.families_without_conclusions,
+            "hooks_over_vendor_timeout": s.hooks_over_vendor_timeout,
+            "messages_on_server": s.messages_on_server,
+            "messages_expected": s.messages_expected,
+            "duplicate_messages": s.duplicate_messages,
             "barrier_wait_s": round(s.barrier_wait_s, 3),
+            "embedding_wait_s": round(s.embedding_wait_s, 3),
+            "embedding_wait_timeouts": s.embedding_wait_timeouts,
             "extraction_calls": s.extraction_calls,
             "extraction_prompt_tokens": s.extraction_prompt_tokens,
             "extraction_completion_tokens": s.extraction_completion_tokens,
@@ -1802,6 +2179,11 @@ class HonchoBackend:
         row["barrier_wait_s"] = round(
             float(after.get("barrier_wait_s") or 0.0)
             - float(before.get("barrier_wait_s") or 0.0),
+            3,
+        )
+        row["embedding_wait_s"] = round(
+            float(after.get("embedding_wait_s") or 0.0)
+            - float(before.get("embedding_wait_s") or 0.0),
             3,
         )
         row["embedding_cost_usd"] = 0.0

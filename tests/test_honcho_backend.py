@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -15,6 +16,7 @@ import pytest
 from harness import honcho_backend as hb
 from harness.mem0_oss_backend import MemoryBackendError
 from harness.session_action_baselines import SessionActionError
+from tests.fake_honcho_api import ObservedFakeServer
 from tests.honcho_fakes import (
     RUN_BASE_URL,
     RUN_MODEL,
@@ -29,19 +31,52 @@ from tests.honcho_fakes import (
 BASE_TS = 1_765_400_000.0
 
 
+def _queued(backend):
+    """Stored-message count of the family's workspace: one per queued entry."""
+
+    return lambda: backend._queue_lines(backend._seed_home, backend._seed_session_id())[0]
+
+
 def _backend(tmp_path, hooks=None, server=None, **kwargs):
     resolved = kwargs.pop("resolved", None) or resolved_for_tests(tmp_path)
-    return hb.HonchoBackend(
+    server = server or ObservedFakeServer()
+    backend = hb.HonchoBackend(
         resolved,
         scenario_id=kwargs.pop("scenario_id", "K1"),
         workdir=tmp_path / "work",
         budget_tokens=kwargs.pop("budget_tokens", 4096),
         top_k=kwargs.pop("top_k", 50),
-        server=server or FakeServer(),
+        server=server,
         hook_runner=hooks or FakePluginHooks(),
         run_token="tok1",
         sleep_fn=lambda _s: None,
         **kwargs,
+    )
+    stored = getattr(server, "messages_by_workspace", None)
+    if stored is not None:
+        stored[backend.workspace] = _queued(backend)
+    return backend
+
+
+class _Ticker:
+    """A clock that moves only when the backend sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _write_queue(backend, entries):
+    queue = backend._seed_home / "codex" / "queue"
+    queue.mkdir(parents=True, exist_ok=True)
+    key = re.sub(r"[^a-zA-Z0-9_-]", "_", backend._seed_session_id())
+    (queue / f"{key}.jsonl").write_text(
+        "".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8"
     )
 
 
@@ -133,7 +168,7 @@ def test_extract_tool_events_pairs_calls_with_results():
 
 def test_ingest_feeds_hooks_in_codex_order_and_settles(tmp_path):
     hooks = FakePluginHooks()
-    server = FakeServer()
+    server = ObservedFakeServer()
     backend = _backend(tmp_path, hooks=hooks, server=server)
     stats = backend.ingest_rounds([segment("r1", BASE_TS), segment("r2", BASE_TS + 100)])
     assert stats["captures"] == 2
@@ -193,7 +228,7 @@ def test_flush_retries_then_fails_when_queue_never_delivers(tmp_path):
 
 
 def test_barrier_waits_for_deriver_then_times_out(tmp_path):
-    server = FakeServer()
+    server = ObservedFakeServer()
     server.statuses = [{"pending_work_units": 3, "in_progress_work_units": 1}] * 10_000
     ticks = iter(range(0, 10_000_000, 600))
     backend = _backend(tmp_path, server=server, clock=lambda: float(next(ticks)))
@@ -203,7 +238,7 @@ def test_barrier_waits_for_deriver_then_times_out(tmp_path):
 
 
 def test_barrier_drains_after_busy_polls(tmp_path):
-    server = FakeServer()
+    server = ObservedFakeServer()
     server.statuses = [
         {"pending_work_units": 2, "in_progress_work_units": 0},
         {"pending_work_units": 0, "in_progress_work_units": 1},
@@ -215,7 +250,7 @@ def test_barrier_drains_after_busy_polls(tmp_path):
 
 
 def test_metered_zero_fails_loudly(tmp_path):
-    server = FakeServer()
+    server = ObservedFakeServer()
     server.meter = False
     backend = _backend(tmp_path, server=server)
     with pytest.raises(MemoryBackendError, match="metered zero"):
@@ -236,7 +271,7 @@ def test_no_capture_fails(tmp_path):
 
 
 def test_dream_gate_uses_developer_threshold_on_recorded_clock(tmp_path):
-    server = FakeServer()
+    server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server)
     threshold = backend.config.dream_document_threshold
     # Below threshold: no dream.
@@ -258,14 +293,14 @@ def test_dream_gate_uses_developer_threshold_on_recorded_clock(tmp_path):
     server.conclusions = {"user": 3 * threshold + 20}
     backend.ingest_rounds([segment("r4", BASE_TS + hours * 3600 + 200)])
     assert len(server.dreams) == 2
-    assert backend.stats()["dreams_scheduled"] == 2
+    assert backend.stats()["dream_requests"] == 2
 
 
 def test_barrier_fails_when_queue_status_unknown(tmp_path):
     # F2: queue status None (e.g. a 404 from the honcho server, which
     # HonchoServer now maps to None) is not "drained": the barrier
     # waits and then fails loudly at its deadline.
-    server = FakeServer()
+    server = ObservedFakeServer()
     server.queue_status = lambda _ws: None
     ticks = iter(range(0, 10_000_000, 600))
     backend = _backend(tmp_path, server=server, clock=lambda: float(next(ticks)))
@@ -277,7 +312,7 @@ def test_barrier_fails_when_queue_status_unknown(tmp_path):
 def test_dream_gate_fails_closed_when_count_unknown(tmp_path):
     # F3: an unreadable explicit-conclusion count must fail the stage,
     # not silently skip the dream.
-    server = FakeServer()
+    server = ObservedFakeServer()
     server.explicit_conclusion_count = lambda *_a: None
     backend = _backend(tmp_path, server=server)
     with pytest.raises(MemoryBackendError, match="count unknown"):
@@ -289,7 +324,7 @@ def test_dream_gate_fails_closed_without_recorded_clock(tmp_path):
     # F3: with no recorded source clock the min-hours threshold cannot
     # be evaluated, so the gate errors instead of scheduling (which
     # would bypass the 8h rule) or skipping silently.
-    server = FakeServer()
+    server = ObservedFakeServer()
     backend = _backend(tmp_path, server=server)
     threshold = backend.config.dream_document_threshold
     server.conclusions = {"user": threshold + 5, "assistant": threshold + 5}
@@ -300,7 +335,7 @@ def test_dream_gate_fails_closed_without_recorded_clock(tmp_path):
 
 
 def test_dream_gate_fails_closed_without_schedule_endpoint(tmp_path):
-    server = FakeServer()
+    server = ObservedFakeServer()
     server.schedule_dream = None
     backend = _backend(tmp_path, server=server)
     backend._history_floor = BASE_TS
@@ -418,7 +453,7 @@ def test_real_plugin_against_fake_api(tmp_path):
     api = FakeHonchoApi(representation="The user prefers pnpm", peer_card=["Name: Stas"])
     api.start()
     try:
-        server = FakeServer()
+        server = ObservedFakeServer()
         server.base_url = api.base_url
         backend = hb.HonchoBackend(
             resolved,
@@ -429,6 +464,9 @@ def test_real_plugin_against_fake_api(tmp_path):
             server=server,
             run_token="tok1",
         )
+        # The fake stores what the real plugin queued, one message per entry
+        # here (the entries are short), as the server would.
+        server.messages_by_workspace[backend.workspace] = _queued(backend)
         stats = backend.ingest_rounds([segment("r1", BASE_TS)])
         assert stats["captures"] == 1
         assert stats["hook_failures"] == 0
@@ -445,3 +483,166 @@ def test_real_plugin_against_fake_api(tmp_path):
         assert "honcho.dev" not in ctx.text
     finally:
         api.stop()
+
+
+def test_llm_timeout_must_match_the_provider_timeout():
+    raw = load_raw()
+    assert raw["llm"]["request_timeout_s"] == 300
+    run = {"run_base_url": RUN_BASE_URL, "run_model": RUN_MODEL}
+    resolved = hb.validate_honcho_config(raw, run_timeout_s=300.0, **run)
+    assert resolved.llm_request_timeout_s == 300.0
+    with pytest.raises(SessionActionError, match="request_timeout_s"):
+        hb.validate_honcho_config(raw, run_timeout_s=180.0, **run)
+    raw["llm"].pop("request_timeout_s")
+    with pytest.raises(SessionActionError, match="request_timeout_s"):
+        hb.validate_honcho_config(raw, run_timeout_s=300.0, **run)
+
+
+def test_embedding_gate_passes_on_a_fresh_measurement_with_no_due_work(tmp_path):
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1000.0)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    server.metrics_script = [
+        # Measured before the wait began: not evidence of the present.
+        {"embeddings_pending": 9, "embeddings_pending_due": 0, "measured_at": 999.0},
+        # Rows in sync backoff count as pending, not as due: the gate passes.
+        {"embeddings_pending": 9, "embeddings_pending_due": 0, "measured_at": 1001.0},
+    ]
+    backend._wait_embeddings(deadline=3600.0)
+    assert server.metrics_calls == 2
+    stats = backend.stats()
+    assert stats["embedding_wait_timeouts"] == 0
+    assert stats["embedding_wait_s"] == round(ticker.now, 3) > 0
+
+
+def test_embedding_wait_past_the_deadline_fails_the_family(tmp_path):
+    ticker = _Ticker()
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1000.0)
+    backend._clock = ticker
+    backend._sleep = ticker.sleep
+    server.metrics_pending_due = 4
+    with pytest.raises(MemoryBackendError, match="embedding work still due"):
+        backend._wait_embeddings(deadline=600.0)
+    stats = backend.stats()
+    assert stats["embedding_wait_timeouts"] == 1
+    assert stats["embedding_wait_s"] >= 600.0
+
+
+def test_llm_4xx_inside_the_family_window_fails_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
+    backend._window_start_wall = 1000.0
+    server.llm_rejections = [(900.0, 400), (1100.0, 429), (1300.0, 400)]
+    with pytest.raises(MemoryBackendError, match="HTTP 429"):
+        backend._check_family()
+    assert backend.stats()["llm_4xx"] == 1
+
+
+def test_llm_4xx_outside_the_family_window_is_not_attributed(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server, wall_clock=lambda: 1200.0)
+    backend._window_start_wall = 1000.0
+    server.llm_rejections = [(900.0, 400), (1300.0, 400)]
+    backend._check_family()
+    assert backend.stats()["llm_4xx"] == 0
+
+
+def test_failed_queue_items_fail_the_family(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.failed_items = 2
+    with pytest.raises(MemoryBackendError, match="ended in an error"):
+        backend._check_family()
+    assert backend.stats()["deriver_failed_items"] == 2
+
+
+def test_family_without_explicit_conclusions_fails_only_after_captures(tmp_path):
+    server = ObservedFakeServer()
+    server.explicit_total = 0
+    backend = _backend(tmp_path, server=server)
+    backend._check_family()  # nothing captured, nothing to conclude
+    backend._stats.captures = 3
+    with pytest.raises(MemoryBackendError, match="no explicit conclusions"):
+        backend._check_family()
+    assert backend.stats()["families_without_conclusions"] == 1
+
+
+def test_unknown_conclusion_total_fails_closed(tmp_path, monkeypatch):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    monkeypatch.setattr(server, "explicit_conclusion_total", lambda workspace: None)
+    with pytest.raises(MemoryBackendError, match="refusing to pass"):
+        backend._check_family()
+
+
+def test_dream_requests_stay_apart_from_confirmed_and_auto_dreams(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    server.dreams_manual = 2
+    server.dreams_auto = 3
+    backend._check_family()
+    stats = backend.stats()
+    assert stats["dream_requests"] == 0
+    assert stats["dreams_confirmed"] == 2
+    assert stats["dreams_auto"] == 3
+
+
+def test_messages_short_of_the_plugin_split_fail_and_extra_ones_are_counted(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    _write_queue(
+        backend,
+        [
+            {"role": "user", "text": "hello"},
+            {"role": "tool", "text": "used Read"},
+            # The plugin sends a 30000-character entry as two parts.
+            {"role": "user", "text": "x" * 30000},
+        ],
+    )
+    server.messages_by_workspace[backend.workspace] = lambda: 3
+    with pytest.raises(MemoryBackendError, match="never reached the server"):
+        backend._check_family()
+    stats = backend.stats()
+    assert stats["messages_expected"] == 4
+    assert stats["messages_on_server"] == 3
+    server.messages_by_workspace[backend.workspace] = lambda: 6
+    backend._check_family()
+    assert backend.stats()["duplicate_messages"] == 2
+
+
+def test_plugin_split_mirror_counts_parts_as_the_plugin_does():
+    assert hb.plugin_message_parts("user", "hello") == 1
+    assert hb.plugin_message_parts("user", "x" * 24000) == 1
+    assert hb.plugin_message_parts("user", "x" * 24001) == 2
+    # The plugin measures UTF-16 code units: an emoji is two of them.
+    assert hb.plugin_message_parts("user", "\U0001F600" * 11999) == 1
+    assert hb.plugin_message_parts("user", "\U0001F600" * 12001) == 2
+    # A tool entry is sent with its "[tool] " prefix.
+    assert hb.plugin_message_parts("tool", "x" * 23993) == 1
+    assert hb.plugin_message_parts("tool", "x" * 23994) == 2
+    # The batch limit caps the parts of one entry.
+    assert hb.plugin_message_parts("user", "x" * 2_500_000) == 100
+
+
+def test_hooks_over_the_vendor_timeout_are_counted_not_failed(tmp_path, monkeypatch):
+    monkeypatch.setitem(hb._VENDOR_HOOK_TIMEOUT_S, "observe", -1.0)
+    backend = _backend(tmp_path)
+    backend._call_hook(
+        "observe",
+        {
+            "session_id": backend._seed_session_id(),
+            "cwd": str(tmp_path),
+            "tool_name": "Read",
+        },
+        home=backend._seed_home,
+    )
+    assert backend.stats()["hooks_over_vendor_timeout"] == 1
+
+
+def test_family_check_fails_closed_without_the_server_observations(tmp_path):
+    backend = _backend(tmp_path, server=FakeServer())
+    with pytest.raises(MemoryBackendError, match="exposes no llm_rejections_between"):
+        backend._check_family()

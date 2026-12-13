@@ -939,6 +939,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
             load_json(honcho_path),
             run_base_url=str(config.get("base_url") or "") or None,
             run_model=str(config.get("model") or "") or None,
+            run_timeout_s=config.get("timeout_s"),
         )
         config["honcho_file"] = honcho_ref
         config["_honcho_config"] = resolved_honcho
@@ -969,6 +970,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "metering": {
                 "status": "metered_proxy",
                 "llm_model": resolved_honcho.llm_model,
+                "llm_request_timeout_s": resolved_honcho.llm_request_timeout_s,
                 "memory_reasoning_effort": config.get("memory_reasoning_effort"),
                 "embedding_model": resolved_honcho.embedding_model,
                 "embedding_dimensions": resolved_honcho.embedding_dimensions,
@@ -4118,6 +4120,35 @@ def _cognee_telescope_reconciles(
     return abs(settled_cost - expected_cost) <= 1e-9
 
 
+def _stamp_honcho_route_rejections(
+    results: Mapping[str, Any], server: Any
+) -> None:
+    """Arm-wide provider-leg 4xx counts from the server's ledger, on every row.
+
+    One route serves every family, so these are not family numbers: the
+    ledger's distinct final 4xx rows, read with max over the rows.
+    """
+
+    llm_total = getattr(server, "llm_rejections_total", None)
+    embedding_total = getattr(server, "embedding_rejections_total", None)
+    if not callable(llm_total) or not callable(embedding_total):
+        return
+    counts = {"llm_4xx": int(llm_total()), "embedding_4xx": int(embedding_total())}
+    for _trace, _calls, row in results.values():
+        if isinstance(row, dict):
+            for name, value in counts.items():
+                row[f"route_{name}"] = value
+
+
+def _honcho_route_count(arm_memory_stats: list[dict[str, Any]], name: str) -> int:
+    values = [
+        int(row[f"route_{name}"])
+        for row in arm_memory_stats
+        if row.get(f"route_{name}") is not None
+    ]
+    return max(values) if values else 0
+
+
 def _aggregate_honcho_stats(
     config: Mapping[str, Any],
     arm_memory_stats: list[dict[str, Any]],
@@ -4144,8 +4175,26 @@ def _aggregate_honcho_stats(
         "recall_lines_dropped": total("recall_lines_dropped"),
         "search_calls": total("search_calls"),
         "flush_calls": total("flush_calls"),
-        "dreams_scheduled": total("dreams_scheduled"),
+        "dream_requests": total("dream_requests"),
+        "dreams_confirmed": total("dreams_confirmed"),
+        "dreams_auto": total("dreams_auto"),
         "barrier_wait_s": round(total_cost("barrier_wait_s"), 3),
+        "embedding_wait_s": round(total_cost("embedding_wait_s"), 3),
+        "embedding_wait_timeouts": total("embedding_wait_timeouts"),
+        "deriver_failed_items": total("deriver_failed_items"),
+        "families_without_conclusions": total("families_without_conclusions"),
+        "hooks_over_vendor_timeout": total("hooks_over_vendor_timeout"),
+        "messages_on_server": total("messages_on_server"),
+        "messages_expected": total("messages_expected"),
+        "duplicate_messages": total("duplicate_messages"),
+        # Arm-wide route counts (one proxy), stamped on every row.
+        "llm_4xx": _honcho_route_count(arm_memory_stats, "llm_4xx"),
+        "embedding_4xx": _honcho_route_count(arm_memory_stats, "embedding_4xx"),
+        # Deriver answers cut at max_tokens (finish_reason "length"): counted,
+        # not a failure (see the metering route's finish_reason ledger field).
+        "extraction_length_truncated": _honcho_route_count(
+            arm_memory_stats, "extraction_length_truncated"
+        ),
         "extraction_calls": total("extraction_calls"),
         "extraction_prompt_tokens": total("extraction_prompt_tokens"),
         "extraction_completion_tokens": total("extraction_completion_tokens"),
@@ -9324,6 +9373,7 @@ def _run_honcho_family_parallel(
                 or getattr(server, "proxy_baseline0", None),
             ),
         )
+        _stamp_honcho_route_rejections(results, server)
         # Arm-end telescoping reconciliation: settled run-wide LLM
         # totals must equal final route snapshot minus baseline0.
         # On mismatch, every stage row flips metering_complete to
