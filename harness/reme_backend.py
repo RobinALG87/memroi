@@ -887,11 +887,31 @@ REME_DREAM_DEVIATION = (
     "extraction prompt and drops the tail, so the end of a longer file does "
     "not reach the dream. dream_files_over_cap counts day-D files over the cap, "
     "per dream, whether or not the product resends them; dream_max_file_chars "
-    "is the largest such body in the run. The count strips one leading front "
-    "matter block without a YAML parser, so it can differ from the product by "
-    "that block's size. A summary titled 'AutoDream failed' counts in "
-    "dream_failures like a non-zero exit, and the run goes on, as the plugin "
-    "does. ReMe's LongMemEval runner dreams at every day change and dedupes "
+    "is the largest body of a day-D file, measured before each dream, over all "
+    "dreams of the run. The harness measures before the dream, but the dream "
+    "first rebuilds each scanned day's index daily/<date>.md from its notes "
+    "(refresh_day_index, reme/steps/evolve/dream/extract.py:103-108), so the "
+    "index it packs can differ from the measured one. The count strips one "
+    "leading front matter block without a YAML parser, so it can differ from "
+    "the product by that block's size. A summary titled 'AutoDream failed' "
+    "counts in dream_failures like a non-zero exit, and the run goes on, as "
+    "the plugin does (reme/steps/evolve/dream/finish.py:93-96). A job error "
+    "counts in dream_failures and dream_job_errors, and the run goes on too. "
+    "Its answer has no summary title: it is an exception text such as "
+    "'RuntimeError: msg <- ValueError: x', which BaseJob.__call__ returns when "
+    "a step raises (reme/components/job/base_job.py:151-161), or an empty "
+    "answer. The MCP call returns it as a normal result, because "
+    "tool_error_on_failure is off by default (reme/components/service/"
+    "mcp_tools.py:40-42), and the plugin's runtime records the run as "
+    "'completed' (integrations/codex/plugins/reme/reme_runtime.py:70-74). A "
+    "job error before dream_finish_step (dream_extract_step or "
+    "dream_integrate_step) leaves the changed paths out of the dream catalog: "
+    "they are not checkpointed, and a later dream whose window covers their "
+    "day sends them again. A job error after it (auto_tag_step, the last step "
+    "of the job, reme/config/default.yaml:75-84) comes after the checkpoint: "
+    "the paths stay checkpointed and only the summary is lost. The harness does "
+    "not re-run a failed dream. ReMe's LongMemEval runner dreams at every day "
+    "change and dedupes "
     "dream_dates_triggered for the whole item; this arm deliberately does not "
     "dedupe across the item. The service's jobs.dream_cron is disabled so the "
     "schedule is deterministic"
@@ -906,9 +926,14 @@ _DREAM_SNIPPET = (
     "print(answer)\n"
 )
 # A failed dream still exits 0: dream_finish_step titles its summary
-# "AutoDream failed", and the MCP call returns that answer because the
-# service's tool_error_on_failure is off by default.
+# "AutoDream failed" (or "AutoDream completed"), and the MCP call returns that
+# answer because the service's tool_error_on_failure is off by default.
+_DREAM_DONE_TITLE = "AutoDream completed"
 _DREAM_FAILED_TITLE = "AutoDream failed"
+# A step that raises never reaches dream_finish_step: BaseJob.__call__ answers
+# with the exception text and no title (reme/components/job/base_job.py:151-161).
+# The hook record keeps the first line of such an answer, cut to this length.
+_JOB_ERROR_CHARS = 300
 # dream_finish_step lists the changed paths a run did not process.
 _DREAM_DEFERRED_LINE = re.compile(
     r"^- Deferred: (\d+) changed path\(s\) not sent this run", re.MULTILINE
@@ -922,6 +947,22 @@ def _dream_summary_failed(stdout_text: str) -> bool:
         if line.strip():
             return line.strip().startswith(_DREAM_FAILED_TITLE)
     return False
+
+
+def _dream_job_error(stdout_text: str) -> str | None:
+    """The first line of a dream answer that is no summary title, else None.
+
+    A job error answers with the step's exception text or with nothing, so its
+    first line is no title. An empty answer gives "".
+    """
+
+    first = next(
+        (line.strip() for line in (stdout_text or "").splitlines() if line.strip()),
+        "",
+    )
+    if first.startswith((_DREAM_DONE_TITLE, _DREAM_FAILED_TITLE)):
+        return None
+    return first[:_JOB_ERROR_CHARS]
 
 
 def _dream_deferred_paths(stdout_text: str) -> int:
@@ -1016,6 +1057,7 @@ class _Counters:
     cap_exceeded: bool = False
     dream_runs: int = 0
     dream_failures: int = 0
+    dream_job_errors: int = 0
     dream_deferred_paths: int = 0
     dream_runs_deferred: int = 0
     dream_files_over_cap: int = 0
@@ -1045,6 +1087,7 @@ _STATS_INT_KEYS = (
     "embedding_tokens",
     "dream_runs",
     "dream_failures",
+    "dream_job_errors",
     "dream_deferred_paths",
     "dream_runs_deferred",
     "dream_files_over_cap",
@@ -1865,7 +1908,10 @@ class RemeBackend:
         is reset by ``ingest_rounds``): the day is recorded before the run,
         so a failed dream is counted in the stats and not retried within
         the same stage. Before the run, the day's own daily files are sized
-        against the product's pack limit (``dream_files_over_cap``).
+        against the product's pack limit (``dream_files_over_cap``); the dream
+        rebuilds the day index before it packs, so the sizes are read before
+        that (see REME_DREAM_DEVIATION). A job error, an answer with no summary
+        title, counts in ``dream_failures`` and ``dream_job_errors``.
         """
 
         day = day or self._transcript_day()
@@ -1898,7 +1944,12 @@ class RemeBackend:
             )
         except Exception:
             exit_code, stdout_text = None, ""
-        failed = exit_code != 0 or _dream_summary_failed(stdout_text)
+        job_error = _dream_job_error(stdout_text)
+        failed = (
+            exit_code != 0
+            or _dream_summary_failed(stdout_text)
+            or job_error is not None
+        )
         deferred = _dream_deferred_paths(stdout_text)
         self.hook_records.append(
             {
@@ -1910,6 +1961,7 @@ class RemeBackend:
                 ).hexdigest(),
                 "exit_code": exit_code,
                 "failed": failed,
+                "job_error": job_error,
                 "deferred_paths": deferred,
                 "files_over_cap": over_cap,
                 "max_file_chars": largest,
@@ -1920,6 +1972,10 @@ class RemeBackend:
             # The plugin logs a failed nightly run and carries on; so does
             # the arm, but the failure is counted in the run stats.
             self._stats.dream_failures += 1
+        if job_error is not None:
+            # No summary came back: the product stopped at the failing step
+            # (see REME_DREAM_DEVIATION). Counted apart from failed summaries.
+            self._stats.dream_job_errors += 1
         if deferred:
             # Changed paths this run left unprocessed wait for a later dream
             # whose window covers them (see REME_DREAM_DEVIATION).
@@ -2337,6 +2393,7 @@ class RemeBackend:
             "embedding_cost_usd": 0.0,
             "dream_runs": s.dream_runs,
             "dream_failures": s.dream_failures,
+            "dream_job_errors": s.dream_job_errors,
             "dream_deferred_paths": s.dream_deferred_paths,
             "dream_runs_deferred": s.dream_runs_deferred,
             "dream_files_over_cap": s.dream_files_over_cap,

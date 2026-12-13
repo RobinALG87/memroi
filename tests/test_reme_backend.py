@@ -1410,7 +1410,7 @@ async def execute_dream(config, *, date="", hint=None, origin="manual", schedule
         handle.write(json.dumps({"date": date, "origin": origin,
                                  "scheduled_at": scheduled_at,
                                  "home": os.environ.get("CODEX_HOME")}) + "\\n")
-    return os.environ.get("FAKE_REME_DREAM_ANSWER", "dreamed")
+    return os.environ.get("FAKE_REME_DREAM_ANSWER", "AutoDream completed")
 """
 
 
@@ -1545,6 +1545,8 @@ def test_auto_dream_failure_is_counted_not_fatal(tmp_path, monkeypatch):
     stats = backend.stats()
     assert stats["dream_runs"] == 1
     assert stats["dream_failures"] == 1
+    # The snippet raised before it printed an answer: an empty answer.
+    assert stats["dream_job_errors"] == 1
 
 
 def test_auto_dream_failed_summary_counts_as_failure_and_run_goes_on(
@@ -1574,6 +1576,8 @@ def test_auto_dream_failed_summary_counts_as_failure_and_run_goes_on(
     stats = backend.stats()
     assert stats["dream_runs"] == 2
     assert stats["dream_failures"] == 2
+    # A failed summary has a title: it is not a job error.
+    assert stats["dream_job_errors"] == 0
     failed = [r["failed"] for r in backend.hook_records if r["event"] == "AutoDream"]
     assert failed == [True, True]
 
@@ -1584,6 +1588,84 @@ def test_dream_summary_failure_is_read_from_the_first_line_only():
         "AutoDream completed\n- Errors: x AutoDream failed"
     )
     assert not rb._dream_summary_failed("")
+
+
+def test_auto_dream_job_error_is_counted_and_run_goes_on(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    # A step that raises never reaches dream_finish_step: the job answers with
+    # the exception text, with no summary title, and the call still exits 0.
+    monkeypatch.setenv("FAKE_REME_DREAM_ANSWER", "RuntimeError: boom <- ValueError: x")
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    day1 = datetime(2026, 6, 26, 9, 0, tzinfo=timezone.utc).timestamp()
+    day2 = datetime(2026, 6, 27, 9, 0, tzinfo=timezone.utc).timestamp()
+    backend.ingest_rounds([_stamped(complete_segment("E2-r1"), day1)])
+    monkeypatch.setenv(
+        "FAKE_REME_DREAM_ANSWER", "AutoDream completed\n\n- Date: 2026-06-27"
+    )
+    backend.ingest_rounds([_stamped(complete_segment("E2-r2"), day2)])
+    # The run goes on: the later stage's dream still runs and completes.
+    runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
+    assert [run["date"] for run in runs] == ["2026-06-26", "2026-06-27"]
+    stats = backend.stats()
+    assert stats["dream_runs"] == 2
+    assert stats["dream_failures"] == 1
+    assert stats["dream_job_errors"] == 1
+    records = [r for r in backend.hook_records if r["event"] == "AutoDream"]
+    assert [r["failed"] for r in records] == [True, False]
+    assert records[0]["job_error"] == "RuntimeError: boom <- ValueError: x"
+    assert records[1]["job_error"] is None
+
+
+def test_auto_dream_completed_with_warnings_is_not_a_job_error(tmp_path, monkeypatch):
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    monkeypatch.setenv(
+        "FAKE_REME_DREAM_ANSWER",
+        "AutoDream completed with warnings\n\n- Date: 2026-06-27\n- Warnings: x",
+    )
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    backend.ingest_rounds([complete_segment("E2-r1")])
+    stats = backend.stats()
+    assert stats["dream_runs"] == 1
+    assert stats["dream_failures"] == 0
+    assert stats["dream_job_errors"] == 0
+    record = next(r for r in backend.hook_records if r["event"] == "AutoDream")
+    assert record["failed"] is False
+    assert record["job_error"] is None
+
+
+def test_auto_dream_empty_answer_is_a_job_error(tmp_path, monkeypatch):
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    monkeypatch.setenv("FAKE_REME_DREAM_ANSWER", "")
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    backend.ingest_rounds([complete_segment("E2-r1")])
+    stats = backend.stats()
+    assert stats["dream_runs"] == 1
+    assert stats["dream_failures"] == 1
+    assert stats["dream_job_errors"] == 1
+    record = next(r for r in backend.hook_records if r["event"] == "AutoDream")
+    assert record["exit_code"] == 0
+    assert record["failed"] is True
+    assert record["job_error"] == ""
+
+
+def test_dream_job_error_is_the_first_line_of_a_non_summary_answer():
+    assert rb._dream_job_error("AutoDream completed\n- Errors: x") is None
+    assert rb._dream_job_error("\n AutoDream completed with warnings\n") is None
+    assert rb._dream_job_error("\n  AutoDream failed\n- Errors: x") is None
+    assert (
+        rb._dream_job_error("\nRuntimeError: boom <- ValueError: x\nmore")
+        == "RuntimeError: boom <- ValueError: x"
+    )
+    assert rb._dream_job_error("") == ""
+    assert rb._dream_job_error("E" * 500) == "E" * 300
 
 
 def test_auto_dream_deferred_paths_are_counted_per_run(tmp_path, monkeypatch):
@@ -1632,6 +1714,7 @@ def test_reme_aggregate_sums_the_dream_counters():
         {
             "dream_runs": 2,
             "dream_failures": 1,
+            "dream_job_errors": 1,
             "dream_deferred_paths": 3,
             "dream_runs_deferred": 1,
             "dream_files_over_cap": 2,
@@ -1639,7 +1722,8 @@ def test_reme_aggregate_sums_the_dream_counters():
         },
         {
             "dream_runs": 1,
-            "dream_failures": 0,
+            "dream_failures": 2,
+            "dream_job_errors": 2,
             "dream_deferred_paths": 4,
             "dream_runs_deferred": 1,
             "dream_files_over_cap": 1,
@@ -1648,7 +1732,8 @@ def test_reme_aggregate_sums_the_dream_counters():
     ]
     aggregate = runner._aggregate_reme_stats(config, rows)
     assert aggregate["dream_runs"] == 3
-    assert aggregate["dream_failures"] == 1
+    assert aggregate["dream_failures"] == 3
+    assert aggregate["dream_job_errors"] == 3
     assert aggregate["dream_deferred_paths"] == 7
     assert aggregate["dream_runs_deferred"] == 2
     assert aggregate["dream_files_over_cap"] == 3

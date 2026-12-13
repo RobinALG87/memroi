@@ -11,15 +11,6 @@
   `CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS`, which overrides the settings file.
   The manifest declares it; the docs give the vendor line references.
 
-- **ReMe Auto Dream runs in each stage that writes a day:** the harness
-  dreamed each transcript day once for the whole family run. A probe that cuts
-  a day in two left the later stage's notes for that day out of its dream.
-  The product's `auto_dream` re-processes a daily file whose mtime changed since
-  its checkpoint, so the dedupe is now per stage: each day a stage wrote dreams
-  once at that stage's barrier, before the probe, and a day without records in
-  the stage does not dream. `REME_DREAM_DEVIATION` declares this. Earlier ReMe
-  runs must be rerun: all 12 families, because the answers at probe P2 change.
-
 - **ReMe Auto Dream: per-stage dreams, failed summaries, deferred paths:** the
   harness dreamed each transcript day once for the whole family run. A probe
   that cut a day in two left the later stage's notes for that day out of its
@@ -27,27 +18,34 @@
   the day before it too. The product's `auto_dream` re-processes a daily file
   whose mtime changed since its checkpoint, so the dedupe is now per stage. Each
   day with a captured round in a stage dreams once, in ascending day order, at
-  that stage's barrier, before the probe. Three related fixes and one count:
+  that stage's barrier, before the probe. Related fixes and counts:
   - a day whose rounds are all incomplete, or whose capture failed, no longer
     dreams: the product had no notes to extract, but the barrier still waited;
   - a dream whose summary starts with "AutoDream failed" exits 0 with the
     product's answer; it now counts in `dream_failures`, and the run goes on;
+  - a dream whose answer has no summary title is a job error: an exception text
+    such as "RuntimeError: msg <- ValueError: x", or an empty answer. A step
+    that raises before the finish step leaves its changed paths uncheckpointed,
+    so a later dream resends them. The run counts it in `dream_failures` and
+    `dream_job_errors` and goes on; before this fix it was not counted as a
+    failure;
   - one run extracts at most `max_units` (default 5) units. Changed paths the
     run did not process are counted in `dream_deferred_paths`: not processed per
     run, so the paths of a failed batch count too. `dream_runs_deferred` counts
     the runs that deferred some. The ReMe aggregate in the runner carries these
-    with `dream_runs` and `dream_failures`;
+    with `dream_runs`, `dream_failures` and `dream_job_errors`;
   - the product packs at most 60000 characters of each daily file (the body
     after front matter) into the dream prompt and drops the tail, so the end of
     a longer file does not reach the dream. `dream_files_over_cap` counts the
     day-D daily files over that cap, per dream, whether or not the product
-    resends them; `dream_max_file_chars` is the largest such body in the run.
+    resends them; `dream_max_file_chars` is the largest body of a day-D file,
+    measured before each dream, over the run.
     The count strips one leading front matter block without a YAML parser. The
     product strips only blocks that parse as YAML and keeps any other block in
     the body, so the two differ by the size of such blocks.
-  `REME_DREAM_DEVIATION` declares the rules. ReMe runs made before this fix
-  must be rerun: P2 can change wherever a stage-2 capture lands on a day that
-  was already dreamed.
+  `REME_DREAM_DEVIATION` declares the rules. ReMe runs made before these fixes
+  must be rerun, all 12 families: P2 can change wherever a stage-2 capture
+  lands on a day already dreamed, and the new counters exist only in new runs.
 
 - **Families with implausible recorded times go on logical clocks; protocol
   v7:** five corpus families (E1, E2, I1, K2, R2) carry recorded timestamps

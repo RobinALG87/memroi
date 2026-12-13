@@ -3785,6 +3785,7 @@ def _aggregate_reme_stats(
         "embedding_cost_usd": 0.0,
         "dream_runs": total("dream_runs"),
         "dream_failures": total("dream_failures"),
+        "dream_job_errors": total("dream_job_errors"),
         "dream_deferred_paths": total("dream_deferred_paths"),
         "dream_runs_deferred": total("dream_runs_deferred"),
         "dream_files_over_cap": total("dream_files_over_cap"),
