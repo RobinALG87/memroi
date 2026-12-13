@@ -184,7 +184,7 @@ from harness.graphiti_backend import (  # noqa: E402
     GraphitiBackend,
     make_live_client_factory,
     resolve_graphiti_secrets,
-    unattributed_edge_timestamp_failures,
+    unattributed_edge_warnings,
     validate_graphiti_config,
 )
 from harness.supermemory_server import SupermemoryLocalServer  # noqa: E402
@@ -6927,10 +6927,7 @@ def _load_graphiti_overlay(
             "family through the arm's own client; the raw vector width must equal "
             "embedding.dimensions before any ingest, or the run stops (graphiti-core "
             "would keep the first embedding.dimensions values of a wider vector "
-            "without an error; the server's shipped default is 1536). Its call and "
-            "cost settle into the family's cumulative stats and the budget guard "
-            "before the first stage baseline, so the per-stage rows and the arm "
-            "totals do not include it",
+            "without an error; the server's shipped default is 1536)",
             "one FalkorDB graph per family (Graphiti FalkorDB group_id = graph)",
             "sampling and output limits are graphiti-core's values, declared as "
             "shipped: temperature null (server schema default, sent as JSON null; "
@@ -6954,6 +6951,13 @@ def _load_graphiti_overlay(
             "The warning is counted per family as edge_timestamp_failures (a "
             "data-quality counter; the run goes on). Warnings with no family in "
             "context are counted as edge_timestamp_failures_unattributed (expected 0)",
+            "edge dates: graphiti-core drops an unparseable valid_at or invalid_at "
+            "from the extraction output (edge_operations.py extract_edges; warnings "
+            "'Error parsing valid_at date, skipping' and 'WARNING: Error parsing "
+            "invalid_at date: ...') and keeps the edge. Counted per family as "
+            "edge_date_parse_failures (a data-quality counter; the run goes on); "
+            "warnings with no family in context as "
+            "edge_date_parse_failures_unattributed (expected 0)",
             "memory_injection_budget_tokens in the overlay does not apply to graphiti: "
             "the arm gets budget_tokens=None under the owner rule for memory arms "
             "(MEMORY_ARM_INJECTION_BUDGET, 2026-12-11); the field stays in the "
@@ -7046,6 +7050,10 @@ def _aggregate_graphiti_stats(
         "edge_timestamp_failures_unattributed": int(
             continuous.get("edge_timestamp_failures_unattributed") or 0
         ),
+        "edge_date_parse_failures": total("edge_date_parse_failures"),
+        "edge_date_parse_failures_unattributed": int(
+            continuous.get("edge_date_parse_failures_unattributed") or 0
+        ),
         "community_builds": total("community_builds"),
         "search_calls": total("search_calls"),
         "extraction_calls": total("extraction_calls"),
@@ -7110,7 +7118,7 @@ def _run_graphiti_family_parallel(
     test_factory = config.get("_graphiti_client_factory")
     test_meter_factory = config.get("_graphiti_meter_factory")
     secrets: tuple[str, str] | None = None
-    unattributed_start = unattributed_edge_timestamp_failures()
+    unattributed_start = unattributed_edge_warnings()
 
     thread_state = threading.local()
     created_providers: list[Any] = []
@@ -7185,11 +7193,16 @@ def _run_graphiti_family_parallel(
         return row
 
     def process_family(
-        family: dict[str, Any], backend: GraphitiBackend
+        family: dict[str, Any],
+        backend: GraphitiBackend,
+        start_before: dict[str, Any],
     ) -> dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]]:
         out: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
         scenario_id = str(family["scenario_id"])
         poison_exc: BaseException | None = None
+        # The first stage's baseline is the snapshot taken before prepare()
+        # (see the fail-fast loop), so the start probe is in the first row.
+        pending_before: dict[str, Any] | None = start_before
         try:
             for entry in family["entries"]:
                 job = entry["job"]
@@ -7212,7 +7225,10 @@ def _run_graphiti_family_parallel(
                         trace = _memory_error_trace(job, arm, poison_exc)
                     out[index] = (_attach_hook_events(trace, dispatcher), [], None)
                     continue
-                before = backend.stats()
+                before = (
+                    pending_before if pending_before is not None else backend.stats()
+                )
+                pending_before = None
                 try:
                     backend.ingest_rounds(entry["segments"])
                 except (MemoryBackendError, ContextOverflow) as exc:
@@ -7292,6 +7308,7 @@ def _run_graphiti_family_parallel(
 
     results: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
     prepared: dict[str, GraphitiBackend] = {}
+    start_stats: dict[str, dict[str, Any]] = {}
     meters: list[Any] = []
     family_marks: dict[str, tuple[Any, dict[str, Any] | None]] = {}
     try:
@@ -7304,6 +7321,9 @@ def _run_graphiti_family_parallel(
             if meter is not None:
                 meters.append(meter)
             family_marks[scenario_id] = (meter, _route_baseline(meter))
+            # Baseline before prepare(): the start probe's call and cost are in
+            # the first stage row, so the per-stage rows add up to the family.
+            start_stats[scenario_id] = backend.stats()
             backend.prepare()
             prepared[scenario_id] = backend
         if isinstance(config.get("graphiti"), dict):
@@ -7316,7 +7336,10 @@ def _run_graphiti_family_parallel(
         with ThreadPoolExecutor(max_workers=pool_workers) as pool:
             futures = [
                 pool.submit(
-                    process_family, family, prepared.pop(str(family["scenario_id"]))
+                    process_family,
+                    family,
+                    prepared.pop(str(family["scenario_id"])),
+                    start_stats.pop(str(family["scenario_id"])),
                 )
                 for family in families
             ]
@@ -7345,13 +7368,13 @@ def _run_graphiti_family_parallel(
                     close()
                 except Exception:
                     pass
-    # Edge-timestamp warnings with no family in context: arm-level delta.
+    # Edge warnings with no family in context: arm-level deltas.
     graphiti_block = config.get("graphiti")
     if isinstance(graphiti_block, dict):
         continuous = graphiti_block.setdefault("continuous", {})
-        continuous["edge_timestamp_failures_unattributed"] = (
-            unattributed_edge_timestamp_failures() - unattributed_start
-        )
+        unattributed_end = unattributed_edge_warnings()
+        for stat, count in unattributed_end.items():
+            continuous[f"{stat}_unattributed"] = count - unattributed_start[stat]
     return _assemble_and_write_arm_bundle(
         config, arm, jobs, hashes, derived, guard, generation_gate, results
     )

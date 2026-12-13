@@ -69,10 +69,14 @@ Start check and counters: before any ingest, one embedding request
 through the arm's own client must return vectors of
 ``embedding.dimensions`` values, read before graphiti-core keeps its
 prefix (a different width would reach the graph without an error).
-graphiti-core also swallows a failed per-edge timestamp extraction: it
-logs ``EDGE_TIMESTAMP_WARNING`` and keeps the edge without ``valid_at``
-/ ``invalid_at``. That warning is counted as ``edge_timestamp_failures``
-(per family); it is data-quality evidence, not a family failure.
+graphiti-core also swallows some edge-level failures and keeps the edge.
+A failed per-edge timestamp extraction is logged as
+``EDGE_TIMESTAMP_WARNING``; an unparseable ``valid_at`` or ``invalid_at``
+in the extraction output is logged as ``EDGE_VALID_AT_WARNING`` or
+``EDGE_INVALID_AT_WARNING_PREFIX``, and that date is dropped. These are
+counted per family as ``edge_timestamp_failures`` and
+``edge_date_parse_failures``; they are data-quality evidence, not a
+family failure.
 
 Reflection: graphiti-core resolves and invalidates contradicting facts
 inside ``add_episode`` itself (its temporal consolidation). Community
@@ -144,11 +148,17 @@ _MCP_FILES = (
 # corpus): 2026-01-01T00:00:00Z + one minute per round ordinal.
 _LOGICAL_EPOCH = 1767225600.0
 
-# graphiti-core's per-edge timestamp extraction (edge_operations.py,
-# _extract_edge_timestamps): a failure there is logged with this warning,
-# swallowed, and the edge is kept without valid_at / invalid_at.
+# Edge-level failures graphiti-core swallows (edge_operations.py). Each is
+# logged as a warning and the edge is kept without the affected date:
+# - _extract_edge_timestamps: a failed per-edge timestamp extraction
+#   (EDGE_TIMESTAMP_WARNING, one argument: the edge uuid);
+# - extract_edges: an unparseable valid_at or invalid_at in the extraction
+#   output (EDGE_VALID_AT_WARNING; EDGE_INVALID_AT_WARNING_PREFIX starts the
+#   f-string message that carries the error and the input).
 EDGE_TIMESTAMP_LOGGER = "graphiti_core.utils.maintenance.edge_operations"
 EDGE_TIMESTAMP_WARNING = "Failed to extract timestamps for edge %s"
+EDGE_VALID_AT_WARNING = "Error parsing valid_at date, skipping"
+EDGE_INVALID_AT_WARNING_PREFIX = "WARNING: Error parsing invalid_at date:"
 
 # Text of the start-up embedding probe (only its vector width is read).
 EMBEDDING_PROBE_TEXT = "memroi embedding width probe"
@@ -958,21 +968,38 @@ class LiveGraphitiClient:
 
 
 # ---------------------------------------------------------------------------
-# Swallowed edge-timestamp failures (graphiti-core logs and continues)
+# Edge warnings graphiti-core logs and swallows (it keeps the edge going)
 # ---------------------------------------------------------------------------
 
 # The family whose ingest is running. ``ingest_rounds`` sets it in the
 # calling thread around ``add_episode``; ``LiveGraphitiClient`` runs that call
 # as a task on the family's own loop, and asyncio tasks copy the context of
-# their creator, so the warning reaches the family that caused it while the
-# families run in parallel.
-_family_edge_timestamp_sink: contextvars.ContextVar[Callable[[], None] | None] = (
-    contextvars.ContextVar("graphiti_family_edge_timestamp_sink", default=None)
+# their creator, so each warning reaches the family that caused it while the
+# families run in parallel. The sink takes the stat name to count.
+_family_edge_warning_sink: contextvars.ContextVar[Callable[[str], None] | None] = (
+    contextvars.ContextVar("graphiti_family_edge_warning_sink", default=None)
 )
+_EDGE_WARNING_STATS = ("edge_timestamp_failures", "edge_date_parse_failures")
 
 
-class _EdgeTimestampCounter(logging.Handler):
-    """Counts the edge-timestamp warning, attributed through the family sink.
+def _edge_warning_stat(record: logging.LogRecord) -> str | None:
+    """The stat a graphiti-core edge warning counts toward, or None for any other."""
+
+    if record.msg == EDGE_TIMESTAMP_WARNING:
+        return "edge_timestamp_failures"
+    try:
+        message = record.getMessage()
+    except Exception:  # a malformed record is not ours to count, and must not raise
+        return None
+    if message == EDGE_VALID_AT_WARNING or message.startswith(
+        EDGE_INVALID_AT_WARNING_PREFIX
+    ):
+        return "edge_date_parse_failures"
+    return None
+
+
+class _EdgeWarningCounter(logging.Handler):
+    """Counts graphiti-core's swallowed edge warnings, per family via the sink.
 
     ``logging.Handler.handle`` serializes ``emit``. A warning with no sink
     in context is counted at arm level (``unattributed``), not dropped.
@@ -980,39 +1007,46 @@ class _EdgeTimestampCounter(logging.Handler):
 
     def __init__(self) -> None:
         super().__init__(level=logging.WARNING)
-        self.unattributed = 0
+        self.unattributed = dict.fromkeys(_EDGE_WARNING_STATS, 0)
 
     def emit(self, record: logging.LogRecord) -> None:
-        if record.levelno != logging.WARNING or record.msg != EDGE_TIMESTAMP_WARNING:
+        if record.levelno != logging.WARNING:
             return
-        sink = _family_edge_timestamp_sink.get()
+        stat = _edge_warning_stat(record)
+        if stat is None:
+            return
+        sink = _family_edge_warning_sink.get()
         if sink is None:
-            self.unattributed += 1
+            self.unattributed[stat] += 1
             return
-        sink()
+        sink(stat)
+
+    def snapshot(self) -> dict[str, int]:
+        with self.lock:
+            return dict(self.unattributed)
 
 
-_EDGE_TIMESTAMP_COUNTER = _EdgeTimestampCounter()
+_EDGE_WARNING_COUNTER = _EdgeWarningCounter()
 _COUNTER_INSTALL_LOCK = threading.Lock()
 
 
-def install_edge_timestamp_counter() -> None:
+def install_edge_warning_counter() -> None:
     """Attach the counter to graphiti-core's edge_operations logger (idempotent)."""
 
     with _COUNTER_INSTALL_LOCK:
         logger = logging.getLogger(EDGE_TIMESTAMP_LOGGER)
-        if _EDGE_TIMESTAMP_COUNTER not in logger.handlers:
-            logger.addHandler(_EDGE_TIMESTAMP_COUNTER)
-        # A logger quieter than WARNING would never emit the warning, and the
+        if _EDGE_WARNING_COUNTER not in logger.handlers:
+            logger.addHandler(_EDGE_WARNING_COUNTER)
+        # A logger quieter than WARNING would never emit these warnings, and the
         # counter would miss every failure without a trace.
         if not logger.isEnabledFor(logging.WARNING):
             logger.setLevel(logging.WARNING)
 
 
-def unattributed_edge_timestamp_failures() -> int:
-    """Arm-level count of edge-timestamp warnings that had no family sink."""
+def unattributed_edge_warnings() -> dict[str, int]:
+    """Arm-level counts of edge warnings that had no family in context."""
 
-    return _EDGE_TIMESTAMP_COUNTER.unattributed
+    return _EDGE_WARNING_COUNTER.snapshot()
 
 
 # ---------------------------------------------------------------------------
@@ -1032,6 +1066,7 @@ class _Stats:
     nodes_written: int = 0
     edges_written: int = 0
     edge_timestamp_failures: int = 0
+    edge_date_parse_failures: int = 0
     community_builds: int = 0
     communities: int = 0
     search_calls: int = 0
@@ -1059,6 +1094,7 @@ _ADDITIVE = (
     "nodes_written",
     "edges_written",
     "edge_timestamp_failures",
+    "edge_date_parse_failures",
     "community_builds",
     "communities",
     "search_calls",
@@ -1114,7 +1150,7 @@ class GraphitiBackend:
         self._lock = threading.RLock()
         self._submitted: set[str] = set()
         self._closed = False
-        install_edge_timestamp_counter()
+        install_edge_warning_counter()
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -1210,9 +1246,10 @@ class GraphitiBackend:
             self.guard.record_cost(cost)
         return cost
 
-    def _count_edge_timestamp_failure(self) -> None:
+    def _count_edge_warning(self, stat: str) -> None:
+        # ``stat`` is one of _EDGE_WARNING_STATS, chosen by the warning's text.
         with self._lock:
-            self._stats.edge_timestamp_failures += 1
+            setattr(self._stats, stat, getattr(self._stats, stat) + 1)
 
     # -- ingest -------------------------------------------------------------
 
@@ -1276,7 +1313,7 @@ class GraphitiBackend:
             self._claim_episode()
             before = self._meter_snapshot()
             started = time.perf_counter()
-            sink_token = _family_edge_timestamp_sink.set(self._count_edge_timestamp_failure)
+            sink_token = _family_edge_warning_sink.set(self._count_edge_warning)
             try:
                 counts = self._client.add_episode(
                     name=episode.name,
@@ -1292,7 +1329,7 @@ class GraphitiBackend:
                     exc,
                 ) from exc
             finally:
-                _family_edge_timestamp_sink.reset(sink_token)
+                _family_edge_warning_sink.reset(sink_token)
             duration = (time.perf_counter() - started) * 1000.0
             self._settle(before)
             written += 1
@@ -1445,8 +1482,10 @@ def resolve_graphiti_secrets(resolved: ResolvedGraphitiConfig) -> tuple[str, str
 
 
 __all__ = [
+    "EDGE_INVALID_AT_WARNING_PREFIX",
     "EDGE_TIMESTAMP_LOGGER",
     "EDGE_TIMESTAMP_WARNING",
+    "EDGE_VALID_AT_WARNING",
     "GRAPHITI_CORE_VERSION",
     "GRAPHITI_INGEST_FORMAT",
     "GRAPHITI_MCP_VERSION",
@@ -1457,11 +1496,11 @@ __all__ = [
     "ResolvedGraphitiConfig",
     "graphiti_core_installed_version",
     "group_id_for",
-    "install_edge_timestamp_counter",
+    "install_edge_warning_counter",
     "make_live_client_factory",
     "render_episode",
     "resolve_graphiti_secrets",
-    "unattributed_edge_timestamp_failures",
+    "unattributed_edge_warnings",
     "validate_graphiti_config",
     "verify_mcp_root",
 ]

@@ -77,6 +77,8 @@ silently.
   `configs/graphiti.json`, the Nemotron width); otherwise the run stops
   with `SessionActionError` before any ingest. The server's shipped
   default is 1536, so a forgotten setting would otherwise be cut silently.
+  The call is metered and counted in the family's first stage row, so the
+  per-stage rows add up to the family's total.
 - **`edge_timestamp_failures` (per family).** graphiti-core catches a
   failed per-edge timestamp extraction, logs `Failed to extract timestamps
   for edge %s` (`graphiti_core/utils/maintenance/edge_operations.py`) and
@@ -87,6 +89,15 @@ silently.
 - **`edge_timestamp_failures_unattributed` (arm).** Warnings with no family
   in context. None are expected: the `add_episode` path has no thread
   hop, so the context reaches the warning.
+- **`edge_date_parse_failures` (per family).** graphiti-core drops an
+  unparseable `valid_at` or `invalid_at` from the extraction output and
+  keeps the edge. It logs `Error parsing valid_at date, skipping` or
+  `WARNING: Error parsing invalid_at date: ...` (`extract_edges` in
+  `edge_operations.py`); the arm counts both per family, the same way as
+  `edge_timestamp_failures`. It is a data-quality counter; the run goes on
+  and the family is not failed.
+- **`edge_date_parse_failures_unattributed` (arm).** Date warnings with no
+  family in context. None are expected.
 - **Memory injection budget.** The overlay's `memory_injection_budget_tokens`
   (4096) does not apply to this arm. Memory arms get no benchmark cap
   (owner rule, 2026-12-11; `MEMORY_ARM_INJECTION_BUDGET` is `None`, so the
@@ -115,10 +126,6 @@ silently.
   limit; the shared `memory_reasoning_effort` is applied there in the
   provider's own style (`reasoning_style` derived from the resolved
   base_url).
-- The start probe (one embedding request per family, see above) is
-  metered and settled into the budget guard, but it comes before the
-  first stage baseline: it is in the family's cumulative stats and not in
-  the per-stage rows or the arm totals.
 
 ## Running it
 
