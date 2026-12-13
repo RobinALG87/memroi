@@ -133,6 +133,42 @@
         "calls.jsonl": "8ad83c3abc2fd162edd827f4bb8c9a103f5855096e0a7e170cddd3a81c10631e"
       },
       "digest": "df25c3583357fd6fee1c6b32f1842a87588d083f49331d28dd52f4f11e1e9f04"
+    },
+    {
+      "bundle": "session-actions-all-baselines-cycle2-v8/all-live-baselines/no_memory",
+      "arm": "no_memory",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "7f86a4a42d396368516d2002abd0a5090b471908f567eb662e9e5e072fd2cf93",
+        "metrics.json": "7179f1c77bbd2c10f15b4b2e301d7a15ce82f3b8245a8f7c2a5269b31bb12270",
+        "probes.jsonl": "413db0c329c49d11f8ebc4e16d4507548082ce74876d399c56cac1d6bf4dcdf8",
+        "calls.jsonl": "9f219d62f9dc439a08c617ac09f382101c654afcc3861ac01c112fbc9b773c42"
+      },
+      "digest": "294b7d74548a376e45ef1e8b263202be594586490d13f4b1f4d6e0474254c43c"
+    },
+    {
+      "bundle": "session-actions-all-baselines-cycle2-v8/all-live-baselines/raw_history",
+      "arm": "raw_history",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "7f86a4a42d396368516d2002abd0a5090b471908f567eb662e9e5e072fd2cf93",
+        "metrics.json": "fdbf834e4cfd9099f892c12e8422471a55c2d8314289ecf680b8250744a5c065",
+        "probes.jsonl": "38099718a9a0e789a94b2b3b1d5f07d85b68ce44789c28421e6afca03dc19b6b",
+        "calls.jsonl": "35db20fc62627c313c6eca2f75dc63a04ee85278d5e80ad7bfddd33cfbb42e82"
+      },
+      "digest": "20b4630b8371e22cba8c1d2e35ca2e51edd775d675a5ad1142a133d9df1efde5"
+    },
+    {
+      "bundle": "session-actions-all-baselines-cycle2-v8/all-live-baselines/sqlite_fts5",
+      "arm": "sqlite_fts5",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "1c42362549aa142cd2869d61739d175f5c6490722651ef82b398cd937acee88a",
+        "metrics.json": "73155e2a636eb188c28e89f9ea2c25760e10cd70c55f4ee6d0302f66591d5c50",
+        "probes.jsonl": "5c631ffd67e8f3804331ab362798e0c94001bfd3a303f35a17e761ae41193e19",
+        "calls.jsonl": "7dc8e37bbc4928c0af9bb1279b60f663a460cf1898fb5bafc57da81717e61989"
+      },
+      "digest": "98bb782b117237ba405c096f497a900798824cf8dd6c4216f8dcea5947529765"
     }
   ]
 }

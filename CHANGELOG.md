@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Production full-cycle driver `tools/run_cycle_v8.py`:** replaces the
+  throwaway `/tmp` cycle drivers with an in-repo script (covered by the
+  offline `tests/test_run_cycle_v8.py`) that runs the 13 invocations /
+  15 arms in `VALID_ARMS` order sequentially with a $3.0 per-invocation
+  cap applied to generated effective configs (shipped configs are never
+  modified; the Supermemory sidecar is cloned into the work dir with a
+  loopback-only assertion). Every subprocess uses absolute paths with
+  `cwd` = repo root — the relative-path digest lookup that stopped the
+  cycle2-v8 chain at gate 7 cannot recur — and steps that need
+  `env.sh` run through a `bash` wrapper that carries paths only, never
+  env values. After each invocation gates G1–G7 run in order (runner
+  rc, bundle count, `audit_bundle`, current `ACTION_PROTOCOL_VERSION`,
+  0 broken probes / 24 probes / 110 fields, `cost_complete` under
+  `harness.run_summary` logic, digest publish without `--replace` +
+  verify); the first failure stops the chain non-zero and Ctrl-C exits
+  130. State is atomic under `<runs-root>/_cycle-<label>-state/`;
+  `--dry-run` and `--preflight-only` launch nothing (preflight probes
+  FalkorDB on 6379, the LedgerMind reranker/embedding endpoints and
+  release cache, per-step python/config validation and free disk), and
+  `--resume` skips verified complete steps, retries only the digest
+  stage of a G7-only failure, and refuses earlier failures — an
+  existing `out_dir` is never overwritten.
+
 - **LedgerMind: pin core release 5.6.0:** `configs/ledgermind.json` moves to `ledgermind-5.6.0` with `bundle_sha256` `0478983f348f6ef686ee55f30de57f36247124e2a9a8bc0d5d72eb22b9823569`; no other config changes.
 
 - **Honcho: silent losses fail the family; deriver, dream and embedding work is
