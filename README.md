@@ -108,8 +108,9 @@ External memory systems (live only; each has a sidecar template in
   (1.2.1, pinned hook digests) talking to it over local REST v5: the
   plugin's own Stop hook saves each turn, the stage window holds until
   1800 s after the stage's last Stop and then reads the family's session
-  document (a document still processing then is counted as unfinished,
-  not failed; see the stage rules below), and each probe reads the
+  document (a read that does not answer is retried for at most 120 s; a
+  document still processing then is counted as unfinished, not failed; see
+  the stage rules below), and each probe reads the
   plugin's SessionStart profile and UserPromptSubmit recall in a fresh
   session (`configs/supermemory.json`). The server's memory model is the
   run's model through the metering proxy, with `memory_reasoning_effort`;
@@ -384,17 +385,19 @@ every `poll_interval_s` and holds to its end (`barrier_timeout_s` caps
 it), whatever the status says. Each poll first checks that the server
 process is alive; a dead process fails the family at once. A read that
 fails with the server alive (timeout, connection error, 5xx, unreadable
-body) is retried on the next poll and counted in `status_poll_failures`;
-three in a row fail the family. The end-of-window read is the first
-successful read at or after the window's end. The probe's UserPromptSubmit
-has a 75 s
+body) is counted in `status_poll_failures` and the next poll reads again;
+inside the window such failures never fail the family. The end-of-window
+read must answer: it is retried every poll for at most 120 s
+(`FINAL_READ_GRACE_S`) after the window's end, and if no read answers
+within that time with the server alive, the family fails. The probe's
+UserPromptSubmit has a 75 s
 harness timeout, above the plugin's own 60 s recall timeout. The recall
 block ends with a hint to call the plugin's `search_memory` MCP tool; the
 agent has no MCP tools, so that hint cannot be followed (the same rule
 as for every MCP-backed hint in this harness).
 
 Each stage row and the arm totals count `documents_done` (status `done`
-at the window's end), `documents_failed` (`failed`) and
+in the end-of-window read), `documents_failed` (`failed`) and
 `documents_unfinished` (any other status): one outcome per stage. The
 `capture_missing` counter counts every Stop whose delta was not
 delivered, including a delta that the next Stop recovered. A document's
@@ -402,10 +405,11 @@ product result (done, failed or unfinished) is not an error: the probe
 reads whatever memory exists. A family fails at once on a harness error:
 a dead server process, a refused status (401/403), a document missing
 after a saved Stop (404), any other non-2xx answer, or a failed hook
-process. A status read that fails with the server alive is retried on
-the next poll: each failed read counts in `status_poll_failures` (also in
-the arm totals), and three in a row fail the family. A POST that stays
-unsaved after the extra Stop also fails the family.
+process. The end-of-window read also fails the family when no read answers
+within 120 s with the server alive. A status read that fails with the server
+alive is counted in `status_poll_failures` (also in the arm totals) and the
+next poll reads again; inside the window such failures never fail the family.
+A POST that stays unsaved after the extra Stop also fails the family.
 
 ## Hooks
 
