@@ -882,17 +882,47 @@ def test_meter_counts_truncated_empty_and_missing_tool_replies_without_failing(g
     meter.run(["b"], lambda: _reply(text=""))
     assert seen == ["empty_responses"]
     seen.clear()
-    meter.run(["c"], lambda: _reply(text="I would rather not"), tool_required=True)
-    assert seen == ["required_tool_call_missing"]
-    seen.clear()
+    # A forced request answered with text is re-asked with the same request;
+    # each reply without the call is counted, and so is each re-ask.
     call = {"name": "Memory", "args": {"content": "port is 8080"}, "id": "m1"}
-    meter.run(
-        ["d"],
-        lambda: _reply(tool_calls=[call], finish="tool_calls"),
-        tool_required=True,
+    answers = iter(
+        [
+            _reply(text="I would rather not"),
+            _reply(text="still no"),
+            _reply(tool_calls=[call], finish="tool_calls"),
+        ]
+    )
+    meter.generate(["c"], lambda: next(answers), tool_required=True, node="extract")
+    assert seen == [
+        "required_tool_call_missing",
+        "required_tool_call_reasked",
+        "required_tool_call_missing",
+        "required_tool_call_reasked",
+    ]
+    seen.clear()
+    meter.generate(
+        ["d"], lambda: _reply(tool_calls=[call], finish="tool_calls"), tool_required=True
     )
     assert seen == []
     assert meter.writes.failed_count() == 0
+
+
+def test_forced_call_still_missing_after_the_re_asks_is_judged_once():
+    meter = lmb.ManagerMeter(None)
+    meter.begin_round()
+    meter.begin_attempt()
+    meter.generate(["a"], lambda: _reply(text="no"), tool_required=True, node="patch")
+    assert meter.end_round(True) == lmb.RoundOutcome(required_unrecovered=1)
+
+
+def test_forced_call_settled_by_its_re_ask_is_not_judged_missing():
+    call = {"name": "Memory", "args": {"content": "port is 8080"}, "id": "m1"}
+    answers = iter([_reply(text="no"), _reply(tool_calls=[call], finish="tool_calls")])
+    meter = lmb.ManagerMeter(None)
+    meter.begin_round()
+    meter.begin_attempt()
+    meter.generate(["a"], lambda: next(answers), tool_required=True, node="patch")
+    assert meter.end_round(True) == lmb.RoundOutcome()
 
 
 def test_observed_counters_start_at_zero_and_refuse_unknown_names():
@@ -900,12 +930,16 @@ def test_observed_counters_start_at_zero_and_refuse_unknown_names():
     stats = backend.stats()
     for key in (
         "failed_generations",
+        "recovered_generation_failures",
+        "unrecovered_generation_failures",
         "store_put_failures",
         "empty_extractions",
         "length_truncations",
         "empty_responses",
         "required_tool_call_missing",
-        "trustcall_validation_drops",
+        "required_tool_call_reasked",
+        "required_tool_call_unrecovered",
+        "trustcall_drop_warnings",
     ):
         assert stats[key] == 0
     backend._observe("length_truncations")
@@ -914,18 +948,128 @@ def test_observed_counters_start_at_zero_and_refuse_unknown_names():
         backend._observe("manager_retries")
 
 
-def test_llm_failure_absorbed_by_the_manager_still_fails_the_round():
-    def refused():
-        raise RuntimeError("Error code: 400 - tool_choice is not supported")
+def _refused_503():
+    raise RuntimeError("Error code: 503 - upstream overloaded")
 
-    backend = _manager_absorbing_errors(refused)
+
+MEMORY_CALL = {"name": "Memory", "args": {"content": "database is atlas"}, "id": "m2"}
+
+
+def _manager_running(steps, **overrides: Any) -> lmb.LangMemBackend:
+    """Manager whose one turn runs ``steps`` in order. A step is ``(node,
+    call, forced, absorbed)``: the generation's graph node, the callable
+    answering it, whether the request is forced, and whether an error from
+    it is absorbed (trustcall's extract_updates node absorbs it) instead of
+    leaving the turn."""
+
+    def factory(_cfg, meter):
+        engine = FakeEngine()
+
+        def process(messages):
+            for node, call, forced, absorbed in steps:
+                try:
+                    meter.generate(messages, call, tool_required=forced, node=node)
+                except Exception:
+                    if not absorbed:
+                        raise
+            engine.turns.append(messages)
+            return []
+
+        engine.process_turn = process
+        return engine
+
+    return lmb.LangMemBackend(
+        resolved(**overrides),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        generation_gate=_gate(),
+        sleep=lambda _s: None,
+    )
+
+
+def _memory_reply():
+    return _reply(tool_calls=[MEMORY_CALL], finish="tool_calls")
+
+
+def test_failure_recovered_by_a_later_success_in_its_node_does_not_fail_the_round():
+    backend = _manager_running(
+        [
+            ("extract_updates", _refused_503, True, True),
+            ("extract_updates", _memory_reply, True, False),
+        ]
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["failed_generations"] == 1
+    assert stats["recovered_generation_failures"] == 1
+    assert stats["unrecovered_generation_failures"] == 0
+    assert stats["error"] is None
+
+
+def test_failure_in_patch_is_not_recovered_by_a_success_in_another_node():
+    backend = _manager_running(
+        [
+            ("patch", _refused_503, True, True),
+            ("extract_updates", _memory_reply, True, False),
+        ]
+    )
     with pytest.raises(MemoryBackendError, match="1 LLM call"):
         backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
     stats = backend.stats()
-    assert stats["failed_generations"] == 1
+    assert stats["recovered_generation_failures"] == 0
+    assert stats["unrecovered_generation_failures"] == 1
+
+
+def test_absorbed_generation_failures_without_a_later_success_fail_the_round():
+    def refused():
+        raise RuntimeError("Error code: 400 - tool_choice is not supported")
+
+    backend = _manager_running(
+        [
+            ("extract_updates", _refused_503, True, True),
+            ("extract_updates", refused, True, True),
+        ]
+    )
+    with pytest.raises(MemoryBackendError, match="2 LLM call"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["failed_generations"] == 2
     assert stats["extraction_cost_usd"] == 0.0
     assert stats["error"].startswith("MemoryBackendError: langmem round failed")
     assert "tool_choice is not supported" in stats["error"]
+
+
+def test_failure_that_leaves_the_turn_is_recovered_when_the_harness_retry_completes():
+    def factory(_cfg, meter):
+        engine = FakeEngine()
+        runs = []
+
+        def process(messages):
+            runs.append(messages)
+            if len(runs) == 1:
+                meter.generate(messages, _refused_503, tool_required=True, node="extract")
+            engine.turns.append(messages)
+            return []
+
+        engine.process_turn = process
+        return engine
+
+    backend = lmb.LangMemBackend(
+        resolved(manager_max_retries=1),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        generation_gate=_gate(),
+        sleep=lambda _s: None,
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["retried_manager_calls"] == 1
+    assert stats["failed_generations"] == 1
+    assert stats["recovered_generation_failures"] == 1
+    assert stats["unrecovered_generation_failures"] == 0
+    assert stats["error"] is None
 
 
 def test_empty_extraction_is_counted_and_does_not_fail_the_round():
@@ -968,6 +1112,43 @@ def test_store_write_failure_the_manager_swallows_still_fails_the_round():
     assert stats["store_put_failures"] == 1
     assert stats["failed_generations"] == 0
     assert "OSError: store put: disk full" in stats["error"]
+
+
+def test_store_write_failure_superseded_by_a_completed_retry_does_not_fail_the_round():
+    def factory(_cfg, meter):
+        engine = FakeEngine()
+        runs = []
+
+        def process(messages):
+            runs.append(messages)
+            if len(runs) == 1:
+                try:
+                    with meter.writes.write():
+                        raise OSError("store put: disk full")
+                except OSError:
+                    pass
+                raise RuntimeError("Error code: 503 - upstream overloaded")
+            with meter.writes.write():
+                pass  # the completed run writes the whole turn again
+            engine.turns.append(messages)
+            return [{"kind": "Memory"}]
+
+        engine.process_turn = process
+        return engine
+
+    backend = lmb.LangMemBackend(
+        resolved(manager_max_retries=1),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        generation_gate=_gate(),
+        sleep=lambda _s: None,
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["retried_manager_calls"] == 1
+    assert stats["store_put_failures"] == 1
+    assert stats["error"] is None
 
 
 def test_store_writes_that_do_not_settle_fail_the_round():
@@ -1041,7 +1222,7 @@ def test_recording_store_counts_failed_puts_and_leaves_searches_unrecorded():
     assert recorder.started == 2
 
 
-def test_trustcall_drops_count_only_inside_the_family_that_produced_them():
+def test_trustcall_drop_warnings_count_only_inside_the_family_that_produced_them():
     import logging
 
     seen: list[str] = []
@@ -1056,11 +1237,59 @@ def test_trustcall_drops_count_only_inside_the_family_that_produced_them():
     finally:
         lmb._ACTIVE_METER.reset(token)
     logger.error("drop outside any family is not attributed")
-    assert seen == ["trustcall_validation_drops"]
+    assert seen == ["trustcall_drop_warnings"]
     observers = [
         h for h in logger.handlers if isinstance(h, lmb._TrustcallDropObserver)
     ]
     assert len(observers) == 1
+
+
+def test_trustcall_drop_warnings_attribute_to_their_family_across_threads():
+    import logging
+    import threading
+
+    lmb.install_trustcall_observer()
+    logger = logging.getLogger("extraction")
+
+    def family(k):
+        def factory(_cfg, meter):
+            engine = FakeEngine()
+
+            def process(messages):
+                for _ in range(k + 1):
+                    logger.error("ValidationError in family %d", k)
+                return []
+
+            engine.process_turn = process
+            return engine
+
+        return lmb.LangMemBackend(
+            resolved(),
+            scenario_id=f"S{k}",
+            budget_tokens=4096,
+            engine_factory=factory,
+            generation_gate=None,
+            sleep=lambda _s: None,
+        )
+
+    backends = [family(k) for k in range(6)]
+    errors: list[BaseException] = []
+
+    def ingest(backend):
+        try:
+            backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=ingest, args=(b,)) for b in backends]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert [b.stats()["trustcall_drop_warnings"] for b in backends] == [
+        k + 1 for k in range(6)
+    ]
 
 
 def test_production_engine_refuses_a_wrong_openai_pin(monkeypatch):
@@ -1099,3 +1328,195 @@ def test_offline_run_never_builds_the_langmem_route(tmp_path, monkeypatch):
     config = _langmem_runner_config(tmp_path, lambda _c, _m: FakeEngine())
     runner.run(config)
     assert not (tmp_path / config["name"] / "langmem_proxy").exists()
+
+
+# ---------------------------------------------------------------------------
+# trustcall's own paths on the real manager, scripted model (no network)
+# ---------------------------------------------------------------------------
+
+
+def _ai(content="", tool_calls=()):
+    messages = pytest.importorskip("langchain_core.messages")
+    return messages.AIMessage(
+        content=content,
+        tool_calls=list(tool_calls),
+        usage_metadata={"input_tokens": 120, "output_tokens": 12, "total_tokens": 132},
+    )
+
+
+def _memory(text, call_id):
+    return {"name": "Memory", "args": {"content": text}, "id": call_id}
+
+
+def _scripted_chat_class():
+    pytest.importorskip("langmem")
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class ScriptedChat(BaseChatModel):
+        script: list = []
+
+        @property
+        def _llm_type(self) -> str:
+            return "scripted"
+
+        def bind_tools(self, tools, **kwargs):
+            return self.bind(tools=tools, **kwargs)
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            item = self.script.pop(0) if self.script else AIMessage(content="")
+            if isinstance(item, BaseException):
+                raise item
+            return ChatResult(generations=[ChatGeneration(message=item)])
+
+    return ScriptedChat
+
+
+def _real_manager_backend(script, *, manager_max_retries=0):
+    """LangMem's real manager over a scripted model: generation i answers
+    ``script[i]`` (an AIMessage, or an exception to raise); past the script it
+    answers text. Wired as production_engine wires it."""
+
+    ScriptedChat = _scripted_chat_class()
+    _chat, FakeEmbeddings = _real_langmem_fakes()
+    model = lmb.metered_chat_class(ScriptedChat)(script=list(script))
+
+    def factory(_cfg, meter):
+        model._memroi_meter = meter
+        return lmb.build_engine(model, FakeEmbeddings(), 8, recorder=meter.writes)
+
+    return lmb.LangMemBackend(
+        resolved(manager_max_retries=manager_max_retries),
+        scenario_id="S1",
+        budget_tokens=4096,
+        engine_factory=factory,
+        generation_gate=_gate(),
+        sleep=lambda _s: None,
+    )
+
+
+def test_real_manager_update_path_recovers_a_503_by_trustcalls_own_retry():
+    backend = _real_manager_backend(
+        [
+            _ai(tool_calls=[_memory("port is 8080", "m1")]),
+            RuntimeError("Error code: 503 - upstream overloaded"),
+            _ai(tool_calls=[_memory("database is atlas", "m2")]),
+        ]
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    backend.ingest_rounds([{"round_id": "r2", "messages": ROUND_2}])
+    stats = backend.stats()
+    assert stats["failed_generations"] == 1
+    assert stats["recovered_generation_failures"] == 1
+    assert stats["unrecovered_generation_failures"] == 0
+    assert stats["error"] is None
+
+
+def test_real_manager_update_path_recovers_an_api_timeout_by_trustcalls_own_retry():
+    openai = pytest.importorskip("openai")
+    import httpx
+
+    timeout = openai.APITimeoutError(
+        request=httpx.Request("POST", "http://127.0.0.1:9/v1/chat/completions")
+    )
+    backend = _real_manager_backend(
+        [
+            _ai(tool_calls=[_memory("port is 8080", "m1")]),
+            timeout,
+            _ai(tool_calls=[_memory("database is atlas", "m2")]),
+        ]
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    backend.ingest_rounds([{"round_id": "r2", "messages": ROUND_2}])
+    stats = backend.stats()
+    assert stats["failed_generations"] == 1
+    assert stats["recovered_generation_failures"] == 1
+    assert stats["error"] is None
+
+
+def test_real_manager_update_path_fails_when_no_later_answer_completes_the_call():
+    backend = _real_manager_backend(
+        [
+            _ai(tool_calls=[_memory("port is 8080", "m1")]),
+            RuntimeError("Error code: 503 - upstream overloaded"),
+        ]
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    with pytest.raises(MemoryBackendError, match="not recovered"):
+        backend.ingest_rounds([{"round_id": "r2", "messages": ROUND_2}])
+    stats = backend.stats()
+    assert stats["unrecovered_generation_failures"] == 1
+    assert stats["error"].startswith("MemoryBackendError: langmem round failed")
+
+
+def test_real_manager_update_path_reasks_a_forced_call_answered_with_text():
+    backend = _real_manager_backend(
+        [
+            _ai(tool_calls=[_memory("port is 8080", "m1")]),
+            _ai(content="I would rather not"),
+            _ai(tool_calls=[_memory("database is atlas", "m2")]),
+        ]
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    backend.ingest_rounds([{"round_id": "r2", "messages": ROUND_2}])
+    stats = backend.stats()
+    assert stats["required_tool_call_missing"] == 1
+    assert stats["required_tool_call_reasked"] == 1
+    assert stats["required_tool_call_unrecovered"] == 0
+    assert stats["error"] is None
+
+
+def test_real_manager_update_path_fails_when_the_forced_call_never_comes():
+    backend = _real_manager_backend([_ai(tool_calls=[_memory("port is 8080", "m1")])])
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    with pytest.raises(MemoryBackendError, match="still missing after 2 re-asks"):
+        backend.ingest_rounds([{"round_id": "r2", "messages": ROUND_2}])
+    stats = backend.stats()
+    assert stats["required_tool_call_reasked"] == 2
+    assert stats["required_tool_call_unrecovered"] == 1
+
+
+def test_real_manager_invalid_tool_call_fails_the_round_loudly():
+    # Pinned trustcall 0.0.39 behaviour: an invalid tool call sends the turn to
+    # the _Patch node; after that node answers (text or a call, re-asked or
+    # not), trustcall runs the node again on a state without tool_call_id and
+    # raises AttributeError. The turn is lost and the round fails loudly; no
+    # silent loss. Nothing is stored for the turn.
+    backend = _real_manager_backend(
+        [
+            _ai(tool_calls=[{"name": "Memory", "args": {}, "id": "m1"}]),
+            _ai(content="I would rather not"),
+            _ai(tool_calls=[_memory("port is 8080", "m2")]),
+        ]
+    )
+    with pytest.raises(MemoryBackendError, match="AttributeError"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["required_tool_call_missing"] >= 1
+    assert stats["required_tool_call_reasked"] >= 1
+    assert stats["error"].startswith("AttributeError")
+    assert backend._engine.store.search(("memories",)) == []
+
+
+def test_production_chat_client_makes_no_sdk_retries(monkeypatch):
+    pytest.importorskip("langmem")
+    import langchain_openai
+
+    seen: dict[str, Any] = {}
+
+    class RecordingChat(langchain_openai.ChatOpenAI):
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            super().__init__(**kwargs)
+
+    class ProbeEmbeddings(langchain_openai.OpenAIEmbeddings):
+        def embed_query(self, text):
+            return [0.0] * 8
+
+    monkeypatch.setenv("TEST_LLM_KEY", "unused-test-key")
+    monkeypatch.setenv("TEST_EMB_KEY", "unused-test-key")
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", RecordingChat)
+    monkeypatch.setattr(langchain_openai, "OpenAIEmbeddings", ProbeEmbeddings)
+    lmb.production_engine(resolved(), lmb.ManagerMeter(None))
+    assert seen["max_retries"] == 0

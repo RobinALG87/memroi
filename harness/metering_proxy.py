@@ -424,19 +424,19 @@ class MeteringProxy:
         # and this proxy's port at registration. start() refuses.
         self._embedded = bool(embedded)
         # Opt-in encoding_format normalization (base64 -> float) on the
-        # embedding leg only. Only the hindsight route enables it (its
-        # server's OpenAI embeddings client sends the SDK-default
-        # "base64" that the local Nemotron upstream rejects); runner /
-        # ledgermind / reme routes keep byte-for-byte bodies.
+        # embedding leg only. Enabled by the hindsight route (its server's
+        # OpenAI embeddings client sends the SDK-default "base64" that the
+        # local Nemotron upstream rejects) and the langmem route (same
+        # upstream); the other routes keep byte-for-byte bodies.
         self._normalize_embedding_encoding_format = bool(
             normalize_embedding_encoding_format
         )
         # Opt-in tool_choice normalization ("required"/"none"/named
-        # dict -> "auto") on the LLM leg only. Only the hindsight route
-        # enables it (its server's reflect agent sends
-        # tool_choice="required" with tools, which the Meta upstream
-        # rejects: only "auto" is supported for tool_choice); runner /
-        # ledgermind / reme routes keep byte-for-byte bodies.
+        # dict -> "auto") on the LLM leg only. Enabled by the hindsight
+        # route (its server's reflect agent sends tool_choice="required"
+        # with tools, which the Meta upstream rejects: only "auto" is
+        # supported for tool_choice), the supermemory route and the
+        # langmem route; the other routes keep byte-for-byte bodies.
         self._normalize_tool_choice = bool(normalize_tool_choice)
         # Opt-in max_tokens floor on the LLM leg (memobase route only). A
         # chat request whose explicit max_tokens or max_completion_tokens is
@@ -899,8 +899,8 @@ class MeteringProxy:
         # the embedding leg only (LLM bodies stay byte-for-byte), and flag
         # the rewrite in the ledger row so the deviation is auditable.
         # Scoped by ``normalize_embedding_encoding_format``: only the
-        # hindsight route opts in; every other route forwards bodies
-        # unchanged.
+        # hindsight and langmem routes opt in; every other route forwards
+        # bodies unchanged.
         encoding_format_rewritten = False
         if (
             self._normalize_embedding_encoding_format
@@ -926,8 +926,9 @@ class MeteringProxy:
         # normalization above), flagging the rewrite in the ledger row
         # (``tool_choice_rewritten`` / ``tool_choice_original``) so the
         # deviation stays auditable. Scoped by
-        # ``normalize_tool_choice``: only the hindsight route opts in;
-        # every other route forwards bodies unchanged.
+        # ``normalize_tool_choice``: only the hindsight, supermemory and
+        # langmem routes opt in; every other route forwards bodies
+        # unchanged.
         tool_choice_rewritten = False
         tool_choice_original: str | None = None
         if (

@@ -54,10 +54,22 @@ through the run's own ``/langmem/`` gateway route
 (``tools/run_session_baselines.py``, ``_make_langmem_route_proxy``). The
 route applies the run's one ``memory_reasoning_effort``, normalizes the
 ``tool_choice`` and embedding ``encoding_format`` values the upstreams
-accept, and retries shared-quota 429/5xx answers. LangMem never reads
-its store-write futures, so the store is wrapped to record failed
-writes (``recording_store_class``); a round with a failed LLM call or a
-failed write fails the family.
+accept, retries shared-quota 429 and 502/503/504 answers on the LLM leg
+only, and gives up before the client does. The chat client makes no SDK
+retries (``max_retries=0``), so each request the client sends is one
+metered generation. The route sends a forced ``tool_choice`` as "auto"
+(the provider answered 400 to "required", measured), so a forced call
+answered with text is re-asked with the same request
+(``ManagerMeter.generate``).
+
+Failures: a failed store write is recorded by ``recording_store_class``,
+because LangMem never reads its write futures. A failed generation, and a
+forced call still missing after its re-asks, is recovered when the turn
+completes anyway: trustcall re-runs its ``extract_updates`` node and a later
+generation there succeeds, or the turn is run again and completes (which
+also supersedes the store writes of the earlier run). Any other failure
+(including one in trustcall's ``extract`` or ``patch`` node), and any failed
+store write of the completed run, fails the round, and so the family.
 
 The heavy optional dependencies (``langmem``, ``langchain-openai``,
 ``langgraph``) are imported lazily, only inside the production factory.
@@ -672,13 +684,17 @@ _observer_installed = False
 
 
 class _TrustcallDropObserver(logging.Handler):
+    """Counts WARNING and ERROR records on trustcall's logger into the family
+    whose turn is running (``trustcall_drop_warnings``). One lost tool call
+    can log several records, so this counts records, not dropped calls."""
+
     def __init__(self) -> None:
         super().__init__(level=logging.WARNING)
 
     def emit(self, record: logging.LogRecord) -> None:
         meter = _ACTIVE_METER.get()
         if meter is not None and meter.observe_hook is not None:
-            meter.observe_hook("trustcall_validation_drops")
+            meter.observe_hook("trustcall_drop_warnings")
 
 
 def install_trustcall_observer() -> None:
@@ -689,6 +705,109 @@ def install_trustcall_observer() -> None:
         if not _observer_installed:
             logging.getLogger(_TRUSTCALL_LOGGER).addHandler(_TrustcallDropObserver())
             _observer_installed = True
+
+
+# A forced tool call (tool_choice required, any or a named function) that
+# comes back as text is re-asked with the same request this many times. The
+# provider answered 400 to "required" (measured), so the choice is emulated
+# here; each re-ask is one metered generation of its own.
+LANGMEM_REQUIRED_REASKS = 2
+
+# trustcall re-runs its extract_updates node after an error (validate_or_retry
+# loops back to that node), so an error there can be recovered by a later
+# generation of that node. Its extract node has no retry (the error leaves the
+# graph) and its patch node ends the branch on an error with no retry (that
+# memory update is dropped). Those errors stand unless the turn is run again
+# and completes. The patch branches run in parallel, so a patch generation is
+# only ever matched to its own re-ask loop.
+_IN_NODE_RECOVERABLE = "extract_updates"
+
+
+@dataclass(frozen=True)
+class _Generation:
+    """One metered generation of a round, for the recovery rule."""
+
+    loop: int
+    node: str | None
+    attempt: int
+    failed: bool
+    forced: bool
+    answered: bool
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class RoundOutcome:
+    """How one round's generations settle (see ``_classify_round``)."""
+
+    recovered: int = 0
+    unrecovered: int = 0
+    required_unrecovered: int = 0
+    detail: str | None = None
+
+
+def _graph_node(run_manager: Any) -> str | None:
+    metadata = getattr(run_manager, "metadata", None) or {}
+    node = metadata.get("langgraph_node")
+    return str(node) if node else None
+
+
+def _answered_with_call(result: Any) -> bool:
+    return any(
+        getattr(getattr(generation, "message", None), "tool_calls", None)
+        for generation in getattr(result, "generations", None) or ()
+    )
+
+
+def _classify_round(
+    events: list[_Generation], final_attempt: int, succeeded: bool
+) -> RoundOutcome:
+    """Judge a round's failed generations and forced calls still missing.
+
+    An event is settled when the turn ran again and completed (the event
+    belongs to an earlier attempt than the one that completed); or when it is
+    a failure in ``extract_updates`` and a later generation of that node
+    succeeded (a forced request only with a tool call); or when it is a forced
+    reply without a tool call and a later generation of its own re-ask loop
+    carried the call. A failure that is not settled is unrecovered and fails
+    the round. A forced call still missing is counted once, at the last reply
+    of its re-ask loop, and only when that loop is not settled.
+    """
+
+    recovered = unrecovered = required = 0
+    detail: str | None = None
+    for index, event in enumerate(events):
+        if not event.failed and (not event.forced or event.answered):
+            continue
+        later = events[index + 1 :]
+        settled = (
+            (succeeded and event.attempt < final_attempt)
+            or (
+                event.node == _IN_NODE_RECOVERABLE
+                and any(
+                    other.node == event.node
+                    and not other.failed
+                    and (not other.forced or other.answered)
+                    for other in later
+                )
+            )
+            or (
+                not event.failed
+                and any(
+                    other.loop == event.loop and not other.failed and other.answered
+                    for other in later
+                )
+            )
+        )
+        if event.failed:
+            if settled:
+                recovered += 1
+            else:
+                unrecovered += 1
+                detail = event.detail
+        elif not settled and not any(other.loop == event.loop for other in later):
+            required += 1
+    return RoundOutcome(recovered, unrecovered, required, detail)
 
 
 class ManagerMeter:
@@ -702,9 +821,17 @@ class ManagerMeter:
     that raised (its upstream spend, if any, is unknown) and
     ``unparsed`` a completed call whose token usage could not be read.
 
-    ``observe_hook(name)`` counts what a completed reply shows (see
-    ``_observe_reply``) and the trustcall drops of this family. ``writes``
-    records the family's store writes; the engine's store is built on it.
+    ``generate`` is the chat model's entry point. It meters one attempt per
+    ``run``; for a forced tool choice answered without a tool call it
+    re-asks the same request (``LANGMEM_REQUIRED_REASKS`` times). The
+    backend brackets each turn with ``begin_round``/``end_round`` and
+    numbers the turn's tries with ``begin_attempt``; ``end_round`` judges
+    the turn's generations (``_classify_round``).
+
+    ``observe_hook(name)`` counts what a reply shows (``_observe_reply``),
+    the forced-call re-asks and the trustcall drop warnings of this family.
+    ``writes`` records the family's store writes; the engine's store is built
+    on it.
     """
 
     def __init__(
@@ -717,9 +844,53 @@ class ManagerMeter:
         self.settle_hook = settle_hook
         self.observe_hook = observe_hook
         self.writes = StoreWriteRecorder()
-        # Text of the last generation that raised, for the round failure
-        # message (the exception object itself is not kept).
-        self.last_failure: str | None = None
+        self._lock = threading.Lock()
+        self._events: list[_Generation] = []
+        self._attempt = -1
+        self._loops = 0
+
+    # -- the round's bookkeeping -------------------------------------------------
+
+    def begin_round(self) -> None:
+        with self._lock:
+            self._events = []
+            self._attempt = -1
+
+    def begin_attempt(self) -> None:
+        with self._lock:
+            self._attempt += 1
+
+    def end_round(self, succeeded: bool) -> RoundOutcome:
+        with self._lock:
+            events, self._events = self._events, []
+            final_attempt = self._attempt
+        return _classify_round(events, final_attempt, succeeded)
+
+    # -- generations -------------------------------------------------------------
+
+    def generate(
+        self,
+        messages: Any,
+        call: Callable[[], Any],
+        *,
+        tool_required: bool = False,
+        node: str | None = None,
+    ) -> Any:
+        loop = self._next_loop()
+        reply = self.run(
+            messages, call, tool_required=tool_required, node=node, loop=loop
+        )
+        reasks = 0
+        while tool_required and not _answered_with_call(reply):
+            self._count("required_tool_call_missing")
+            if reasks == LANGMEM_REQUIRED_REASKS:
+                break
+            reasks += 1
+            self._count("required_tool_call_reasked")
+            reply = self.run(
+                messages, call, tool_required=tool_required, node=node, loop=loop
+            )
+        return reply
 
     def run(
         self,
@@ -727,18 +898,22 @@ class ManagerMeter:
         call: Callable[[], Any],
         *,
         tool_required: bool = False,
+        node: str | None = None,
+        loop: int | None = None,
     ) -> Any:
+        if loop is None:
+            loop = self._next_loop()
         gate = self.gate
         if gate is None:
             try:
                 result = call()
             except BaseException as exc:
-                self.last_failure = _describe_exception(exc)
+                self._failed(loop, node, tool_required, exc)
                 if self.settle_hook is not None:
                     self.settle_hook(0, 0, 0, 0.0, True, False)
                 raise
             (prompt, completion, cached), parsed = _usage_from_chat_result(result)
-            self._observe_reply(result, tool_required)
+            self._answered(loop, node, tool_required, result)
             if self.settle_hook is not None:
                 self.settle_hook(prompt, completion, cached, 0.0, False, not parsed)
             return result
@@ -753,11 +928,11 @@ class ManagerMeter:
                 result = call()
                 (prompt, completion, cached), parsed = _usage_from_chat_result(result)
                 unparsed = not parsed
-                self._observe_reply(result, tool_required)
+                self._answered(loop, node, tool_required, result)
                 return result
             except BaseException as exc:
                 failed = True
-                self.last_failure = _describe_exception(exc)
+                self._failed(loop, node, tool_required, exc)
                 raise
             finally:
                 cost = gate.cost_usd(prompt, completion, cached)
@@ -765,18 +940,60 @@ class ManagerMeter:
                 if self.settle_hook is not None:
                     self.settle_hook(prompt, completion, cached, cost, failed, unparsed)
 
-    def _observe_reply(self, result: Any, tool_required: bool) -> None:
-        """Count what one completed reply shows, per generation.
+    def _next_loop(self) -> int:
+        with self._lock:
+            self._loops += 1
+            return self._loops
 
-        ``length_truncations``: finish_reason is ``length`` (cut at the
-        token limit). ``empty_responses``: neither text nor a tool call.
-        ``required_tool_call_missing``: the request demanded a tool call
-        (``tool_required``) and the reply has none. These are counters
-        only; none of them fails the round.
-        """
+    def _failed(self, loop: int, node: str | None, forced: bool, exc: BaseException) -> None:
+        self._record(
+            loop=loop,
+            node=node,
+            forced=forced,
+            failed=True,
+            answered=False,
+            detail=_describe_exception(exc),
+        )
 
-        observe = self.observe_hook
-        if observe is None:
+    def _answered(
+        self, loop: int, node: str | None, forced: bool, result: Any
+    ) -> None:
+        self._observe_reply(result)
+        self._record(
+            loop=loop,
+            node=node,
+            forced=forced,
+            failed=False,
+            answered=_answered_with_call(result),
+        )
+
+    def _record(
+        self,
+        *,
+        loop: int,
+        node: str | None,
+        forced: bool,
+        failed: bool,
+        answered: bool = False,
+        detail: str | None = None,
+    ) -> None:
+        with self._lock:
+            self._events.append(
+                _Generation(
+                    loop, node, self._attempt, failed, forced, answered, detail
+                )
+            )
+
+    def _count(self, name: str) -> None:
+        if self.observe_hook is not None:
+            self.observe_hook(name)
+
+    def _observe_reply(self, result: Any) -> None:
+        """Count what one completed reply shows: finish_reason ``length``
+        (``length_truncations``) and neither text nor a tool call
+        (``empty_responses``). Counters only; neither fails a round."""
+
+        if self.observe_hook is None:
             return
         for generation in getattr(result, "generations", None) or ():
             message = getattr(generation, "message", None)
@@ -784,12 +1001,10 @@ class ManagerMeter:
             meta = getattr(message, "response_metadata", None) or {}
             finish = info.get("finish_reason") or meta.get("finish_reason")
             if finish == "length":
-                observe("length_truncations")
+                self._count("length_truncations")
             tool_calls = getattr(message, "tool_calls", None) or []
             if not tool_calls and not as_text(getattr(message, "content", "")).strip():
-                observe("empty_responses")
-            if tool_required and not tool_calls:
-                observe("required_tool_call_missing")
+                self._count("empty_responses")
 
 
 def _jsonable(messages: Any) -> Any:
@@ -820,10 +1035,11 @@ def metered_chat_class(base_cls: type) -> type:
                 return parent(messages, stop=stop, run_manager=run_manager, **kwargs)
             # The bound tool_choice is read here, before the route rewrites
             # it for the provider (the route's ledger shows the rewrite).
-            return meter.run(
+            return meter.generate(
                 messages,
                 lambda: parent(messages, stop=stop, run_manager=run_manager, **kwargs),
                 tool_required=tool_call_required(kwargs.get("tool_choice")),
+                node=_graph_node(run_manager),
             )
 
         async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):  # type: ignore[no-untyped-def]
@@ -959,6 +1175,9 @@ def production_engine(
         "api_key": llm_key,
         "temperature": config.temperature,
         "timeout": config.timeout_s,
+        # The SDK's own retries (default 2) would send requests the meter never
+        # sees; the forced-call re-asks and trustcall's retries are metered.
+        "max_retries": 0,
     }
     chat_model = metered_chat_class(ChatOpenAI)(**chat_kwargs)
     chat_model._memroi_meter = meter
@@ -1024,12 +1243,16 @@ class _Counters:
     # failure that trustcall absorbed and retried past is counted too; a round
     # with one fails the family (see _close_round).
     failed_generations: int = 0
+    recovered_generation_failures: int = 0
+    unrecovered_generation_failures: int = 0
     store_put_failures: int = 0
     empty_extractions: int = 0
     length_truncations: int = 0
     empty_responses: int = 0
     required_tool_call_missing: int = 0
-    trustcall_validation_drops: int = 0
+    required_tool_call_reasked: int = 0
+    required_tool_call_unrecovered: int = 0
+    trustcall_drop_warnings: int = 0
     unparsed_generations: int = 0
     metering_complete: bool = False
     search_calls: int = 0
@@ -1055,7 +1278,8 @@ _OBSERVED_COUNTERS = frozenset(
         "length_truncations",
         "empty_responses",
         "required_tool_call_missing",
-        "trustcall_validation_drops",
+        "required_tool_call_reasked",
+        "trustcall_drop_warnings",
     }
 )
 
@@ -1203,11 +1427,15 @@ class LangMemBackend:
         return {"records_submitted": submitted}
 
     def _process(self, messages: list[dict[str, Any]], round_id: str) -> None:
+        meter = self._meter
+        meter.begin_round()
+        round_writes_before = meter.writes.failed_count()
         attempts = 0
         while True:
             started = time.perf_counter()
-            llm_before, writes_before = self._round_marks()
-            token = _ACTIVE_METER.set(self._meter)
+            meter.begin_attempt()
+            attempt_writes_before = meter.writes.failed_count()
+            token = _ACTIVE_METER.set(meter)
             try:
                 result = self._engine.process_turn(messages)
             except Exception as exc:
@@ -1218,6 +1446,9 @@ class LangMemBackend:
                         self._stats.retried_manager_calls += 1
                     self._sleep(0.5 * (2 ** (attempts - 1)))
                     continue
+                # The error left the turn and no harness retry completed it.
+                meter.writes.wait_idle(self.config.timeout_s)
+                self._settle_round(False, round_writes_before)
                 self._error = exc
                 raise MemoryBackendError(
                     f"langmem manager failed for family {self.scenario_id} "
@@ -1226,28 +1457,53 @@ class LangMemBackend:
             finally:
                 _ACTIVE_METER.reset(token)
             self._record_duration("manager", started)
-            self._close_round(result, llm_before, writes_before, round_id)
+            self._close_round(
+                result, round_id, round_writes_before, attempt_writes_before
+            )
             return
 
-    def _round_marks(self) -> tuple[int, int]:
+    def _settle_round(
+        self, succeeded: bool, writes_before: int
+    ) -> tuple[RoundOutcome, int]:
+        """Judge the round's generations and count its failed store writes."""
+
+        outcome = self._meter.end_round(succeeded)
+        writes_failed = self._meter.writes.failed_count() - writes_before
         with self._stats_lock:
-            return self._stats.failed_generations, self._meter.writes.failed_count()
+            s = self._stats
+            s.recovered_generation_failures += outcome.recovered
+            s.unrecovered_generation_failures += outcome.unrecovered
+            s.required_tool_call_unrecovered += outcome.required_unrecovered
+            s.store_put_failures += writes_failed
+        return outcome, writes_failed
 
     def _close_round(
-        self, result: Any, llm_before: int, writes_before: int, round_id: str
+        self,
+        result: Any,
+        round_id: str,
+        round_writes_before: int,
+        attempt_writes_before: int,
     ) -> None:
         """Judge one finished round; a failure poisons the family.
 
-        First the round's store writes must have settled: LangMem joins its
-        own writes before ``invoke`` returns, so the wait only bounds a
-        write that did not. Then a round with a failed LLM call (even one
-        trustcall absorbed and then retried past) or a failed store write
-        raises. An empty extraction (the manager returned no memory write)
-        is counted, not failed.
+        LangMem joins its own store writes before ``invoke`` returns, so the
+        wait for the writes only bounds a write that did not. The round then
+        fails on an unrecovered generation failure, on a forced call still
+        missing after its re-asks, or on a failed store write of the completed
+        try (see ``_classify_round``). A write that failed in an earlier try
+        which the harness ran again is superseded by the completed try; it is
+        counted in store_put_failures only. An empty extraction (the manager
+        returned no memory write) is counted, not failed.
         """
 
         writes = self._meter.writes
-        if not writes.wait_idle(self.config.timeout_s):
+        settled = writes.wait_idle(self.config.timeout_s)
+        outcome, _round_writes_failed = self._settle_round(True, round_writes_before)
+        writes_failed = writes.failed_count() - attempt_writes_before
+        with self._stats_lock:
+            if isinstance(result, list) and not result:
+                self._stats.empty_extractions += 1
+        if not settled:
             error = MemoryBackendError(
                 f"langmem store writes did not settle within "
                 f"{self.config.timeout_s:g}s for family {self.scenario_id} "
@@ -1255,19 +1511,27 @@ class LangMemBackend:
             )
             self._error = error
             raise error
-        with self._stats_lock:
-            llm_failed = self._stats.failed_generations - llm_before
-            writes_failed = writes.failed_count() - writes_before
-            self._stats.store_put_failures += writes_failed
-            if isinstance(result, list) and not result:
-                self._stats.empty_extractions += 1
-        if llm_failed or writes_failed:
-            detail = self._meter.last_failure or writes.last_error or "no detail"
-            error = MemoryBackendError(
+        if outcome.unrecovered or outcome.required_unrecovered or writes_failed:
+            parts = []
+            if outcome.unrecovered:
+                parts.append(
+                    f"{outcome.unrecovered} LLM call(s) failed and were not recovered"
+                )
+            if outcome.required_unrecovered:
+                parts.append(
+                    f"{outcome.required_unrecovered} forced tool call(s) still "
+                    f"missing after {LANGMEM_REQUIRED_REASKS} re-asks"
+                )
+            if writes_failed:
+                parts.append(f"{writes_failed} store write(s) failed")
+            detail = outcome.detail or (writes.last_error if writes_failed else None)
+            text = (
                 f"langmem round failed for family {self.scenario_id} "
-                f"record {round_id}: {llm_failed} LLM call(s) failed, "
-                f"{writes_failed} store write(s) failed (last: {detail})"
+                f"record {round_id}: {', '.join(parts)}"
             )
+            if detail:
+                text += f" (last: {detail})"
+            error = MemoryBackendError(text)
             self._error = error
             raise error
 
@@ -1345,12 +1609,16 @@ class LangMemBackend:
                 "extraction_cached_tokens": s.llm_cached_tokens,
                 "extraction_cost_usd": s.llm_cost_usd,
                 "failed_generations": s.failed_generations,
+                "recovered_generation_failures": s.recovered_generation_failures,
+                "unrecovered_generation_failures": s.unrecovered_generation_failures,
                 "store_put_failures": s.store_put_failures,
                 "empty_extractions": s.empty_extractions,
                 "length_truncations": s.length_truncations,
                 "empty_responses": s.empty_responses,
                 "required_tool_call_missing": s.required_tool_call_missing,
-                "trustcall_validation_drops": s.trustcall_validation_drops,
+                "required_tool_call_reasked": s.required_tool_call_reasked,
+                "required_tool_call_unrecovered": s.required_tool_call_unrecovered,
+                "trustcall_drop_warnings": s.trustcall_drop_warnings,
                 "unparsed_generations": s.unparsed_generations,
                 "metering_complete": bool(s.metering_complete),
                 "search_calls": s.search_calls,

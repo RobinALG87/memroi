@@ -927,6 +927,15 @@ def _vector(text: str) -> list[float]:
     return [byte / 255 for byte in digest[:8]]
 
 
+def _memory_message(text, call_id):
+    call = {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": "Memory", "arguments": json.dumps({"content": text})},
+    }
+    return {"role": "assistant", "content": None, "tool_calls": [call]}
+
+
 class LangMemProvider(BaseHTTPRequestHandler):
     """Local OpenAI-compatible upstream behind the /langmem/ route.
 
@@ -940,6 +949,8 @@ class LangMemProvider(BaseHTTPRequestHandler):
     chat_bodies: list = []
     embed_bodies: list = []
     chat_statuses: list = []
+    # When set, the next replies are these (message, finish_reason) pairs.
+    chat_script: list = []
     chat_replies = 0
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
@@ -971,20 +982,12 @@ class LangMemProvider(BaseHTTPRequestHandler):
             if status != 200:
                 return status, {"error": {"message": "scripted refusal"}}
         cls.chat_replies += 1
-        if cls.chat_replies == 1:
-            call = {
-                "id": "call_1",
-                "type": "function",
-                "function": {
-                    "name": "Memory",
-                    "arguments": json.dumps({"content": "port is 8080"}),
-                },
-            }
-            message = {"role": "assistant", "content": None, "tool_calls": [call]}
-            finish = "tool_calls"
+        if cls.chat_script:
+            message, finish = cls.chat_script.pop(0)
+        elif cls.chat_replies == 1:
+            message, finish = _memory_message("port is 8080", "call_1"), "tool_calls"
         else:
-            message = {"role": "assistant", "content": ""}
-            finish = "stop"
+            message, finish = {"role": "assistant", "content": ""}, "stop"
         return 200, {
             "id": "chatcmpl-test",
             "object": "chat.completion",
@@ -1021,6 +1024,7 @@ def langmem_provider():
     LangMemProvider.chat_bodies = []
     LangMemProvider.embed_bodies = []
     LangMemProvider.chat_statuses = []
+    LangMemProvider.chat_script = []
     LangMemProvider.chat_replies = 0
     server = ThreadingHTTPServer(("127.0.0.1", 0), LangMemProvider)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -1064,6 +1068,13 @@ def test_langmem_through_its_route_stores_reads_back_and_counts_the_silent_reply
     tmp_path, langmem_provider, monkeypatch
 ):
     pytest.importorskip("langmem")
+    # Reply 1 writes the port; reply 2 (the later turn's first answer) is
+    # silent, and the re-ask of the same request answers with the call.
+    LangMemProvider.chat_script = [
+        (_memory_message("port is 8080", "call_1"), "tool_calls"),
+        ({"role": "assistant", "content": ""}, "stop"),
+        (_memory_message("database is atlas", "call_2"), "tool_calls"),
+    ]
     backend, gateway = _routed_langmem(tmp_path, langmem_provider, monkeypatch)
     try:
         backend.ingest_rounds(
@@ -1078,18 +1089,22 @@ def test_langmem_through_its_route_stores_reads_back_and_counts_the_silent_reply
         assert stats["store_put_failures"] == 0
         assert stats["metering_complete"] is True
         # A forced tool call was bound on the later turns; the provider takes
-        # only auto, so the route sent auto, and the silent reply is counted
-        # as a demanded tool call that did not come (not as a failure).
+        # only auto, so the route sent auto. The silent answer is counted and
+        # re-asked, and the re-ask's call completes the forced call.
         sent = [body.get("tool_choice") for body in LangMemProvider.chat_bodies]
         assert "auto" in sent
-        assert stats["required_tool_call_missing"] >= 1
         assert stats["empty_responses"] >= 1
+        assert stats["required_tool_call_missing"] == 1
+        assert stats["required_tool_call_reasked"] == 1
+        assert stats["required_tool_call_unrecovered"] == 0
         assert LangMemProvider.embed_bodies
         assert all(
             body.get("encoding_format") == "float"
             for body in LangMemProvider.embed_bodies
         )
-        assert backend.recall("which port?").chunks == ["port is 8080"]
+        recalled = backend.recall("which port and which database?").chunks
+        assert "port is 8080" in recalled
+        assert "database is atlas" in recalled
         ledger = [
             json.loads(line)
             for line in (tmp_path / "egress-test" / "langmem_proxy" / "ledger.jsonl")
@@ -1098,6 +1113,30 @@ def test_langmem_through_its_route_stores_reads_back_and_counts_the_silent_reply
         ]
         assert any(row.get("tool_choice_rewritten") for row in ledger)
         assert any(row.get("encoding_format_rewritten") for row in ledger)
+    finally:
+        gateway.stop()
+
+
+def test_silent_answers_to_a_forced_call_through_the_route_fail_the_round(
+    tmp_path, langmem_provider, monkeypatch
+):
+    pytest.importorskip("langmem")
+    # Reply 1 writes the port; every later reply is silent, so the forced call
+    # of the later turn never comes, even after the re-asks.
+    LangMemProvider.chat_script = [(_memory_message("port is 8080", "call_1"), "tool_calls")]
+    backend, gateway = _routed_langmem(tmp_path, langmem_provider, monkeypatch)
+    try:
+        with pytest.raises(MemoryBackendError, match="still missing after 2 re-asks"):
+            backend.ingest_rounds(
+                [
+                    {"round_id": "r1", "messages": _E2E_ROUND_1},
+                    {"round_id": "r2", "messages": _E2E_ROUND_2},
+                ]
+            )
+        stats = backend.stats()
+        assert stats["required_tool_call_reasked"] >= 2
+        assert stats["required_tool_call_unrecovered"] >= 1
+        assert stats["error"].startswith("MemoryBackendError: langmem round failed")
     finally:
         gateway.stop()
 
@@ -1123,6 +1162,19 @@ def test_llm_refusal_through_the_route_fails_the_round(
         assert stats["error"] is not None
     finally:
         gateway.stop()
+
+
+def test_langmem_route_gives_up_before_the_client_does(tmp_path, monkeypatch):
+    monkeypatch.setenv(LANGMEM_LLM_ENV, LANGMEM_LLM_KEY)
+    monkeypatch.setenv(LANGMEM_EMB_ENV, LANGMEM_EMB_KEY)
+    base = "http://127.0.0.1:9/v1"
+    config = _langmem_run_config(tmp_path, _resolved_langmem(base, base))
+    client_timeout_s = float(config["_langmem_config"].timeout_s)
+    route = runner._make_langmem_route_proxy(config, None)
+    assert route._request_timeout_s == runner._langmem_route_timeout_s(client_timeout_s)
+    assert 0 < route._request_timeout_s < client_timeout_s
+    assert runner._langmem_route_timeout_s(300.0) == 270.0
+    assert runner._langmem_route_timeout_s(30.0) == 22.5
 
 
 def test_live_run_registers_the_langmem_route_and_points_both_clients_at_it(

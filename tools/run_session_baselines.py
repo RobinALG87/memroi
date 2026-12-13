@@ -806,7 +806,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "reranker=cohere-compatible API pointed at the operator's running reranker (Qwen/Qwen3-Reranker-0.6B on 127.0.0.1:8768) through the /hindsight/ metering route's rerank leg: Hindsight ships a reranker on by default (product default provider=local loads its own model); the container cannot reach host loopback, so the proxy forwards /rerank to the host service and counts rerank_calls; the reranker itself is the product's own stage, only the model host differs",
                 "memory reasoning effort: the /hindsight/ route sets the run's single memory_reasoning_effort (configs/provider.json) on every LLM call in the provider's own request style; the original value is kept per-row in the ledger as reasoning_effort_original",
                 "embeddings go through the metering route to the local 127.0.0.1:8766 Nemotron (2048d); the proxy normalizes embedding encoding_format base64->float on that leg only (measured phase-0 G4 incompatibility, flagged per-row in the ledger as encoding_format_rewritten)",
-                'gateway on the hindsight route only normalizes tool_choice (required/none/named function choice -> auto) on the LLM leg: the Meta upstream supports only "auto" for tool_choice and answers 400 otherwise (measured: the pinned server\'s reflect agent sends tools with tool_choice="required"; the server retried the 400s and the plugin\'s reflect timeout degraded the probe to the recall fallback); the rewrite is flagged per-row in the ledger as tool_choice_rewritten/tool_choice_original (original value as a string or compact JSON) and every other route forwards bodies byte-for-byte; this extends the same route-scoped proxy normalization as encoding_format above',
+                'the hindsight route normalizes tool_choice (required/none/named function choice -> auto) on the LLM leg (the supermemory and langmem routes do the same): the Meta upstream supports only "auto" for tool_choice and answers 400 otherwise (measured: the pinned server\'s reflect agent sends tools with tool_choice="required"; the server retried the 400s and the plugin\'s reflect timeout degraded the probe to the recall fallback); the rewrite is flagged per-row in the ledger as tool_choice_rewritten/tool_choice_original (original value as a string or compact JSON) and every other route forwards bodies byte-for-byte; this extends the same route-scoped proxy normalization as encoding_format above',
                 "database is external pinned PostgreSQL with pgvectorscale/DiskANN (plain pgvector HNSW caps at 2000 dims < 2048 — measured phase-0 G5)",
                 "barrier = plugin cursor receipts (per-id status) + retain/batch_retain/consolidation completed (per-bank pending listing, non-terminal client filter) + health + per-bank signature stable for settle_s — no global proxy-quiet condition, because the shared route stays busy with sibling families legitimately — with at most one idempotent Stop flush per incomplete signature and only when cursor receipts are missing/incomplete; never canary-search",
                 "one server for the run with one bank per family (memroi-hs-{run_token}-{scenario_id}); extraction/consolidation run inside the Hindsight server beyond memroi GenerationGate, counted via the /hindsight/ metering route (BudgetGuard.reserve per capture + record_cost settle)",
@@ -1392,13 +1392,13 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "timeout_s": resolved_langmem.timeout_s,
             "egress_route": "langmem",
             "deviations": [
-                "own gateway route /langmem/ instead of the shared runner route: the manager's LLM calls and its embedding calls both go through it (the embedding endpoint used to be reached directly); the route ledger (langmem_proxy/ledger.jsonl) is informational, and the manager generations' money still settles through the arm guard and the counting-only manager gate, as before",
-                'tool_choice rewritten to "auto" on the LLM leg (forced): the Meta upstream (muse-ember-1.1) accepts only "auto" and answers 400 to "required", named function choices and "none" (measured against this upstream); langchain_openai sends trustcall\'s "any" as "required", and trustcall binds a named tool once memories exist; every rewrite is flagged per row in the ledger as tool_choice_rewritten/tool_choice_original; a generation that demanded a tool call and got none is counted in required_tool_call_missing, not failed, because "auto" lets the model answer without one',
-                'embedding encoding_format base64 rewritten to float on the embedding leg (forced): the openai SDK sends base64 by default and the local Nemotron endpoint accepts float only; every rewrite is flagged per row in the ledger as encoding_format_rewritten',
-                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled",
+                "own gateway route /langmem/ instead of the shared runner route: the manager's LLM calls and its embedding calls both go through it (the embedding endpoint used to be reached directly); the route ledger (langmem_proxy/ledger.jsonl) is informational, and the manager generations' money still settles through the arm guard and the counting-only manager gate, as before; the route's request timeout is the client's timeout less 30 s (a quarter of it at most), so the route answers before the client gives up; an upstream answer that arrives after the route's deadline is not read, so it is neither returned nor ledgered",
+                'tool_choice rewritten to "auto" on the LLM leg (forced): the Meta upstream (muse-ember-1.1) answered 400 to "required" (measured against this upstream). langchain_openai sends trustcall\'s "any" as "required". With enable_inserts=True (the langmem default, which this arm keeps) extract, extract_updates and patch bind "any"; a named PatchDoc is bound only with enable_inserts=False and enable_deletes=False. Every rewrite is flagged per row in the ledger as tool_choice_rewritten/tool_choice_original. The forced choice is emulated: a reply to a forced request that carries no tool call is re-asked with the same request, up to 2 times, each re-ask one metered generation (required_tool_call_reasked; every such reply counts in required_tool_call_missing). A forced call still missing after the re-asks fails the family (required_tool_call_unrecovered), unless a later generation of the same turn completes it: the turn runs again, or trustcall\'s extract_updates node answers with a call',
+                "embedding encoding_format base64 rewritten to float on the embedding leg (forced): the openai SDK sends base64 by default and the local Nemotron endpoint accepts float only; every rewrite is flagged per row in the ledger as encoding_format_rewritten",
+                "429 (up to 6 retries, Retry-After or exponential backoff) and 502/503/504 (3 retries on fixed 2, 5 and 15 s pauses) answers are retried by the route on the LLM leg only, on the benchmark's shared quota, not by the product; a retried attempt carries no usage and settles nothing, so only the answered generation's usage is settled. The embedding leg gets no route retries; the openai SDK's built-in retries there (default 2) are separate requests the arm does not count. The chat client is built with max_retries=0, so every request it sends is one metered generation",
                 "memory_reasoning_effort (provider.json) is set on every LLM call by the route, in the upstream's request style; the chat model sends no effort of its own, and the ledger keeps reasoning_effort_original per row",
-                "a failed store write (store_put_failures) and a generation that raised (failed_generations, also when trustcall absorbed the error and retried past it) fail the round and so the family (memory_error): LangMem never reads its store-write futures, so the store records failed writes",
-                "counted, not failed: length_truncations (finish_reason length), empty_responses (no text and no tool call), empty_extractions (a manager turn that wrote no memory), trustcall_validation_drops (trustcall WARNING/ERROR records for dropped tool calls); trustcall's silent re-asks are not counted because no signal for them exists without editing vendor code",
+                "a generation that raises fails the round and so the family (memory_error) unless it is recovered: a failure in trustcall's extract_updates node is recovered when a later generation of that node succeeds (for a forced request, with a tool call); a failure that leaves the turn is recovered when the harness runs the turn again (manager_max_retries) and that run completes; any other failure fails the round, including one in trustcall's extract node (no retry there) and in its patch node (trustcall ends that branch without a retry, so the memory update is dropped). failed_generations counts every failure; recovered_generation_failures and unrecovered_generation_failures split it. A failed store write (store_put_failures) fails the round, unless the turn runs again and that run completes (the earlier run's writes are superseded): LangMem never reads its store-write futures, so the store records failed writes. Known trustcall 0.0.39 defect: an invalid tool call (a validation error) sends the turn to trustcall's patch node, which raises AttributeError ('ExtractionState' object has no attribute 'tool_call_id') after it answers; the round fails loudly and nothing is stored for the turn",
+                "counted, not failed: length_truncations (finish_reason length), empty_responses (no text and no tool call), empty_extractions (a manager turn that wrote no memory), trustcall_drop_warnings (WARNING/ERROR records on trustcall's logger 'extraction' for dropped tool calls; one lost call can produce several records, so this counts log records, not dropped calls)",
             ],
         }
     validate_config(config)
@@ -4666,6 +4666,17 @@ def _make_mem0_route_proxy(config: Mapping[str, Any], bucket: Any) -> MeteringPr
     )
 
 
+# The langmem route gives up this long before the client's own timeout (at
+# most a quarter of it). The client then receives the route's error answer
+# before it gives up, so it never abandons a request the route still holds.
+_LANGMEM_ROUTE_TIMEOUT_MARGIN_S = 30.0
+
+
+def _langmem_route_timeout_s(client_timeout_s: float) -> float:
+    margin = min(_LANGMEM_ROUTE_TIMEOUT_MARGIN_S, client_timeout_s / 4.0)
+    return client_timeout_s - margin
+
+
 def _make_langmem_route_proxy(config: Mapping[str, Any], bucket: Any) -> MeteringProxy:
     """Build the embedded gateway route proxy for LangMem manager calls.
 
@@ -4677,6 +4688,11 @@ def _make_langmem_route_proxy(config: Mapping[str, Any], bucket: Any) -> Meterin
     to reach directly; ``encoding_format`` base64 becomes float there, the
     only form that endpoint accepts. Money still settles through the
     runner guard/gate as before; this route's ledger is informational.
+
+    The route's request timeout is the client's ``timeout_s`` less a margin
+    (``_langmem_route_timeout_s``), so the route answers first. An upstream
+    answer that arrives after the route's deadline is not read: it is
+    neither returned to the client nor ledgered (the one residual).
     """
 
     langmem_cfg = config["_langmem_config"]
@@ -4701,6 +4717,7 @@ def _make_langmem_route_proxy(config: Mapping[str, Any], bucket: Any) -> Meterin
         embedding_api_key=embedding_key,
         rates=_reme_rates(config),
         ledger_path=_egress_ledger_path(config, "langmem_proxy"),
+        request_timeout_s=_langmem_route_timeout_s(float(langmem_cfg.timeout_s)),
         client_api_key=llm_key,
         # LangMem's OpenAIEmbeddings authenticates with the embedder's own
         # key, which the LLM key does not cover.
@@ -6288,14 +6305,19 @@ def _aggregate_langmem_stats(
             float(row.get("extraction_cost_usd") or 0.0) for row in arm_memory_stats
         ),
         "failed_generations": total("failed_generations"),
-        # A failed store write poisons the family like a generation that
-        # raised (failed_generations, above); the counters below fail nothing.
+        "recovered_generation_failures": total("recovered_generation_failures"),
+        "unrecovered_generation_failures": total("unrecovered_generation_failures"),
+        # These fail the family: unrecovered generation failures, forced calls
+        # still missing after their re-asks (required_tool_call_unrecovered,
+        # below), and failed store writes. The other counters fail nothing.
         "store_put_failures": total("store_put_failures"),
         "empty_extractions": total("empty_extractions"),
         "length_truncations": total("length_truncations"),
         "empty_responses": total("empty_responses"),
         "required_tool_call_missing": total("required_tool_call_missing"),
-        "trustcall_validation_drops": total("trustcall_validation_drops"),
+        "required_tool_call_reasked": total("required_tool_call_reasked"),
+        "required_tool_call_unrecovered": total("required_tool_call_unrecovered"),
+        "trustcall_drop_warnings": total("trustcall_drop_warnings"),
         "unparsed_generations": total("unparsed_generations"),
         "metering_complete": metering_complete,
         "caps": {
