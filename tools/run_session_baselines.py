@@ -7567,6 +7567,8 @@ def _aggregate_claude_mem_stats(
             (int(row.get("abandoned_stall_sessions") or 0) for row in arm_memory_stats),
             default=0,
         ),
+        # Pacing-gate waits that a stalled session ended at once (summed).
+        "stall_releases": total("stall_releases"),
         # Replay pacing: the summed wait for the observer queue, and the
         # highest queueDepth the adapter saw in any family.
         "backpressure_wait_s": round(

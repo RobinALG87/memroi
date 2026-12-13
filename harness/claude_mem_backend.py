@@ -917,6 +917,8 @@ class _Stats:
     skipped_full_buffer_observer_inputs: int = 0
     # The longest abandonedStallSessions list seen (a size, not a sum).
     abandoned_stall_sessions: int = 0
+    # Pacing-gate waits ended at once because the worker listed a stall session.
+    stall_releases: int = 0
     backpressure_wait_s: float = 0.0
     backlog_peak: int = 0
     cap_exceeded: bool = False
@@ -948,6 +950,7 @@ _ADDITIVE = (
     "expired_observer_inputs",
     "evicted_parked_observer_inputs",
     "skipped_full_buffer_observer_inputs",
+    "stall_releases",
 )
 
 # Cumulative worker counters on /api/processing-status (claude-mem 17.3.5
@@ -1681,22 +1684,16 @@ class ClaudeMemBackend:
             entries.append(dict(entry))
         return entries
 
-    def _check_stalls(self, status: Mapping[str, Any], where: str) -> None:
-        """Fail at once when the worker lists an abandoned stall session.
-
-        Its queued inputs are never processed, so the queue cannot drain and
-        waiting for it only ends in a timeout. Run on every poll of the stage
-        barrier and of the pacing gate, before the idle test; the stat keeps
-        the longest list seen.
-        """
+    def _note_stalls(self, status: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The abandoned stall sessions of one status poll. The stat keeps the
+        longest list seen; the caller decides what a non-empty list means."""
 
         stalled = self._stalled_sessions(status)
         with self._lock:
             self._stats.abandoned_stall_sessions = max(
                 self._stats.abandoned_stall_sessions, len(stalled)
             )
-        if stalled:
-            raise self._stall_error(stalled, where)
+        return stalled
 
     def _stall_error(
         self, stalled: list[dict[str, Any]], where: str
@@ -1742,7 +1739,10 @@ class ClaudeMemBackend:
         keeps up with them. A replay fires them back to back; before each
         observer-queueing hook this waits until ``queueDepth`` is at most
         ``observer_backlog_max``, bounded by ``observer_backlog_timeout_s``.
-        An abandoned stall session in the status fails the wait at once.
+        An abandoned stall session in the status ends the wait at once and
+        counts in ``stall_releases``: the next input for that session restarts
+        its generator, so the replay goes on. The stage barrier, where no input
+        follows, still fails on a stall session.
         """
 
         cfg = self.config
@@ -1750,10 +1750,13 @@ class ClaudeMemBackend:
         deadline = started + cfg.observer_backlog_timeout_s
         while True:
             status = self._observer_status()
-            if status is not None:
-                self._check_stalls(status, "at the pacing gate")
             depth = None if status is None else int(status.get("queueDepth") or 0)
+            stalled = [] if status is None else self._note_stalls(status)
             if depth is not None and depth <= cfg.observer_backlog_max:
+                break
+            if stalled:
+                with self._lock:
+                    self._stats.stall_releases += 1
                 break
             if self._clock() >= deadline:
                 raise self._error(
@@ -1773,7 +1776,11 @@ class ClaudeMemBackend:
         while True:
             status = self._observer_status()
             if status is not None:
-                self._check_stalls(status, "at the stage barrier")
+                # Fails at once: the stage's last hook has run, so no input
+                # comes that would restart a stalled session's generator.
+                stalled = self._note_stalls(status)
+                if stalled:
+                    raise self._stall_error(stalled, "at the stage barrier")
             if self._idle_from(status):
                 idle_polls += 1
                 if idle_polls >= cfg.settle_polls:

@@ -126,11 +126,12 @@
   `observer_backlog_timeout_s` 600 s, outside `barrier_timeout_s`). The family
   metrics carry `backpressure_wait_s` and `backlog_peak` (the highest polled
   `queueDepth`). Four loss counters (discarded, expired, evicted parked,
-  skipped on a full buffer) fail a stage on growth, and a non-empty
-  `abandonedStallSessions` list fails it at once, on the first barrier or
-  pacing-gate poll that sees it. An unreadable status or database, a missing
-  database, or a field in another shape is an error, not a skipped check. The
-  probe checks `/api/health` before and after its hook.
+  skipped on a full buffer) fail a stage on growth. A non-empty
+  `abandonedStallSessions` list fails the stage barrier at once, naming the
+  sessions; the pacing gate releases its wait instead (next entry). An
+  unreadable status or database, a missing database, or a field in another
+  shape is an error, not a skipped check. The probe checks `/api/health` before
+  and after its hook.
   The route no longer rewrites claude-mem's requests to the run's effort, so
   its retry with reasoning disabled is not turned back into `minimal`; the
   run's effort reaches the first call through claude-mem's own settings, and
@@ -141,6 +142,14 @@
   launch). The docs now say that claude-mem replaces an over-budget
   SessionStart body with its notice (budget 10,000 characters) instead of
   cutting it.
+
+- **claude-mem pacing gate releases on an abandoned stall session:** the
+  worker lists a session in `abandonedStallSessions` when its queued input has
+  no running generator and no resume pending. The next input for that session
+  restarts the generator, so during the replay the gate ends its wait at once
+  on a non-empty list and counts each release in `stall_releases` (family and
+  aggregate). The stage barrier still fails at once on a listed session: no
+  input follows the last hook, so its queue cannot drain.
 
 - **Agent and judge calls retry no-response failures; protocol v6:** the
   memobase v5 live runs lost probes to a single hung provider request

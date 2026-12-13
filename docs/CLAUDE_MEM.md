@@ -93,7 +93,8 @@ rows above the watermark in `chroma-sync-state.json` plus its pending ids.
 **Pacing.** Before each `PostToolUse` and `Stop` hook (the two that queue
 observer work) the replay waits until `queueDepth` in
 `/api/processing-status` is at most `observer_backlog_max` (4), and gives up
-after `observer_backlog_timeout_s` (600 s). `queueDepth` counts the observer
+after `observer_backlog_timeout_s` (600 s), or at once when the status lists an
+abandoned stall session (see Losses). `queueDepth` counts the observer
 inputs the worker holds that are not parked, claimed or not. A live session's
 tool calls arrive seconds apart, so the observer keeps up with them; a replay
 fires them back to back. claude-mem drops observer inputs beyond 128 per
@@ -109,12 +110,17 @@ wait per paced hook.
 `discardedObserverInputs`, `expiredObserverInputs`,
 `evictedParkedObserverInputs` and `skippedFullBufferObserverInputs`. The status
 also lists `abandonedStallSessions`, one `{sessionDbId, pendingCount}` entry per
-session whose queued inputs no generator or timer will process. Any entry fails
-the family at once, on the poll of the stage barrier or of the pacing gate that
-sees it, and the error names the sessions. The metric `abandoned_stall_sessions`
-is the longest list seen over those polls. An unreadable status or database, a
-missing database, or a field in another shape is an error, not a zero, so no
-check is skipped.
+session whose queued inputs no generator or timer will process. The worker
+starts that generator again on the session's next input (the enqueue calls
+`ensureGeneratorRunning`), unless a start guard holds it back, such as the
+overflow cooldown. So the two places that read the list act differently. At the
+pacing gate a non-empty list ends the wait at once and counts in
+`stall_releases`; the replay goes on, and the next input restarts the generator.
+At the stage barrier no input follows the last hook, so a non-empty list fails
+the family at once, and the error names the sessions. The metric
+`abandoned_stall_sessions` is the longest list seen over all polls. An
+unreadable status or database, a missing database, or a field in another shape
+is an error, not a zero, so no check is skipped.
 
 **Reads.** A probe opens a fresh Codex session in the same project: only
 `SessionStart` fires, and its `additionalContext` (claude-mem's context

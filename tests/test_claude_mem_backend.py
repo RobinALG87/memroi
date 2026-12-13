@@ -799,7 +799,25 @@ def test_barrier_fails_at_once_on_an_abandoned_stall_session(tmp_path) -> None:
     assert backend.stats()["abandoned_stall_sessions"] == 2
 
 
-def test_pacing_gate_fails_at_once_on_an_abandoned_stall_session(tmp_path) -> None:
+def test_pacing_gate_releases_its_wait_on_an_abandoned_stall_session(tmp_path) -> None:
+    meter = FakeMeter()
+    stalled = [{"sessionDbId": 7, "pendingCount": 1}]
+    worker = _StallWorker(meter, stalled=stalled, depth=9)
+    backend = _timed_backend(
+        tmp_path,
+        worker,
+        resolved=_resolved(observer_backlog_timeout_s=1.0),
+        meter=meter,
+    )
+    # Released at once: the clock does not move, so there is no drain wait.
+    backend._await_observer_capacity()
+    stats = backend.stats()
+    assert stats["stall_releases"] == 1
+    assert stats["abandoned_stall_sessions"] == 1
+    assert stats["backpressure_wait_s"] == 0.0
+
+
+def test_stalled_session_releases_the_gate_and_fails_the_barrier(tmp_path) -> None:
     meter = FakeMeter()
     stalled = [{"sessionDbId": 7, "pendingCount": 1}]
     worker = _StallWorker(meter, stalled=stalled, depth=9)
@@ -812,10 +830,10 @@ def test_pacing_gate_fails_at_once_on_an_abandoned_stall_session(tmp_path) -> No
     with pytest.raises(MemoryBackendError) as failure:
         backend.ingest_rounds([_round("r1", n=1)])
     message = str(failure.value)
-    assert "abandoned stall sessions of S1 at the pacing gate" in message
+    assert "abandoned stall sessions of S1 at the stage barrier" in message
     assert "sessionDbId 7 pendingCount 1" in message
     assert "did not drain" not in message
-    assert [c for c, _ in worker.calls] == ["context", "session-init"]
+    assert backend.stats()["stall_releases"] >= 1
 
 
 def test_empty_stall_list_is_not_a_loss(tmp_path) -> None:
