@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- **Broken probes are counted apart:** a probe whose trace ended on
+  `memory_error`, `provider_error` or `budget_exceeded` (the benchmark's own
+  budget guard stopped it) is broken, not a memory failure. The run summary
+  reports `probes_broken`, `probes_broken_by_reason` and `probes_broken_ids`. A
+  broken arm or reference makes a comparison not comparable: each row and each
+  `vs_raw_history` has a new `comparable` key. `context_overflow` stays a
+  memory failure. The table marks broken arms `b`, unknown counts `?` and
+  legacy field counts `l`, and explains `*`. `SUMMARY_VERSION` is 2 (it was 1).
+
+- **Field denominator fix:** `metrics.json` now carries `fields_total`, the
+  rubric fields of every probe, empty traces included. Before, field accuracy
+  counted only the `field_statuses` entries, so the fields of empty traces
+  (memory, provider and `context_overflow` probes) dropped out of the
+  denominator, and field accuracy was overstated for those arms. Probe
+  denominators are unchanged. The legacy-mini golden hashes of `metrics.json`
+  moved for this key only.
+
+- **Termination cross-check:** `verify_action_bundle` requires
+  `metrics.termination_reasons` to equal the probes' `termination_reason` in
+  order whenever the list is present, and requires the list from protocol v5
+  on; `tools/audit_bundle.py` reports it through the rescore. A single edited,
+  deleted or reordered list fails the audit. A bundle rewritten consistently in
+  every file (for example, downgraded to protocol v4 without the list) cannot
+  be told from a genuine one by the bundle alone: it passes with a legacy
+  warning and its broken count shows as unknown; catching it needs an external
+  anchor, such as bundle digests recorded where the results are published. A
+  bundle that fails its layout check still reports its broken-probe and cost
+  warnings when `metrics.json` is readable.
+
+- **Legacy metrics:** metrics written by code before commit 3978ea9
+  (2026-12-08) have no `termination_reasons`; their broken count is unknown
+  (`?`, `null`), not zero, and does not block a comparison. Metrics without
+  `fields_total` take the field count from `field_statuses` (marked `l`), and
+  the audit warns with the number of fields they leave out when that number is
+  not zero. Deleting `fields_total` is therefore not blocked, only warned and
+  marked.
+
 - **claude-mem observer output cap 16384 (was the product default 4096):** a
   reply cut at the cap keeps only its complete blocks and loses the unfinished
   tail; claude-mem's own log advises raising
