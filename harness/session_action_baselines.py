@@ -1555,7 +1555,7 @@ def recorded_time_stats(timestamps: Sequence[Any]) -> dict[str, Any]:
     # Compare at microsecond resolution (the resolution of the recorded
     # times): float subtraction at epoch magnitude (~1e9 s, ulp ~5e-7 s)
     # would otherwise turn a step of exactly 10 ms into 0.00999999... and
-    # misclassify it as fast. The median above stays the raw step median.
+    # misclassify it as fast. The median below stays the raw step median.
     fast_pairs = sum(1 for step in steps if round(step, 6) < FAST_PAIR_THRESHOLD_S)
     return {
         "messages": len(epochs),
@@ -2228,7 +2228,7 @@ def build_manifest(
     if isinstance(launch, Mapping) and launch:
         manifest["launch"] = dict(launch)
     timestamp_clock = config.get("_timestamp_clock")
-    if isinstance(timestamp_clock, Mapping) and timestamp_clock:
+    if isinstance(timestamp_clock, Mapping):
         clock_block = dict(timestamp_clock)
         logical_families = clock_block.get("logical_clock_families")
         if isinstance(logical_families, Sequence) and not isinstance(

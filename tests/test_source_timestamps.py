@@ -546,3 +546,8 @@ def test_manifest_timestamp_clock_block_only_when_supplied() -> None:
 
     without_block = manifest_for({"arms": [], "mode": "offline"})
     assert "timestamp_clock" not in without_block
+
+    # A present-but-empty mapping still emits the block (the runner
+    # always supplies the key on v7 runs).
+    empty_block = manifest_for({"arms": [], "mode": "offline", "_timestamp_clock": {}})
+    assert empty_block["timestamp_clock"] == {}

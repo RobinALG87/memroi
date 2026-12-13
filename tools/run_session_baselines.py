@@ -1294,8 +1294,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "own chats_str description: 'pass the recent chats to enable "
                 "context search'. Upstream reference: memodb-io/memobase, "
                 "src/mcp/src/main.py on main (checked 2026-12-12): "
-                'search_memories calls u.context(chats=[{"role": "user", '
-                '"content": query}], max_token_size=max_length) '
+                "search_memories calls u.context(chats=[{\"role\": \"user\", "
+                "\"content\": query}], max_token_size=max_length) "
                 "(https://github.com/memodb-io/memobase/blob/main/src/mcp/"
                 "src/main.py)",
             },
@@ -1303,7 +1303,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "insert": "never: the server is not idempotent, a repeated insert "
                 "stores its blob twice (the SDK does not retry either)",
                 "flush": "never",
-                "buffer_status": "never; a status that cannot be read fails the family",
+                "buffer_status": "never; a status that cannot be read fails the "
+                "family",
                 "context": "retried on transient infrastructure failures "
                 "(context_max_retries); a read that changes no data",
             },
@@ -3439,7 +3440,9 @@ _ROUTE_FAILURE_KEYS = {
 }
 
 
-def _route_failure_counts(proxy: Any, baseline0: Any) -> dict[str, int] | None:
+def _route_failure_counts(
+    proxy: Any, baseline0: Any
+) -> dict[str, int] | None:
     """Arm-wide route deltas the per-family settles do not book.
 
     The telescoping settles book calls, tokens and cost only, so a
@@ -4326,7 +4329,9 @@ def _aggregate_supermemory_stats(
         ),
         "documents_done": total("documents_done"),
         "documents_failed": total("documents_failed"),
-        "documents_unfinished_at_deadline": total("documents_unfinished_at_deadline"),
+        "documents_unfinished_at_deadline": total(
+            "documents_unfinished_at_deadline"
+        ),
         "ready_after_last_stop_max_s": max(
             (
                 float(row["ready_after_last_stop_s"])
@@ -4440,7 +4445,9 @@ def _aggregate_memory_stats(
         )
         aggregated["extraction_cached_tokens"] = total("extraction_cached_tokens")
         aggregated["extraction_cost_usd"] = total_cost("extraction_cost_usd")
-        aggregated["extraction_length_truncated"] = total("extraction_length_truncated")
+        aggregated["extraction_length_truncated"] = total(
+            "extraction_length_truncated"
+        )
         aggregated["status"] = "metered_generation_gate"
     return aggregated
 
