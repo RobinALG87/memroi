@@ -764,7 +764,7 @@ def test_runner_family_path_ingests_once_and_probes_only_read(tmp_path):
     assert manifest["langmem_file_sha256"] == "0" * 64
     continuous = manifest["langmem"]["continuous"]
     assert continuous["expected_manager_calls"] == expected
-    assert continuous["calls_per_invoke_reserve"] == 3
+    assert continuous["calls_per_invoke_reserve"] == 3 * (1 + lmb.LANGMEM_REQUIRED_REASKS)
     for probe in bundle["probes"]:
         assert probe["status"] != "memory_error"
 
@@ -955,7 +955,7 @@ def _refused_503():
 MEMORY_CALL = {"name": "Memory", "args": {"content": "database is atlas"}, "id": "m2"}
 
 
-def _manager_running(steps, **overrides: Any) -> lmb.LangMemBackend:
+def _manager_running(steps, *, max_calls: int = 100, **overrides: Any) -> lmb.LangMemBackend:
     """Manager whose one turn runs ``steps`` in order. A step is ``(node,
     call, forced, absorbed)``: the generation's graph node, the callable
     answering it, whether the request is forced, and whether an error from
@@ -983,7 +983,7 @@ def _manager_running(steps, **overrides: Any) -> lmb.LangMemBackend:
         scenario_id="S1",
         budget_tokens=4096,
         engine_factory=factory,
-        generation_gate=_gate(),
+        generation_gate=_gate(max_calls),
         sleep=lambda _s: None,
     )
 
@@ -1018,6 +1018,56 @@ def test_failure_in_patch_is_not_recovered_by_a_success_in_another_node():
         backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
     stats = backend.stats()
     assert stats["recovered_generation_failures"] == 0
+    assert stats["unrecovered_generation_failures"] == 1
+
+
+def test_failure_in_extract_updates_is_not_recovered_by_a_success_in_another_node():
+    backend = _manager_running(
+        [
+            ("extract_updates", _refused_503, True, True),
+            ("patch", _memory_reply, True, False),
+        ]
+    )
+    with pytest.raises(MemoryBackendError, match="1 LLM call"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["recovered_generation_failures"] == 0
+    assert stats["unrecovered_generation_failures"] == 1
+
+
+def test_budget_refusal_in_patch_fails_the_round_with_the_budget_cause():
+    # The patch generation is the second one and the budget allows one: it is
+    # refused before any request. trustcall's _Patch node absorbs the refusal,
+    # yet the round fails on it, and only the first generation is metered.
+    backend = _manager_running(
+        [
+            ("extract", _memory_reply, True, False),
+            ("patch", _memory_reply, True, True),
+        ],
+        max_calls=1,
+    )
+    with pytest.raises(BudgetExceeded, match="call budget exhausted"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["extraction_calls"] == 1
+    assert stats["failed_generations"] == 0
+    assert stats["budget_refused_generations"] == 1
+    assert stats["unrecovered_generation_failures"] == 1
+
+
+def test_budget_refusal_in_extract_updates_fails_the_round_with_the_budget_cause():
+    backend = _manager_running(
+        [
+            ("extract", _memory_reply, True, False),
+            ("extract_updates", _memory_reply, True, True),
+        ],
+        max_calls=1,
+    )
+    with pytest.raises(BudgetExceeded, match="call budget exhausted"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["extraction_calls"] == 1
+    assert stats["budget_refused_generations"] == 1
     assert stats["unrecovered_generation_failures"] == 1
 
 
@@ -1373,7 +1423,7 @@ def _scripted_chat_class():
     return ScriptedChat
 
 
-def _real_manager_backend(script, *, manager_max_retries=0):
+def _real_manager_backend(script, *, manager_max_retries=0, max_calls=100):
     """LangMem's real manager over a scripted model: generation i answers
     ``script[i]`` (an AIMessage, or an exception to raise); past the script it
     answers an empty message (no text, no tool call). Wired as production_engine
@@ -1392,7 +1442,7 @@ def _real_manager_backend(script, *, manager_max_retries=0):
         scenario_id="S1",
         budget_tokens=4096,
         engine_factory=factory,
-        generation_gate=_gate(),
+        generation_gate=_gate(max_calls),
         sleep=lambda _s: None,
     )
 
@@ -1513,12 +1563,12 @@ def test_real_manager_invalid_tool_call_is_repaired_after_a_text_reask():
     assert [lmb.memory_text(hit) for hit in hits] == ["port is 8080"]
 
 
-def test_real_manager_forced_call_never_answered_fails_the_round_as_provider_refusal():
+def test_real_manager_forced_call_answered_without_a_tool_call_fails_the_round():
     # Three text answers in a row: the patch node's reply is re-asked twice and
     # stays text, so nothing is repaired. trustcall then runs its patch node on
     # a state without tool_call_id (trustcall/_base.py:1106) and raises
-    # AttributeError. The round fails with the cause: the provider does not
-    # enforce the forced tool call.
+    # AttributeError. The round fails; its message names the forced call that
+    # is still missing after the re-asks.
     backend = _real_manager_backend(
         [
             _ai(tool_calls=[{"name": "Memory", "args": {}, "id": "m1"}]),
@@ -1528,7 +1578,7 @@ def test_real_manager_forced_call_never_answered_fails_the_round_as_provider_ref
         ]
     )
     with pytest.raises(
-        MemoryBackendError, match="provider does not enforce the forced tool call"
+        MemoryBackendError, match="answered without a tool call"
     ):
         backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
     stats = backend.stats()
@@ -1536,6 +1586,40 @@ def test_real_manager_forced_call_never_answered_fails_the_round_as_provider_ref
     assert stats["required_tool_call_reasked"] >= 2
     assert stats["error"].startswith("AttributeError")
     assert backend._engine.store.search(("memories",)) == []
+
+
+def test_real_manager_budget_refusal_in_patch_fails_the_round_as_budget_exhausted():
+    # The invalid call sends trustcall to its _Patch node (see the repair test
+    # below). The patch generation is the second one; the budget refuses it
+    # before any request, trustcall absorbs the refusal, and the round fails.
+    backend = _real_manager_backend(
+        [_ai(tool_calls=[{"name": "Memory", "args": {}, "id": "m1"}])],
+        max_calls=1,
+    )
+    with pytest.raises(BudgetExceeded, match="call budget exhausted"):
+        backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    stats = backend.stats()
+    assert stats["extraction_calls"] == 1
+    assert stats["budget_refused_generations"] == 1
+    assert stats["unrecovered_generation_failures"] == 1
+
+
+def test_real_manager_budget_refusal_in_extract_updates_is_the_cause_when_trustcall_loops():
+    # Round 1 spends the budget on its one generation. Round 2 finds that
+    # memory, so trustcall runs its extract_updates node, which is refused.
+    # trustcall absorbs each refusal and loops until langgraph stops the graph
+    # (GraphRecursionError); the family still fails with the budget as cause.
+    backend = _real_manager_backend(
+        [_ai(tool_calls=[_memory("port is 8080", "m1")])],
+        max_calls=1,
+    )
+    backend.ingest_rounds([{"round_id": "r1", "messages": ROUND}])
+    with pytest.raises(BudgetExceeded, match="call budget exhausted") as info:
+        backend.ingest_rounds([{"round_id": "r2", "messages": ROUND_2}])
+    assert info.value.__cause__ is not None
+    stats = backend.stats()
+    assert stats["budget_refused_generations"] >= 1
+    assert stats["unrecovered_generation_failures"] >= 1
 
 
 def test_production_chat_client_does_not_override_max_retries(monkeypatch):

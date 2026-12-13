@@ -147,21 +147,27 @@ External memory systems (live only; each has a sidecar template in
   ledger row. A generation is one chat-model call, so `llm_extra_attempts`
   (the route's LLM ledger rows minus the arm's generations) counts the
   attempts beyond one per generation; it changes no flag. The embedding leg's
-  SDK retries are not counted. The route gives up 30 s before the client's
-  timeout (a quarter of it at most), so the client never abandons a request
-  the route still holds. An upstream answer that arrives after the route's
+  SDK retries are not counted. The route gives up min(30 s, a quarter of the
+  client's timeout) before the client's timeout, so the client never abandons
+  a request the route still holds. An upstream answer that arrives after the route's
   deadline is not read, and its usage is not ledgered; the route writes that
   request as a row with `upstream_status` 0 and no usage. Such rows (the
   route's own timeout, a connection failure, or a deadline reached before the
   request was sent; the row does not tell these apart) are counted in
   `route_unanswered_calls` and, as every failed LLM call of every route, in
-  `extraction_upstream_failures`; they change no completeness flag. The upstream
-  cost of a request that reached the upstream and got no answer is not recorded:
+  `extraction_upstream_failures`; they change no completeness flag. A retry by the SDK after such a row is a
+  new request: its answer is metered, the abandoned request's cost is not. The
+  upstream cost of a request that reached the upstream and got no answer is not
+  recorded:
   this holds for every route, not only LangMem.
   Failure rule: a generation that raises, and a failed store write, fail the
   round and the family unless the failure is recovered. A failure in
   trustcall's `extract_updates` node is recovered by a later success in that
-  node. An exception in trustcall's `extract` node leaves the turn: the
+  node: trustcall runs that node again after an error, with a "Fix the validation
+  error" message (`_ExtractUpdates.invoke`, `trustcall/_base.py:1016-1030`;
+  `validate_or_retry` routes the turn back, `:343-351`), so that success is a
+  retry of the same task. An exception in trustcall's `extract` node leaves the
+  turn: the
   harness runs the turn again only for transient errors (`_is_transient`), up
   to `manager_max_retries` re-runs (`LangMemBackend._process`); the shipped
   `configs/langmem.json` sets that to 0, so no turn is re-run and the round
@@ -170,13 +176,20 @@ External memory systems (live only; each has a sidecar template in
   so the fixable call is lost. A failed store write of the completed try fails
   the round; one from an earlier try is superseded when the turn runs again and
   completes (`store_put_failures` still counts it).
+  A generation the arm's call budget refuses sends no request: it is a failed
+  generation of its node that no later generation settles, and the round fails
+  with `BudgetExceeded` (the probe's status is `budget_exceeded`). It is counted
+  in `budget_refused_generations` and in `unrecovered_generation_failures`, not
+  in `failed_generations`, since no call was made.
   Invalid tool calls: trustcall repairs a validation error in its patch node
   with `PatchFunctionErrors` (bound under a forced choice,
   `trustcall/_base.py:1050`; applied at `:1458`). The re-asks cover that node.
-  If the provider answers it with text, nothing is patched; trustcall then
-  reads `tool_call_id` from a state that lacks it (`trustcall/_base.py:1106`,
-  AttributeError), and the round fails with the cause that the provider does
-  not enforce the forced tool call (`required_tool_call_unrecovered`).
+  If the provider answers it with text, nothing is patched, and trustcall reads
+  `tool_call_id` from a state that lacks it (`trustcall/_base.py:1106`:
+  AttributeError; ExtractionState has no tool_call_id). That AttributeError occurs
+  only when a patch-node answer carries no tool call, which a provider that
+  honours `required` does not return. The round fails, and its message counts
+  the forced calls still missing after the re-asks (`required_tool_call_unrecovered`).
   Counters: `failed_generations` (every failure), `recovered_generation_failures`,
   `unrecovered_generation_failures`, `store_put_failures`. Counted, not failed:
   `length_truncations`, `empty_responses`, `empty_extractions`, and

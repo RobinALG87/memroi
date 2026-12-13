@@ -55,11 +55,13 @@ through the run's own ``/langmem/`` gateway route
 route applies the run's one ``memory_reasoning_effort``, normalizes the
 ``tool_choice`` and embedding ``encoding_format`` values the upstreams
 accept, retries shared-quota 429 and 502/503/504 answers on the LLM leg
-only, and gives up before the client does (the client's timeout less 30 s,
-a quarter of it at most). The chat client keeps the openai SDK's default
+only, and gives up before the client does (min(30 s, a quarter of the client's
+timeout) before the client's timeout). The chat client keeps the openai SDK's default
 retries. Each SDK attempt is one request through the route and one ledger
 row, so the ledger can hold more LLM rows than the arm has generations; the
-runner reports the difference as ``llm_extra_attempts``. The route sends a
+runner reports the difference as ``llm_extra_attempts``. A retry by the SDK
+after an unanswered row (``upstream_status`` 0) is a new request: its answer is
+metered, the abandoned request's cost is not. The route sends a
 forced ``tool_choice`` as "auto": the upstream answered 400 to "required"
 (live probe, 2026-12-13), so a forced call answered with text is re-asked
 with the same request (``ManagerMeter.generate``).
@@ -67,10 +69,14 @@ with the same request (``ManagerMeter.generate``).
 Failures: a failed store write is recorded by ``recording_store_class``,
 because LangMem never reads its write futures. A failed generation is
 recovered when its turn completes anyway: in trustcall's ``extract_updates``
-node by a later success there (for a forced request, one with a tool call),
+node by a later success there (trustcall runs that node again after an error:
+``_ExtractUpdates.invoke`` answers with a "Fix the validation error" message,
+``trustcall/_base.py:1016-1030``, and ``validate_or_retry`` routes the turn back,
+``:343-351``; that success is a retry of the same task),
 or by a run of the turn that completes (which also supersedes the store
 writes of the earlier run). A forced call still missing after its re-asks
-fails the round as a provider refusal (``required_tool_call_unrecovered``).
+fails the round (``required_tool_call_unrecovered``): the forced request was
+answered without a tool call after its re-asks.
 An exception in trustcall's ``extract`` node leaves the turn (``_Extract``
 has no try). The harness runs a turn again only for transient errors
 (``_is_transient``), up to ``manager_max_retries`` times
@@ -82,9 +88,15 @@ fixable call is lost. Invalid tool calls are repaired by that node
 (``PatchFunctionErrors``); a patch reply with no tool call applies nothing,
 and trustcall then reads ``tool_call_id`` from a state that lacks it
 (``trustcall/_base.py:1106``, AttributeError). The forced-call re-asks cover
-that node, so the round fails with that cause only once they are exhausted.
+that node, so the round fails with that error only once they are exhausted.
+That AttributeError occurs only when a patch-node answer carries no tool call,
+which a provider that honours ``required`` does not return
+(``trustcall/_base.py:1106``; ExtractionState has no tool_call_id).
 Any failure left unrecovered, and any failed store write of the completed
-try, fails the round, and so the family.
+try, fails the round, and so the family. A generation the arm's call budget
+refuses sends no request: it is a failed generation of its node that no later
+generation settles, and the round fails with ``BudgetExceeded`` (the probe's
+status is ``budget_exceeded``), even where trustcall absorbed the refusal.
 
 The heavy optional dependencies (``langmem``, ``langchain-openai``,
 ``langgraph``) are imported lazily, only inside the production factory.
@@ -116,7 +128,11 @@ from harness.session_action_baselines import (
     pack_complete_context,
     token_count,
 )
-from harness.session_action_providers import GenerationGate, estimate_prompt_tokens
+from harness.session_action_providers import (
+    BudgetExceeded,
+    GenerationGate,
+    estimate_prompt_tokens,
+)
 
 LANGMEM_PIN = "0.0.30"
 # The openai SDK under langchain_openai's ChatOpenAI and OpenAIEmbeddings:
@@ -150,10 +166,17 @@ LANGMEM_MANAGER_DEFAULTS: dict[str, Any] = {
     "default_factory": None,
     "namespace": list(LANGMEM_NAMESPACE),
 }
-# trustcall (LangMem's extractor) validates every tool call and may
-# re-ask the model to patch invalid ones, up to DEFAULT_MAX_ATTEMPTS=3.
-# Guard reserve per manager call for the derived ``max_calls``.
-LANGMEM_CALLS_PER_INVOKE_RESERVE = 3
+# A forced tool call (tool_choice required, any or a named function) that
+# comes back as text is re-asked with the same request this many times. The
+# provider answered 400 to "required" in a live probe on 2026-12-13 (see the
+# manifest), so the choice is emulated here; each re-ask is one metered
+# generation of its own.
+LANGMEM_REQUIRED_REASKS = 2
+# trustcall (LangMem's extractor) validates every tool call and may re-ask the
+# model to patch invalid ones, up to DEFAULT_MAX_ATTEMPTS=3; each of those
+# generations may itself be re-asked (LANGMEM_REQUIRED_REASKS). Guard reserve
+# per manager call for the derived ``max_calls``.
+LANGMEM_CALLS_PER_INVOKE_RESERVE = 3 * (1 + LANGMEM_REQUIRED_REASKS)
 
 LANGMEM_RENDER_DEVIATION = (
     "langmem background memory manager (create_memory_store_manager, "
@@ -722,13 +745,6 @@ def install_trustcall_observer() -> None:
             _observer_installed = True
 
 
-# A forced tool call (tool_choice required, any or a named function) that
-# comes back as text is re-asked with the same request this many times. The
-# provider answered 400 to "required" in a live probe on 2026-12-13 (see the
-# manifest), so the choice is emulated here; each re-ask is one metered
-# generation of its own.
-LANGMEM_REQUIRED_REASKS = 2
-
 # trustcall re-runs its extract_updates node after an error (validate_or_retry
 # loops back to that node), so an error there can be recovered by a later
 # generation of that node. Its extract node has no retry (the error leaves the
@@ -750,6 +766,8 @@ class _Generation:
     forced: bool
     answered: bool
     detail: str | None = None
+    # A refusal by the arm's call budget: no request was sent (see ManagerMeter.run).
+    budget: bool = False
 
 
 @dataclass(frozen=True)
@@ -760,6 +778,7 @@ class RoundOutcome:
     unrecovered: int = 0
     required_unrecovered: int = 0
     detail: str | None = None
+    budget_refused: int = 0
 
 
 def _graph_node(run_manager: Any) -> str | None:
@@ -780,19 +799,26 @@ def _classify_round(
 ) -> RoundOutcome:
     """Judge a round's failed generations and forced calls still missing.
 
-    An event is settled when the turn ran again and completed (the event
-    belongs to an earlier attempt than the one that completed); or when it is
-    a failure in ``extract_updates`` and a later generation of that node
-    succeeded (a forced request only with a tool call); or when it is a forced
-    reply without a tool call and a later generation of its own re-ask loop
-    carried the call. A failure that is not settled is unrecovered and fails
-    the round. A forced call still missing is counted once, at the last reply
-    of its re-ask loop, and only when that loop is not settled.
+    A generation refused by the arm's call budget is never settled: it sent no
+    request, and the guard stays exhausted for every later generation of the
+    arm, so the round fails with the budget as its cause. Any other event is
+    settled when the turn ran again and completed (the event belongs to an
+    earlier attempt than the one that completed), or when it is a failure in
+    ``extract_updates`` and a later generation of that same node succeeded
+    (trustcall re-runs that node after an error, trustcall/_base.py:343-351).
+    A failure that is not settled is unrecovered and fails the round. A forced
+    call still missing is counted once, at the last reply of its re-ask loop,
+    and only when that loop is not settled.
     """
 
-    recovered = unrecovered = required = 0
+    recovered = unrecovered = required = refused = 0
     detail: str | None = None
     for index, event in enumerate(events):
+        if event.budget:
+            refused += 1
+            unrecovered += 1
+            detail = event.detail
+            continue
         if not event.failed and (not event.forced or event.answered):
             continue
         later = events[index + 1 :]
@@ -807,13 +833,6 @@ def _classify_round(
                     for other in later
                 )
             )
-            or (
-                not event.failed
-                and any(
-                    other.loop == event.loop and not other.failed and other.answered
-                    for other in later
-                )
-            )
         )
         if event.failed:
             if settled:
@@ -823,7 +842,7 @@ def _classify_round(
                 detail = event.detail
         elif not settled and not any(other.loop == event.loop for other in later):
             required += 1
-    return RoundOutcome(recovered, unrecovered, required, detail)
+    return RoundOutcome(recovered, unrecovered, required, detail, refused)
 
 
 class ManagerMeter:
@@ -835,7 +854,9 @@ class ManagerMeter:
     zero. ``settle_hook(prompt, completion, cached, cost, failed,
     unparsed)`` feeds the backend's counters: ``failed`` marks a call
     that raised (its upstream spend, if any, is unknown) and
-    ``unparsed`` a completed call whose token usage could not be read.
+    ``unparsed`` a completed call whose token usage could not be read. A
+    generation the arm's call budget refuses sends no request: it is recorded
+    as a failed generation of its node (``budget``) and settles nothing.
 
     ``generate`` is the chat model's entry point. It meters one attempt per
     ``run``; for a forced tool choice answered without a tool call it
@@ -934,7 +955,14 @@ class ManagerMeter:
                 self.settle_hook(prompt, completion, cached, 0.0, False, not parsed)
             return result
         with gate.semaphore:
-            gate.guard.reserve()
+            try:
+                gate.guard.reserve()
+            except BudgetExceeded as exc:
+                # A refused reserve sends no request: it takes no slot, spends
+                # nothing, settles nothing and has no route row. It is still a
+                # failed generation of its node, and the round fails on it.
+                self._failed(loop, node, tool_required, exc, budget=True)
+                raise
             prompt = completion = cached = 0
             failed = False
             unparsed = False
@@ -961,7 +989,15 @@ class ManagerMeter:
             self._loops += 1
             return self._loops
 
-    def _failed(self, loop: int, node: str | None, forced: bool, exc: BaseException) -> None:
+    def _failed(
+        self,
+        loop: int,
+        node: str | None,
+        forced: bool,
+        exc: BaseException,
+        *,
+        budget: bool = False,
+    ) -> None:
         self._record(
             loop=loop,
             node=node,
@@ -969,6 +1005,7 @@ class ManagerMeter:
             failed=True,
             answered=False,
             detail=_describe_exception(exc),
+            budget=budget,
         )
 
     def _answered(
@@ -992,11 +1029,12 @@ class ManagerMeter:
         failed: bool,
         answered: bool = False,
         detail: str | None = None,
+        budget: bool = False,
     ) -> None:
         with self._lock:
             self._events.append(
                 _Generation(
-                    loop, node, self._attempt, failed, forced, answered, detail
+                    loop, node, self._attempt, failed, forced, answered, detail, budget
                 )
             )
 
@@ -1260,6 +1298,10 @@ class _Counters:
     failed_generations: int = 0
     recovered_generation_failures: int = 0
     unrecovered_generation_failures: int = 0
+    # Generations the arm's call budget refused before any request was sent.
+    # They are unrecovered failures too, but not failed_generations: no call
+    # was made, so no spend is unknown and no call is metered.
+    budget_refused_generations: int = 0
     store_put_failures: int = 0
     empty_extractions: int = 0
     length_truncations: int = 0
@@ -1464,11 +1506,17 @@ class LangMemBackend:
                 # The error left the turn and no harness retry completed it.
                 meter.writes.wait_idle(self.config.timeout_s)
                 outcome, _writes_failed = self._settle_round(False, round_writes_before)
+                if outcome.budget_refused:
+                    # The budget is the cause whatever trustcall did with the
+                    # refusal (a swallowed one, or a loop that ended in an error).
+                    budget = self._budget_error(outcome, round_id)
+                    self._error = budget
+                    raise budget from exc
                 self._error = exc
                 cause = ""
                 if outcome.required_unrecovered:
                     cause = (
-                        " (cause: the provider does not enforce the forced tool "
+                        " (cause: the forced request was answered without a tool "
                         f"call: {outcome.required_unrecovered} forced call(s) still "
                         f"missing after {LANGMEM_REQUIRED_REASKS} re-asks)"
                     )
@@ -1496,8 +1544,19 @@ class LangMemBackend:
             s.recovered_generation_failures += outcome.recovered
             s.unrecovered_generation_failures += outcome.unrecovered
             s.required_tool_call_unrecovered += outcome.required_unrecovered
+            s.budget_refused_generations += outcome.budget_refused
             s.store_put_failures += writes_failed
         return outcome, writes_failed
+
+    def _budget_error(self, outcome: RoundOutcome, round_id: str) -> BudgetExceeded:
+        text = (
+            f"langmem call budget exhausted for family {self.scenario_id} "
+            f"record {round_id}: {outcome.budget_refused} manager generation(s) "
+            f"refused by the arm's call budget"
+        )
+        if outcome.detail:
+            text += f" (last: {outcome.detail})"
+        return BudgetExceeded(text)
 
     def _close_round(
         self,
@@ -1510,9 +1569,11 @@ class LangMemBackend:
 
         LangMem joins its own store writes before ``invoke`` returns, so the
         wait for the writes only bounds a write that did not. The round then
-        fails on an unrecovered generation failure, on a forced call still
-        missing after its re-asks, or on a failed store write of the completed
-        try (see ``_classify_round``). A write that failed in an earlier try
+        fails on a generation the arm's call budget refused (the error is
+        BudgetExceeded, whatever trustcall did with the refusal), on an
+        unrecovered generation failure, on a forced call still missing after
+        its re-asks, or on a failed store write of the completed try (see
+        ``_classify_round``). A write that failed in an earlier try
         which the harness ran again is superseded by the completed try; it is
         counted in store_put_failures only. An empty extraction (the manager
         returned no memory write) is counted, not failed.
@@ -1533,6 +1594,10 @@ class LangMemBackend:
             )
             self._error = error
             raise error
+        if outcome.budget_refused:
+            budget = self._budget_error(outcome, round_id)
+            self._error = budget
+            raise budget
         if outcome.unrecovered or outcome.required_unrecovered or writes_failed:
             parts = []
             if outcome.unrecovered:
@@ -1542,8 +1607,8 @@ class LangMemBackend:
             if outcome.required_unrecovered:
                 parts.append(
                     f"{outcome.required_unrecovered} forced tool call(s) still "
-                    f"missing after {LANGMEM_REQUIRED_REASKS} re-asks (the provider "
-                    f"does not enforce the forced tool call)"
+                    f"missing after {LANGMEM_REQUIRED_REASKS} re-asks (each answered "
+                    f"without a tool call)"
                 )
             if writes_failed:
                 parts.append(f"{writes_failed} store write(s) failed")
@@ -1634,6 +1699,7 @@ class LangMemBackend:
                 "failed_generations": s.failed_generations,
                 "recovered_generation_failures": s.recovered_generation_failures,
                 "unrecovered_generation_failures": s.unrecovered_generation_failures,
+                "budget_refused_generations": s.budget_refused_generations,
                 "store_put_failures": s.store_put_failures,
                 "empty_extractions": s.empty_extractions,
                 "length_truncations": s.length_truncations,
