@@ -54,13 +54,17 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   (``poll_interval_s``) first checks that the server process is alive: a dead
   process fails the family at once. Then it reads
   ``GET .../document/{id}?include=memories``. A read that fails with the
-  process alive (timeout, connection error, 5xx, unreadable body) is retried
-  on the next poll and counted in ``status_poll_failures``; three in a row
-  fail the family. A 404 after a saved Stop, a refused key (401/403) and any
-  other non-2xx answer fail it at once. The status of the first successful
-  read at or after the window's end is the stage's product result: ``done``
-  (``documents_done``), ``failed`` (``documents_failed``), or any other status
-  (``documents_unfinished``). The probe reads whatever memory exists.
+  process alive (timeout, connection error, 5xx, unreadable body) is counted
+  in ``status_poll_failures`` and the next poll reads again; inside the window
+  such failures never fail the family. A 404 after a saved Stop, a refused key
+  (401/403) and any other non-2xx answer fail it at once. The end-of-window
+  read must answer: it is retried every poll for at most 120 s
+  (``FINAL_READ_GRACE_S``) after the window's end, and if no read answers
+  within that time with the process alive, the family fails. The first
+  answered read at or after the window's end is the stage's product result:
+  ``done`` (``documents_done``), ``failed`` (``documents_failed``), or any
+  other status (``documents_unfinished``). The probe reads whatever memory
+  exists.
 - memory model: the server's own OpenAI-compatible LLM slot
   (``OPENAI_BASE_URL``/``OPENAI_MODEL``) points at the run's metering
   proxy, which forwards to the run's provider model and sets the run's
@@ -146,9 +150,9 @@ _PLACEHOLDER_RE = re.compile(r"<[^>]+>")
 _SAVED_MARKER = "saved this turn"
 _DONE = "done"
 _FAILED = "failed"
-# A status read that fails with the server alive is retried on the next poll;
-# this many failed polls in a row fail the family.
-_CONSECUTIVE_POLL_FAILURES = 3
+# The end-of-window status read is retried every poll for at most this many
+# seconds after the window's end; earlier failed reads are only counted.
+FINAL_READ_GRACE_S = 120
 _TOP_KEYS = frozenset(
     {"schema_version", "plugin", "server", "llm", "plugin_config", "limits"}
 )
@@ -703,7 +707,7 @@ def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
 
 
 class _StatusPollError(Exception):
-    """A status read failed with the server process alive: retried, not fatal."""
+    """A status read failed with the server process alive: counted, not fatal."""
 
 
 # ---------------------------------------------------------------------------
@@ -1443,7 +1447,7 @@ class SupermemoryBackend:
         """Check the server process, then read the document once.
 
         A dead process fails the family at once. A read that fails with the
-        process alive raises ``_StatusPollError``, and the barrier retries it.
+        process alive raises ``_StatusPollError``, and the barrier counts it.
         """
 
         if self.server is None or not self.server.alive():
@@ -1459,7 +1463,7 @@ class SupermemoryBackend:
         The barrier runs only after a saved Stop of its stage, so the document
         exists. A read that fails with the server process alive (a timeout or
         connection error, a 5xx answer, an unreadable body) raises
-        ``_StatusPollError``, and the barrier retries it on the next poll. A
+        ``_StatusPollError``, and the barrier counts it and polls again. A
         404 (the document is gone after a saved Stop), a refused key (401/403)
         and any other non-2xx answer are harness errors at once.
         """
@@ -1512,15 +1516,18 @@ class SupermemoryBackend:
         Every poll (``poll_interval_s``) first checks that the server process
         is alive: a dead process fails the family at once. A read that fails
         with the process alive (timeout, connection error, 5xx, unreadable
-        body) is retried on the next poll and counted in
-        ``status_poll_failures``; ``_CONSECUTIVE_POLL_FAILURES`` in a row fail
-        the family. The end-of-window read is the first successful read at or
-        after the window's end.
+        body) is counted in ``status_poll_failures`` and the next poll reads
+        again; inside the window such failures never fail the family.
 
-        The status of that read is the stage's product result: ``done``
-        (``documents_done``), ``failed`` (``documents_failed``), or any other
-        status (``documents_unfinished``). The probe reads whatever memory
-        exists.
+        The end-of-window read must answer. It is retried every poll, for at
+        most ``FINAL_READ_GRACE_S`` (120 s) after the window's end; if no read
+        answers within that time with the process alive, the family fails
+        ("server alive but not answering status reads").
+
+        The status of the first answered read at or after the window's end is
+        the stage's product result: ``done`` (``documents_done``), ``failed``
+        (``documents_failed``), or any other status (``documents_unfinished``).
+        The probe reads whatever memory exists.
         """
 
         limits = self.config.limits
@@ -1535,32 +1542,34 @@ class SupermemoryBackend:
             if remaining > 0:
                 self._sleep(remaining)
         state: tuple[str, int] = ("", 0)
-        failures = 0
+        last_error = ""
         try:
             while True:
                 self._stats.barrier_polls += 1
                 try:
                     state = self._poll_document()
                 except _StatusPollError as exc:
-                    failures += 1
                     self._stats.status_poll_failures += 1
-                    if failures >= _CONSECUTIVE_POLL_FAILURES:
-                        self._fail(
-                            f"supermemory: document status could not be read on "
-                            f"{failures} polls in a row for scenario "
-                            f"{self.scenario_id} (last: {exc})"
-                        )
+                    last_error = str(exc)
+                    answered = False
                 else:
-                    failures = 0
                     self._document_state = state
+                    answered = True
                 now = self._clock()
-                if now >= window_end and failures == 0:
-                    break
-                if now >= window_end:
-                    # The read at the window's end failed: the next poll retries.
-                    self._sleep(limits.poll_interval_s)
-                else:
+                if now < window_end:
                     self._sleep(min(limits.poll_interval_s, window_end - now))
+                    continue
+                if answered:
+                    break
+                # The read at the window's end, or one of its retries, failed.
+                grace_end = window_end + FINAL_READ_GRACE_S
+                if now >= grace_end:
+                    self._fail(
+                        f"supermemory: server alive but not answering status reads "
+                        f"for {FINAL_READ_GRACE_S:g} s for scenario "
+                        f"{self.scenario_id} (last: {last_error})"
+                    )
+                self._sleep(min(limits.poll_interval_s, grace_end - now))
         finally:
             self._stats.barrier_wait_s += self._clock() - started
         status = state[0]

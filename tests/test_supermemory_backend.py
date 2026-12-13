@@ -839,22 +839,34 @@ def test_single_failed_poll_is_retried_and_counted(tmp_path: Path, kind: str) ->
     assert stats["documents_done"] == 1
 
 
-@pytest.mark.parametrize("kind", ["boom", "500", "text"])
-def test_three_failed_polls_in_a_row_fail_the_family(
-    tmp_path: Path, kind: str
+def test_many_failed_polls_inside_the_window_are_counted_not_fatal(
+    tmp_path: Path,
 ) -> None:
     plugin = FakePlugin()
-    plugin.status_script = [("queued", 0)] + [(kind, 0)] * 10_000
-    backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="3 polls in a row"):
-        backend.ingest_rounds(_segments(1))
-    stats = backend.stats()
-    assert stats["status_poll_failures"] == 3
-    assert stats["barrier_polls"] == 4
-    assert stats["documents_unfinished"] == 0
+    # Every poll inside the window fails, one after another. The poll at the
+    # window's end (poll 361, 1800 s) answers "queued".
+    kinds = ["boom", "500", "text"]
+    plugin.status_script = [
+        (kinds[index % len(kinds)], 0) for index in range(360)
+    ] + [("queued", 0)]
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert not stats.get("error")
+    assert stats["status_poll_failures"] == 360
+    assert stats["barrier_polls"] == 361
+    assert stats["barrier_wait_s"] == pytest.approx(1800.0)
+    assert stats["documents_unfinished"] == 1
 
 
-def test_failed_polls_reset_when_a_read_succeeds(tmp_path: Path) -> None:
+def test_failed_polls_are_counted_whether_or_not_they_are_consecutive(
+    tmp_path: Path,
+) -> None:
     plugin = FakePlugin()
     plugin.status_script = [
         ("boom", 0),
@@ -866,7 +878,6 @@ def test_failed_polls_reset_when_a_read_succeeds(tmp_path: Path) -> None:
     ]
     backend = _backend(tmp_path, plugin)
     stats = backend.ingest_rounds(_segments(1))
-    # Never three in a row: two failures, a good read, two failures, a good read.
     assert not stats.get("error")
     assert stats["status_poll_failures"] == 4
     assert stats["documents_done"] == 1
@@ -892,6 +903,79 @@ def test_failed_read_at_the_window_end_is_retried_after_one_poll(
     assert stats["barrier_polls"] == 362
     assert stats["barrier_wait_s"] == pytest.approx(1805.0)
     assert stats["documents_done"] == 1
+
+
+def test_end_of_window_read_is_retried_every_poll_until_it_answers(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    # Polls 1 to 360 read done. Poll 361, at the window's end (1800 s), and
+    # poll 362 fail; poll 363, at 1810 s, answers.
+    plugin.status_script = [("done", 1)] * 360 + [
+        ("boom", 0),
+        ("500", 0),
+        ("done", 1),
+    ]
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert not stats.get("error")
+    assert stats["status_poll_failures"] == 2
+    assert stats["barrier_polls"] == 363
+    assert stats["barrier_wait_s"] == pytest.approx(1810.0)
+    assert stats["documents_done"] == 1
+
+
+def test_end_of_window_read_unanswered_for_the_grace_is_memory_error(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    # The first poll reads "queued"; every later read fails with the process
+    # alive.
+    plugin.status_script = [("queued", 0)] + [("boom", 0)] * 10_000
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=7.0
+        ),
+    )
+    with pytest.raises(
+        MemoryBackendError,
+        match="server alive but not answering status reads for 120 s",
+    ):
+        backend.ingest_rounds(_segments(1))
+    stats = backend.stats()
+    # The window ends at 1800 s; the failed reads there are retried every 7 s,
+    # and the last attempt is made exactly 120 s after the window's end.
+    assert stats["barrier_wait_s"] == pytest.approx(1920.0)
+    assert stats["documents_unfinished"] == 0
+
+
+def test_dead_server_during_the_end_of_window_grace_fails_at_once(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("queued", 0)] + [("boom", 0)] * 10_000
+    # Polls 361 (1800 s) and 362 (1805 s) fail with the process alive; the
+    # process is dead at poll 363 (1810 s), which reads nothing.
+    plugin.server.die_after_checks = 362
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
+    with pytest.raises(MemoryBackendError, match="local server process is not running"):
+        backend.ingest_rounds(_segments(1))
+    assert len(plugin.status_calls) == 362
+    assert backend.stats()["status_poll_failures"] == 361
 
 
 def test_dead_server_after_a_failed_poll_fails_at_once(tmp_path: Path) -> None:
