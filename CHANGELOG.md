@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **ReMe Auto Dream runs in each stage that writes a day:** the harness
+  dreamed each transcript day once for the whole family run. A probe that cuts
+  a day in two left the later stage's notes for that day out of its dream.
+  The product's `auto_dream` re-processes a daily file whose mtime changed since
+  its checkpoint, so the dedupe is now per stage: each day a stage wrote dreams
+  once at that stage's barrier, before the probe, and a day without records in
+  the stage does not dream. `REME_DREAM_DEVIATION` declares this. Earlier ReMe
+  runs must be rerun: all 12 families, because the answers at probe P2 change.
+
 - **Letta probe path: harness-side deterministic MemFS search:** `recall`
   no longer ignores the query — after the unchanged core projection it
   lexically searches every `.md` blob at the same committed HEAD (deferred
@@ -297,8 +306,8 @@
   agent memory tools any more; the generic `memory_tools` seam in the probe
   loop and claude-mem's MCP search tools are removed (memroi measures only
   what a memory injects on its own). ReMe runs Auto Dream once per
-  transcript day, deduped across stages for the whole family run and
-  in day order, as ReMe's own LongMemEval runner does. The mem0
+  transcript day in each stage that writes it, in day order (see the
+  ReMe Auto Dream entry at the top). The mem0
   `codex_plugin` profile follows the plugin's own query guards (skip
   under 20 characters, cut at 6000). Stale deviation
   texts for LedgerMind and Memobase corrected; Hindsight's reranker
