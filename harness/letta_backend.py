@@ -35,11 +35,16 @@ every root Markdown file as ``<label><description>…</description>body
 </label>``, then ``<memory>`` with ``MEMORY.md`` and the deferred-memory
 directory index), read from the committed git HEAD like the product
 does. ``render_core_memory`` is a line-for-line port of the bundled
-``collectCommittedMemoryFiles`` / ``renderRootMemoryProjection``; the
-query is not used, because Letta's core memory is always in context
-rather than retrieved. Deferred memory (child directories) appears only
-as its index, as in the product; the benchmark's probe agent has no
-tools to open those files.
+``collectCommittedMemoryFiles`` / ``renderRootMemoryProjection``.
+On top of that projection the harness deterministically searches the
+whole committed MemFS (root files, deferred child directories such as
+``projects/`` and ``audio/``, and ``skills/**``) by the probe query —
+lexical terms only, no LLM — and appends the bodies of matched
+deferred/skill files, ranked by distinct matched terms, then
+frequency, then path. This compensates for the reactive file access a
+real Letta agent has through its tools: the benchmark probe agent has
+none, so deferred bodies are included by this harness-side search, not
+by the core projection (declared in ``LETTA_PROBE_DEVIATION``).
 
 Trajectory package. ``configs/letta.json`` pins the vendor's
 agent-trajectory 0.5.0 wheel by sha256 (``trajectory`` block; the
@@ -65,6 +70,7 @@ import re
 import subprocess
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -94,7 +100,19 @@ LETTA_DREAM_DROPPED_FLAGS: tuple[str, ...] = ("--memfs",)
 LETTA_CORPUS_MOUNT = "/corpus"
 LETTA_STATE_MOUNT = "/root/.letta"
 LETTA_TRAJECTORY_MOUNT = "/opt/memroi/trajectory"
-LETTA_PROBE_READ_PATH = "core_memory_projection"
+LETTA_PROBE_READ_PATH = "core_projection_plus_harness_memfs_search"
+LETTA_PROBE_DEVIATION = (
+    "probe read path: the probe agent has no file tools, so the harness "
+    "deterministically searches the whole committed MemFS of the dreamed "
+    "agent (root files, deferred child directories such as projects/ and "
+    "audio/, and skills/**) by the probe query with lexical terms only "
+    "(no LLM) and injects the bodies of matched deferred/skill files on "
+    "top of the core-memory projection; deferred bodies are included by "
+    "this harness-side search, not by the core projection, compensating "
+    "for the reactive file access a real Letta agent gets from its file "
+    "tools. The core blocks come first; the existing pack budget then "
+    "keeps whole blocks in rank order."
+)
 LETTA_DREAM_DEVIATION = (
     "letta dream on the local backend: the subcommand's own expansion "
     "(bundled prompt, --new-agent --base-tools none --yolo, "
@@ -870,6 +888,149 @@ def _render_root_projection(files: list[dict[str, str]]) -> list[str]:
     return blocks
 
 
+# ---------------------------------------------------------------------------
+# Harness-side MemFS search for the probe (declared deviation, see
+# LETTA_PROBE_DEVIATION): deterministic lexical search over every .md
+# blob at the same committed HEAD render_core_memory reads from.
+# ---------------------------------------------------------------------------
+
+_MEMFS_SEARCH_TOKEN_RE = re.compile(r"[^\W_]+(?:[-._][^\W_]+)*", re.UNICODE)
+# Only the obvious question/function words are dropped; anything else
+# (including 2-digit numbers) is kept by _search_tokens' length rule.
+_MEMFS_SEARCH_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "this",
+        "that",
+        "from",
+        "into",
+        "about",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "how",
+        "was",
+        "were",
+        "are",
+        "been",
+        "does",
+        "did",
+        "its",
+        "что",
+        "когда",
+        "где",
+        "какой",
+        "какая",
+        "какие",
+        "какого",
+        "какому",
+        "почему",
+        "кто",
+        "это",
+        "этот",
+        "для",
+        "из",
+    }
+)
+
+
+def _search_tokens(text: str) -> list[str]:
+    tokens: list[str] = []
+    for match in _MEMFS_SEARCH_TOKEN_RE.finditer(text.casefold()):
+        token = match.group(0).strip("-._")
+        if not token or token in _MEMFS_SEARCH_STOPWORDS:
+            continue
+        if len(token) >= 3 or token.isdigit():
+            tokens.append(token)
+    return tokens
+
+
+def _memfs_search_terms(text: str) -> list[str]:
+    """Distinct search terms of ``text``, sorted (stable across runs)."""
+
+    return sorted(set(_search_tokens(text)))
+
+
+@dataclass(frozen=True)
+class _MemfsSearchHit:
+    path: str
+    distinct_terms: int
+    frequency: int
+    block: str
+
+
+def _search_memfs_blocks(
+    query: str,
+    memory_dir: Path,
+    revision: str,
+    *,
+    core_text: str,
+    git: GitRunner = _git_output,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Bodies of deferred/skill MemFS files matching ``query``.
+
+    Every ``.md`` blob at ``revision`` is scored against the query
+    terms: rank by the number of distinct matched terms, then by
+    total matched frequency, then by path — always the same order for
+    the same query and HEAD. Files whose body already appears whole
+    in the core projection are skipped (they are delivered there);
+    files with an empty body and files with no matched term are
+    skipped too, so a query with no matches yields no extra blocks.
+    Git failures propagate to the caller (fail closed, like the core
+    read).
+    """
+
+    terms = _memfs_search_terms(query or "")
+    if not terms:
+        return [], []
+    term_set = set(terms)
+    tree = git(memory_dir, ["ls-tree", "-rz", "--name-only", revision])
+    paths = sorted(path for path in tree.split("\x00") if path.endswith(".md"))
+    hits: list[_MemfsSearchHit] = []
+    for rel in paths:
+        raw = git(memory_dir, ["show", f"{revision}:{rel}"])
+        frontmatter, body = parse_frontmatter(raw)
+        body = body.strip()
+        if not body or body in core_text:
+            continue
+        counts = Counter(_search_tokens(raw))
+        distinct = sum(1 for term in term_set if counts.get(term))
+        if distinct == 0:
+            continue
+        frequency = sum(counts[term] for term in term_set if counts.get(term))
+        description = frontmatter.get("description")
+        lines = [f'<memory-file path="{_escape_xml_attribute(rel)}">']
+        if isinstance(description, str) and description.strip():
+            lines.append(f"<description>{description.strip()}</description>")
+        lines.append(body)
+        lines.append("</memory-file>")
+        hits.append(
+            _MemfsSearchHit(
+                path=rel,
+                distinct_terms=distinct,
+                frequency=frequency,
+                block="\n".join(lines),
+            )
+        )
+    hits.sort(key=lambda hit: (-hit.distinct_terms, -hit.frequency, hit.path))
+    matches = [
+        {
+            "path": hit.path,
+            "distinct_terms": hit.distinct_terms,
+            "frequency": hit.frequency,
+        }
+        for hit in hits
+    ]
+    return [hit.block for hit in hits], matches
+
+
 def parse_dream_result(stdout: str) -> dict[str, Any]:
     """The headless ``--output-format json`` result object."""
 
@@ -928,7 +1089,7 @@ class _Stats:
 
 
 class LettaBackend:
-    """One scenario family: render history, dream per checkpoint, read core memory."""
+    """One scenario family: render history, dream per checkpoint, recall memory."""
 
     name = "letta"
 
@@ -1155,7 +1316,13 @@ class LettaBackend:
         )
 
     def recall(self, query: str, *, probe_id: str | None = None) -> MemoryContext:
-        """The last dreamed agent's core memory, injected whole (no benchmark cap)."""
+        """Core memory plus harness-searched deferred/skill MemFS bodies.
+
+        The core projection comes first and whole (no benchmark cap
+        beyond the backend budget); matched deferred/skill bodies from
+        the deterministic MemFS search follow in rank order. No LLM
+        call happens here.
+        """
 
         self._stats.recall_calls += 1
         if self._agent_id is None:
@@ -1180,27 +1347,41 @@ class LettaBackend:
                 f"revision at {memory_dir} (missing .git/HEAD); "
                 f"refusing to recall empty core memory for probe {probe_id or '?'}"
             )
+        try:
+            extra_blocks, search_matches = _search_memfs_blocks(
+                query, memory_dir, core.revision, core_text=core.text, git=self._git
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise MemoryBackendError(
+                f"letta: searching MemFS of {self._agent_id} failed: {exc}"
+            ) from exc
+        blocks = [*core.blocks, *extra_blocks]
         packed, tokens, _truncated, omitted, selected = pack_complete_context(
-            core.blocks, self.budget_tokens
+            blocks, self.budget_tokens
         )
         diagnostics: dict[str, Any] = {
             "backend": self.name,
             "deviation": LETTA_DREAM_DEVIATION,
+            "probe_deviation": LETTA_PROBE_DEVIATION,
             "probe_read_path": LETTA_PROBE_READ_PATH,
             "agent_id": self._agent_id,
             "checkpoint": self._checkpoint,
             "memfs_revision": core.revision,
             "memfs_format": core.fmt,
             "memory_files": core.file_count,
-            "returned_count": len(core.blocks),
+            "core_block_count": len(core.blocks),
+            "memfs_search_match_count": len(search_matches),
+            "memfs_search_matches": search_matches,
+            "memfs_search_terms": _memfs_search_terms(query or ""),
+            "returned_count": len(blocks),
             "selected_indices": selected,
             "omitted_count": int(omitted),
-            "query_used": False,
+            "query_used": bool(str(query or "").strip()),
             "dream": dict(self._last_dream),
         }
         return MemoryContext(
             text=packed,
-            chunks=[core.blocks[index] for index in selected],
+            chunks=[blocks[index] for index in selected],
             tokens=tokens,
             item_count=len(selected),
             omitted_count=int(omitted),

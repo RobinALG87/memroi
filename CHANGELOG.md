@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Letta probe path: harness-side deterministic MemFS search:** `recall`
+  no longer ignores the query — after the unchanged core projection it
+  lexically searches every `.md` blob at the same committed HEAD (deferred
+  directories and `skills/**` included, no LLM, no tools for the probe),
+  ranks hits by distinct matched terms, frequency, then path, and appends
+  matched bodies through the existing `pack_complete_context`. Declared as
+  `LETTA_PROBE_DEVIATION` / `core_projection_plus_harness_memfs_search`:
+  deferred bodies now enter by search, not by the core projection.
+
 - **Letta: agent-trajectory 0.5.0 in the dream environment:** the vendor's
   native Python package `agent-trajectory` 0.5.0 (wheel sha256
   `8f2157954731f07b9156d05b63ba21a494c6110ee841d2afa5893f10036aa194`, pinned

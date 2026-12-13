@@ -150,6 +150,7 @@ from harness.honcho_backend import (  # noqa: E402
 from harness.honcho_server import HonchoServer  # noqa: E402
 from harness.letta_backend import (  # noqa: E402
     LETTA_DREAM_DEVIATION,
+    LETTA_PROBE_DEVIATION,
     LETTA_PROBE_READ_PATH,
     LettaBackend,
     validate_letta_config,
@@ -1118,7 +1119,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "backend local only: agents, conversations and MemFS live in a per-family state dir; Letta Cloud is never used and telemetry is off (LETTA_CODE_TELEM=0, the product's own switch)",
                 "model front on the host: Letta Code always streams and the metering route rejects streams, so the front relays each call unstreamed and re-emits it as SSE; reasoning effort is set at the proxy level as on every memory route (the /letta/ metering route replaces the product's value with memory_reasoning_effort in the upstream's style and records the original in the ledger), with the front adding the flat field only when the request carries none",
                 "every checkpoint dreams a fresh agent over the cumulative history (the product's own dream creates a new agent each run); cost grows with the number of probes per family",
-                "probe gets the dreamed agent's core memory exactly as Letta Code compiles it into the system prompt (MemFS v2 root files + MEMORY.md + deferred-memory index from committed HEAD), injected whole with no benchmark injection cap (Letta Code's own limits only); the query is unused and child-directory memory appears only as its index (the probe agent has no tools to open it)",
+                LETTA_PROBE_DEVIATION,
                 "the <available_skills> list that Letta Code adds to the system prompt is not part of the probe injection",
                 "no --budget-usd (product default: no dream budget); agent-trajectory 0.5.0, the vendor's native Python package (wheel sha256 8f2157954731f07b9156d05b63ba21a494c6110ee841d2afa5893f10036aa194), is installed in the dream environment, mounted read-only at /opt/memroi/trajectory with PYTHONPATH set for the dream only; the pinned image ships only the JS build @letta-ai/trajectory 0.2.0; the vendored dream prompt uses the Python package when it imports, and whether the dream uses it is the dream's own choice",
             ],

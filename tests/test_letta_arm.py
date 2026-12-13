@@ -623,6 +623,7 @@ class FakeLettaServer:
         self.usage: dict[str, dict] = {}
         self.fail_on: set[int] = set()
         self.ghost = False
+        self.extra_files: dict[str, str] = {}
         self.closed = False
         self._n = 0
         self._lock = threading.Lock()
@@ -689,6 +690,10 @@ class FakeLettaServer:
         (repo / "human.md").write_text(
             "---\nname: human\ndescription: user\n---\n" + "\n".join(users) + "\n", encoding="utf-8"
         )
+        for rel, text in self.extra_files.items():
+            path = repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-qm", "dream")
         return {"exit_code": 0, "stdout": json.dumps({"type": "result", "is_error": False, "agent_id": agent, "num_turns": 2}), "stderr": ""}
@@ -713,7 +718,7 @@ def test_backend_dreams_cumulative_history_per_checkpoint(tmp_path: Path) -> Non
     backend.ingest_rounds([_segment("first ask", 1764000000.0)])
     memory = backend.recall("q", probe_id="p1")
     assert "first ask" in memory.text
-    assert memory.diagnostics["query_used"] is False
+    assert memory.diagnostics["query_used"] is True
     assert memory.diagnostics["memfs_format"] == "memfs-v2"
     row = backend.stats_delta(before)
     assert row["extraction_calls"] == 3 and row["captures"] == 1 and row["dream_runs"] == 1
@@ -791,6 +796,129 @@ def test_backend_ghost_agent_recall_fails_closed(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# harness-side MemFS search on the probe path (declared deviation)
+# ---------------------------------------------------------------------------
+
+_PERSONA_MD = (
+    "---\nname: persona\ndescription: who I am\n---\n"
+    "PERSONA_MARKER core persona body.\n"
+)
+_HERMES_MD = (
+    "---\nname: hermes\ndescription: hermes gateway notes\n---\n"
+    "Hermes gateway listens port 1800 marker HERMES_FACT_1800.\n"
+)
+_ZEBRA_MD = (
+    "---\nname: zebra\ndescription: zebra quilting notes\n---\n"
+    "Zebra quilting patterns hang indigo thread marker OTHER_FACT_ZEBRA.\n"
+)
+_SKILL_MD = (
+    "---\nname: deploy\ndescription: kubectl canary rollout\n---\n"
+    "Run kubectl canary rollout checks before promotion "
+    "marker SKILL_FACT_CANARY.\n"
+)
+
+
+def _backend_with_memfs(tmp_path: Path, extra_files: dict[str, str]) -> lb.LettaBackend:
+    server = FakeLettaServer()
+    server.extra_files = dict(extra_files)
+    backend = lb.LettaBackend(
+        _resolved(),
+        scenario_id="s",
+        workdir=tmp_path,
+        budget_tokens=4096,
+        server=server,
+        run_token="tok",
+    )
+    backend.ingest_rounds([_segment("plain user turn", 1764000000.0)])
+    return backend
+
+
+def _full_memfs_backend(tmp_path: Path) -> lb.LettaBackend:
+    return _backend_with_memfs(
+        tmp_path,
+        {
+            "persona.md": _PERSONA_MD,
+            "projects/hermes.md": _HERMES_MD,
+            "projects/zebra.md": _ZEBRA_MD,
+            "skills/deploy/SKILL.md": _SKILL_MD,
+        },
+    )
+
+
+def test_recall_finds_deferred_fact_by_query_and_keeps_core(tmp_path: Path) -> None:
+    """Regression for the R3 case: the fact lives only in a deferred
+    file (projects/hermes.md, 1800), never in the core projection."""
+    backend = _full_memfs_backend(tmp_path)
+    memory = backend.recall("which port did the hermes gateway use", probe_id="p1")
+    assert "1800" in memory.text and "HERMES_FACT_1800" in memory.text
+    assert '<memory-file path="projects/hermes.md">' in memory.text
+    assert "OTHER_FACT_ZEBRA" not in memory.text
+    assert "SKILL_FACT_CANARY" not in memory.text
+    # Core blocks are still delivered whole, ahead of the search hits.
+    assert "<persona>" in memory.text and "PERSONA_MARKER" in memory.text
+    assert "<human>" in memory.text and "plain user turn" in memory.text
+    assert "<memory>" in memory.text
+    assert memory.diagnostics["probe_read_path"] == lb.LETTA_PROBE_READ_PATH
+    assert memory.diagnostics["probe_deviation"] == lb.LETTA_PROBE_DEVIATION
+    assert memory.diagnostics["query_used"] is True
+    matches = memory.diagnostics["memfs_search_matches"]
+    assert [match["path"] for match in matches] == ["projects/hermes.md"]
+    assert matches[0]["distinct_terms"] == 3 and matches[0]["frequency"] >= 3
+
+
+def test_recall_finds_skill_file_by_query(tmp_path: Path) -> None:
+    backend = _full_memfs_backend(tmp_path)
+    memory = backend.recall("kubectl canary rollout promotion", probe_id="p1")
+    assert "SKILL_FACT_CANARY" in memory.text
+    assert '<memory-file path="skills/deploy/SKILL.md">' in memory.text
+    assert "HERMES_FACT_1800" not in memory.text
+    paths = [m["path"] for m in memory.diagnostics["memfs_search_matches"]]
+    assert paths == ["skills/deploy/SKILL.md"]
+
+
+def test_recall_without_matches_returns_core_projection_only(tmp_path: Path) -> None:
+    backend = _full_memfs_backend(tmp_path)
+    memory = backend.recall("quokka photon xylophone", probe_id="p1")
+    for marker in ("HERMES_FACT_1800", "OTHER_FACT_ZEBRA", "SKILL_FACT_CANARY"):
+        assert marker not in memory.text
+    assert memory.diagnostics["memfs_search_match_count"] == 0
+    assert memory.diagnostics["memfs_search_matches"] == []
+    assert "<persona>" in memory.text and "<human>" in memory.text
+    agent_id = memory.diagnostics["agent_id"]
+    core = lb.render_core_memory(backend.memory_dir(agent_id))
+    assert memory.text == core.text
+    assert backend.recall("", probe_id="p1").text == core.text
+
+
+def test_recall_is_deterministic(tmp_path: Path) -> None:
+    backend = _full_memfs_backend(tmp_path)
+    query = "which port did the hermes gateway use"
+    first = backend.recall(query, probe_id="p1")
+    second = backend.recall(query, probe_id="p1")
+    assert first.text.encode("utf-8") == second.text.encode("utf-8")
+    assert first.chunks == second.chunks
+    assert (
+        first.diagnostics["memfs_search_matches"]
+        == second.diagnostics["memfs_search_matches"]
+    )
+    assert (
+        first.diagnostics["memfs_search_terms"]
+        == second.diagnostics["memfs_search_terms"]
+    )
+
+
+def test_recall_query_selects_different_deferred_bodies(tmp_path: Path) -> None:
+    backend = _full_memfs_backend(tmp_path)
+    hermes = backend.recall("hermes gateway port 1800", probe_id="p1")
+    zebra = backend.recall("zebra quilting indigo thread", probe_id="p2")
+    assert "HERMES_FACT_1800" in hermes.text and "OTHER_FACT_ZEBRA" not in hermes.text
+    assert "OTHER_FACT_ZEBRA" in zebra.text and "HERMES_FACT_1800" not in zebra.text
+    assert hermes.text != zebra.text
+    empty = backend.recall("quokka photon xylophone", probe_id="p3")
+    assert "HERMES_FACT_1800" not in empty.text and "OTHER_FACT_ZEBRA" not in empty.text
+
+
+# ---------------------------------------------------------------------------
 # runner wiring
 # ---------------------------------------------------------------------------
 
@@ -805,7 +933,11 @@ def test_shipped_scenario_loads_letta_block() -> None:
     assert config["letta_file_sha256"]
     block = config["letta"]
     assert block["probe_read_path"] == lb.LETTA_PROBE_READ_PATH
+    assert block["probe_read_path"] != "core_memory_projection"
     assert block["deviations"][0] == lb.LETTA_DREAM_DEVIATION
+    assert lb.LETTA_PROBE_DEVIATION in block["deviations"]
+    assert not any("only as its index" in item for item in block["deviations"])
+    assert not any("query is unused" in item for item in block["deviations"])
     assert any("Letta Cloud is never used" in item for item in block["deviations"])
     jobs = runner.build_jobs(config)[0]
     assert runner._letta_checkpoint_count(jobs) == len(jobs)
