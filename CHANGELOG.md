@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **Graphiti: per-family counters for dropped edge data; embedding width
+  checked at start:** graphiti-core logs and goes on past several losses, and
+  drops an edge with an empty fact without a log line. The arm counts them per
+  family, in each family's stage rows, and sums them over the families into
+  `memory_extraction`: `edge_timestamp_failures` (a failed per-edge timestamp
+  extraction), `edge_date_parse_failures` (an unparseable `valid_at` or
+  `invalid_at` from the LLM, including the drops graphiti-core logs at DEBUG,
+  which a logger filter counts and keeps out of the handlers in the shipped
+  logger setup), `edges_dropped` (an edge with an empty entity name or an
+  unknown node) and `edges_dropped_empty_fact` (an edge with an empty fact,
+  counted from the edge-extraction answer by a wrapper on the LLM client, which
+  passes the answer on unchanged; the arm refuses to start if Graphiti routes
+  prompts past that client). Drops with no family in context count at arm level
+  as `*_unattributed` (expected 0). These are data-quality counters; they never
+  fail a family. Before any ingest, each family makes one embedding request and
+  its raw vectors must be `embedding.dimensions` (2048) wide; graphiti-core
+  would otherwise keep a silently cut prefix, so a mismatch in any family stops
+  the run. The start probe is counted in the first stage row, so the stage rows
+  sum to the family's metered total. The default `mcp_server.root` is the
+  memroi-env checkout (`GRAPHITI_MCP_ROOT` overrides it; `env.sh` exports it),
+  and the pinned-digest test runs when `GRAPHITI_MCP_ROOT` is set or the
+  default checkout is present. The manifest and `docs/GRAPHITI.md` declare
+  temperature null, graphiti-core's `max_tokens` (16384 for edge extraction,
+  4096 for node deduplication and every other call), the retry layers (the
+  benchmark route retries 429 and 502/503/504 on the LLM leg only; the OpenAI
+  SDK retries 408, 409, 429 and 5xx twice; graphiti-core's tenacity retries its
+  rate-limit, empty-response and JSON errors, not the SDK's 5xx errors), the
+  levels of the two graphiti-core loggers the arm changes, synchronous ingest
+  in place of the MCP server's background queue, and that the injection budget
+  does not apply to graphiti.
+
 - **Agent and judge calls retry transient HTTP failures exponentially;
   protocol v8:** the Hindsight E1-P1 probe died on v7 within four seconds
   of provider overload (three HTTP 429 attempts, pauses 1 s and 2 s, then
