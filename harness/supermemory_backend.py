@@ -51,12 +51,16 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   window ends at ``stage_deadline_s`` (1800 s) after the stage's last Stop,
   or at ``barrier_timeout_s`` after the barrier starts, whichever comes
   first. The window is held in full whatever the status says. Every poll
-  (``poll_interval_s``) reads ``GET .../document/{id}?include=memories`` and
-  checks that the server process is alive; a failed check fails the family
-  at once. The status at the window's end is the stage's product result:
-  ``done`` (``documents_done``), ``failed`` (``documents_failed``), or any
-  other status (``documents_unfinished``). The probe reads whatever memory
-  exists.
+  (``poll_interval_s``) first checks that the server process is alive: a dead
+  process fails the family at once. Then it reads
+  ``GET .../document/{id}?include=memories``. A read that fails with the
+  process alive (timeout, connection error, 5xx, unreadable body) is retried
+  on the next poll and counted in ``status_poll_failures``; three in a row
+  fail the family. A 404 after a saved Stop, a refused key (401/403) and any
+  other non-2xx answer fail it at once. The status of the first successful
+  read at or after the window's end is the stage's product result: ``done``
+  (``documents_done``), ``failed`` (``documents_failed``), or any other status
+  (``documents_unfinished``). The probe reads whatever memory exists.
 - memory model: the server's own OpenAI-compatible LLM slot
   (``OPENAI_BASE_URL``/``OPENAI_MODEL``) points at the run's metering
   proxy, which forwards to the run's provider model and sets the run's
@@ -142,6 +146,9 @@ _PLACEHOLDER_RE = re.compile(r"<[^>]+>")
 _SAVED_MARKER = "saved this turn"
 _DONE = "done"
 _FAILED = "failed"
+# A status read that fails with the server alive is retried on the next poll;
+# this many failed polls in a row fail the family.
+_CONSECUTIVE_POLL_FAILURES = 3
 _TOP_KEYS = frozenset(
     {"schema_version", "plugin", "server", "llm", "plugin_config", "limits"}
 )
@@ -695,6 +702,10 @@ def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
     return status, len(memories) if isinstance(memories, list) else 0
 
 
+class _StatusPollError(Exception):
+    """A status read failed with the server process alive: retried, not fatal."""
+
+
 # ---------------------------------------------------------------------------
 # Subprocess / HTTP seams
 # ---------------------------------------------------------------------------
@@ -727,8 +738,12 @@ def _subprocess_hook_runner(
 
 def _urllib_status_fetcher(
     url: str, *, headers: Mapping[str, str], timeout: float
-) -> tuple[int, dict[str, Any]]:
-    """GET ``url``; ``(http_status, json_body)``; 404 is ``(404, {})``."""
+) -> tuple[int, dict[str, Any] | None]:
+    """GET ``url``; ``(http_status, json_body)``.
+
+    An HTTP error answer is ``(code, {})``; a 2xx body that is not a JSON
+    object is ``(code, None)``, which the barrier treats as unreadable.
+    """
 
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     # The server is on loopback: never route it through an env proxy.
@@ -740,10 +755,10 @@ def _urllib_status_fetcher(
     except urllib.error.HTTPError as exc:
         return int(exc.code), {}
     try:
-        parsed = json.loads(body) if body.strip() else {}
+        parsed = json.loads(body)
     except json.JSONDecodeError:
-        parsed = {}
-    return status, parsed if isinstance(parsed, dict) else {}
+        return status, None
+    return status, parsed if isinstance(parsed, dict) else None
 
 
 # ---------------------------------------------------------------------------
@@ -772,6 +787,7 @@ class _Counters:
     documents_done: int = 0
     documents_failed: int = 0
     documents_unfinished: int = 0
+    status_poll_failures: int = 0
     cap_exceeded: bool = False
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
@@ -802,6 +818,7 @@ _STATS_INT_KEYS = (
     "documents_done",
     "documents_failed",
     "documents_unfinished",
+    "status_poll_failures",
     "extraction_calls",
     "extraction_prompt_tokens",
     "extraction_completion_tokens",
@@ -1423,7 +1440,11 @@ class SupermemoryBackend:
         return f"{self.base_url}/ns/{namespace}/document/{doc_id}?include=memories"
 
     def _poll_document(self) -> tuple[str, int]:
-        """Check the server process, then read the document."""
+        """Check the server process, then read the document once.
+
+        A dead process fails the family at once. A read that fails with the
+        process alive raises ``_StatusPollError``, and the barrier retries it.
+        """
 
         if self.server is None or not self.server.alive():
             self._fail(
@@ -1436,9 +1457,11 @@ class SupermemoryBackend:
         """``(status, linked memory count)`` of the family's session document.
 
         The barrier runs only after a saved Stop of its stage, so the document
-        exists. Any answer other than a readable 2xx document is a harness
-        failure: a connection error, a refused key, a missing document (404)
-        or a server error.
+        exists. A read that fails with the server process alive (a timeout or
+        connection error, a 5xx answer, an unreadable body) raises
+        ``_StatusPollError``, and the barrier retries it on the next poll. A
+        404 (the document is gone after a saved Stop), a refused key (401/403)
+        and any other non-2xx answer are harness errors at once.
         """
 
         try:
@@ -1452,11 +1475,9 @@ class SupermemoryBackend:
                 timeout=self.config.limits.status_timeout_s,
             )
         except Exception as exc:
-            self._fail(
-                f"supermemory: document status request failed for scenario "
-                f"{self.scenario_id} ({type(exc).__name__}: {exc})",
-                exc,
-            )
+            raise _StatusPollError(
+                f"request failed ({type(exc).__name__}: {exc})"
+            ) from exc
         code = int(http_status)
         if code in (401, 403):
             self._fail(
@@ -1468,11 +1489,15 @@ class SupermemoryBackend:
                 f"supermemory: session document missing for scenario "
                 f"{self.scenario_id} although a Stop of it was saved (HTTP 404)"
             )
-        if not 200 <= code < 300 or not isinstance(body, Mapping):
+        if 500 <= code <= 599:
+            raise _StatusPollError(f"HTTP {code}")
+        if not 200 <= code < 300:
             self._fail(
-                f"supermemory: document status unreadable for scenario "
-                f"{self.scenario_id} (HTTP {code})"
+                f"supermemory: document status answered HTTP {code} for scenario "
+                f"{self.scenario_id}"
             )
+        if not isinstance(body, Mapping):
+            raise _StatusPollError("unreadable body")
         return _document_state(body)
 
     def _wait_barrier(self) -> str:
@@ -1484,10 +1509,15 @@ class SupermemoryBackend:
         the window is fixed and held in full, whatever the status says. It
         ends ``stage_deadline_s`` after the stage's last Stop, or
         ``barrier_timeout_s`` after the barrier starts, whichever comes first.
-        Every poll (``poll_interval_s``) also checks that the server process
-        is alive; a failed check fails the family at once.
+        Every poll (``poll_interval_s``) first checks that the server process
+        is alive: a dead process fails the family at once. A read that fails
+        with the process alive (timeout, connection error, 5xx, unreadable
+        body) is retried on the next poll and counted in
+        ``status_poll_failures``; ``_CONSECUTIVE_POLL_FAILURES`` in a row fail
+        the family. The end-of-window read is the first successful read at or
+        after the window's end.
 
-        The status at the window's end is the stage's product result: ``done``
+        The status of that read is the stage's product result: ``done``
         (``documents_done``), ``failed`` (``documents_failed``), or any other
         status (``documents_unfinished``). The probe reads whatever memory
         exists.
@@ -1505,15 +1535,32 @@ class SupermemoryBackend:
             if remaining > 0:
                 self._sleep(remaining)
         state: tuple[str, int] = ("", 0)
+        failures = 0
         try:
             while True:
                 self._stats.barrier_polls += 1
-                state = self._poll_document()
-                self._document_state = state
+                try:
+                    state = self._poll_document()
+                except _StatusPollError as exc:
+                    failures += 1
+                    self._stats.status_poll_failures += 1
+                    if failures >= _CONSECUTIVE_POLL_FAILURES:
+                        self._fail(
+                            f"supermemory: document status could not be read on "
+                            f"{failures} polls in a row for scenario "
+                            f"{self.scenario_id} (last: {exc})"
+                        )
+                else:
+                    failures = 0
+                    self._document_state = state
                 now = self._clock()
-                if now >= window_end:
+                if now >= window_end and failures == 0:
                     break
-                self._sleep(min(limits.poll_interval_s, window_end - now))
+                if now >= window_end:
+                    # The read at the window's end failed: the next poll retries.
+                    self._sleep(limits.poll_interval_s)
+                else:
+                    self._sleep(min(limits.poll_interval_s, window_end - now))
         finally:
             self._stats.barrier_wait_s += self._clock() - started
         status = state[0]
@@ -1813,6 +1860,7 @@ class SupermemoryBackend:
             "documents_done": s.documents_done,
             "documents_failed": s.documents_failed,
             "documents_unfinished": s.documents_unfinished,
+            "status_poll_failures": s.status_poll_failures,
             # The local server's memory model goes through the run's
             # metering proxy; settled per family by the telescope.
             "extraction_calls": s.extraction_calls,

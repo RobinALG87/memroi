@@ -302,6 +302,12 @@ class FakePlugin:
             return 404, {}
         if status == "500":
             return 500, {}
+        if status == "401":
+            return 401, {}
+        if status == "text":
+            # A 2xx body that is not a JSON object: the default fetcher answers
+            # None for it, and the barrier reads it as unreadable.
+            return 200, None
         return 200, {
             "id": "x",
             "system": {"status": status},
@@ -814,30 +820,10 @@ def test_barrier_timeout_caps_the_window(tmp_path: Path) -> None:
     assert stats["barrier_wait_s"] == pytest.approx(90.0)
 
 
-def test_barrier_status_unreadable_is_memory_error(tmp_path: Path) -> None:
+@pytest.mark.parametrize("kind", ["boom", "500", "text"])
+def test_single_failed_poll_is_retried_and_counted(tmp_path: Path, kind: str) -> None:
     plugin = FakePlugin()
-    plugin.status_script = [("boom", 0)] * 10_000
-    backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="document status request failed"):
-        backend.ingest_rounds(_segments(1))
-    assert backend.stats()["barrier_polls"] == 1
-
-
-def test_barrier_transport_error_mid_window_is_memory_error(tmp_path: Path) -> None:
-    plugin = FakePlugin()
-    plugin.status_script = [("queued", 0)] + [("boom", 0)] * 10_000
-    backend = _backend(tmp_path, plugin)
-    with pytest.raises(MemoryBackendError, match="document status request failed"):
-        backend.ingest_rounds(_segments(1))
-    stats = backend.stats()
-    # One read, then a transport error: the window never ends as unfinished.
-    assert stats["barrier_polls"] == 2
-    assert stats["documents_unfinished"] == 0
-
-
-def test_barrier_server_error_is_memory_error(tmp_path: Path) -> None:
-    plugin = FakePlugin()
-    plugin.status_script = [("done", 1), ("500", 0), ("done", 1)]
+    plugin.status_script = [("queued", 0), (kind, 0)]
     backend = _backend(
         tmp_path,
         plugin,
@@ -845,9 +831,139 @@ def test_barrier_server_error_is_memory_error(tmp_path: Path) -> None:
             tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
         ),
     )
-    with pytest.raises(MemoryBackendError, match="HTTP 500"):
+    stats = backend.ingest_rounds(_segments(1))
+    assert not stats.get("error")
+    assert stats["status_poll_failures"] == 1
+    # The failed poll is one of the 361 polls of the window.
+    assert stats["barrier_polls"] == 361
+    assert stats["documents_done"] == 1
+
+
+@pytest.mark.parametrize("kind", ["boom", "500", "text"])
+def test_three_failed_polls_in_a_row_fail_the_family(
+    tmp_path: Path, kind: str
+) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("queued", 0)] + [(kind, 0)] * 10_000
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="3 polls in a row"):
         backend.ingest_rounds(_segments(1))
-    assert backend.stats()["barrier_polls"] == 2
+    stats = backend.stats()
+    assert stats["status_poll_failures"] == 3
+    assert stats["barrier_polls"] == 4
+    assert stats["documents_unfinished"] == 0
+
+
+def test_failed_polls_reset_when_a_read_succeeds(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [
+        ("boom", 0),
+        ("boom", 0),
+        ("queued", 0),
+        ("500", 0),
+        ("500", 0),
+        ("done", 1),
+    ]
+    backend = _backend(tmp_path, plugin)
+    stats = backend.ingest_rounds(_segments(1))
+    # Never three in a row: two failures, a good read, two failures, a good read.
+    assert not stats.get("error")
+    assert stats["status_poll_failures"] == 4
+    assert stats["documents_done"] == 1
+
+
+def test_failed_read_at_the_window_end_is_retried_after_one_poll(
+    tmp_path: Path,
+) -> None:
+    plugin = FakePlugin()
+    # Polls 1 to 360 read done. Poll 361, at the window's end (1800 s), fails;
+    # poll 362, 5 s later, is the first successful read at or after the end.
+    plugin.status_script = [("done", 1)] * 360 + [("boom", 0), ("done", 1)]
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path, barrier_timeout_s=3600.0, poll_interval_s=5.0
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert not stats.get("error")
+    assert stats["status_poll_failures"] == 1
+    assert stats["barrier_polls"] == 362
+    assert stats["barrier_wait_s"] == pytest.approx(1805.0)
+    assert stats["documents_done"] == 1
+
+
+def test_dead_server_after_a_failed_poll_fails_at_once(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("boom", 0)] * 10_000
+    # The first check passes and its read fails; the second check finds the
+    # process dead, so no further read follows.
+    plugin.server.die_after_checks = 1
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="local server process is not running"):
+        backend.ingest_rounds(_segments(1))
+    assert len(plugin.status_calls) == 1
+    assert backend.stats()["status_poll_failures"] == 1
+
+
+def test_refused_status_is_memory_error_at_once(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("401", 0)]
+    backend = _backend(tmp_path, plugin)
+    with pytest.raises(MemoryBackendError, match="refused"):
+        backend.ingest_rounds(_segments(1))
+    stats = backend.stats()
+    assert stats["barrier_polls"] == 1
+    assert stats["status_poll_failures"] == 0
+
+
+class _CannedResponse:
+    def __init__(self, body: bytes, status: int = 200) -> None:
+        self._body = body
+        self.status = status
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_CannedResponse":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def _urllib_answer(monkeypatch, answer: Any) -> Any:
+    """Run the default status fetcher against a canned response or error."""
+
+    class _Opener:
+        def open(self, request, timeout):
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(smb.urllib.request, "build_opener", lambda *_: _Opener())
+    return smb._urllib_status_fetcher("http://127.0.0.1:1/x", headers={}, timeout=1.0)
+
+
+def test_default_fetcher_reports_an_unreadable_body_as_none(monkeypatch) -> None:
+    html = _CannedResponse(b"<html>not json</html>")
+    assert _urllib_answer(monkeypatch, html) == (200, None)
+    assert _urllib_answer(monkeypatch, _CannedResponse(b"")) == (200, None)
+
+
+def test_default_fetcher_parses_a_json_object_and_reports_http_errors(
+    monkeypatch,
+) -> None:
+    body = _CannedResponse(b'{"system": {"status": "done"}, "memories": []}')
+    assert _urllib_answer(monkeypatch, body) == (
+        200,
+        {"system": {"status": "done"}, "memories": []},
+    )
+    error = smb.urllib.error.HTTPError(
+        "http://127.0.0.1:1/x", 404, "Not Found", {}, None
+    )
+    assert _urllib_answer(monkeypatch, error) == (404, {})
 
 
 def test_document_missing_after_a_saved_stop_is_memory_error(tmp_path: Path) -> None:
