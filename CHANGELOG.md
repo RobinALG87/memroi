@@ -26,8 +26,8 @@
   dream, unless the later stage also wrote the next day: that day's dream scans
   the day before it too. The product's `auto_dream` re-processes a daily file
   whose mtime changed since its checkpoint, so the dedupe is now per stage. Each
-  day with a captured round in a stage dreams once at that stage's barrier,
-  before the probe. Three related fixes and one count:
+  day with a captured round in a stage dreams once, in ascending day order, at
+  that stage's barrier, before the probe. Three related fixes and one count:
   - a day whose rounds are all incomplete, or whose capture failed, no longer
     dreams: the product had no notes to extract, but the barrier still waited;
   - a dream whose summary starts with "AutoDream failed" exits 0 with the

@@ -1747,6 +1747,29 @@ def test_failed_capture_day_does_not_dream_next_to_a_captured_day(
     assert backend.stats()["capture_missing"] == 1
 
 
+def test_stage_days_dream_in_ascending_order_whatever_the_round_order(
+    tmp_path, monkeypatch
+):
+    hook = _plugin_layout(tmp_path)
+    dream_log = tmp_path / "dreams.jsonl"
+    monkeypatch.setenv("FAKE_REME_DREAM_LOG", str(dream_log))
+    backend, _server, _rec, _counters = make_backend(tmp_path, monkeypatch, hook)
+    # Rendered rows are clamped forward by the history floor, so real rounds
+    # cannot list their days out of order; the per-round day lists are forced
+    # here to exercise the ordering of the stage's dreams.
+    forced = iter([["2026-06-27"], ["2026-06-25"], ["2026-06-26"]])
+    monkeypatch.setattr(rb, "_rollout_days", lambda records: next(forced))
+    backend.ingest_rounds(
+        [
+            complete_segment("E2-r1"),
+            complete_segment("E2-r2"),
+            complete_segment("E2-r3"),
+        ]
+    )
+    runs = [json.loads(line) for line in dream_log.read_text().splitlines()]
+    assert [run["date"] for run in runs] == ["2026-06-25", "2026-06-26", "2026-06-27"]
+
+
 def _write_daily(
     data_dir: Path, rel: str, body_chars: int, front_matter: str = ""
 ) -> None:

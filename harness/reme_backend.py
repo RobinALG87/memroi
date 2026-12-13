@@ -873,8 +873,8 @@ REME_PLUGIN_AUTO_MEMORY_INTERVAL = 5
 REME_DREAM_DEVIATION = (
     "auto_dream: instead of the 23:00 wall clock, the plugin's execute_dream "
     "(origin=scheduled) runs at each probe barrier once per transcript day "
-    "with a captured round in the stage, in the order of the stage's captured "
-    "rounds, never twice for the same day within one stage. A later stage "
+    "with a captured round in the stage, in ascending day order, never twice "
+    "for the same day within one stage. A later stage "
     "dreams a day again when it captures on it, because the product "
     "re-processes daily files whose mtime changed since their checkpoint. One "
     "run extracts at most max_units units (default 5); changed paths the run "
@@ -1814,7 +1814,8 @@ class RemeBackend:
                 stage_captures=stage_captures,
                 stage_turn_ids=stage_turn_ids,
             )
-            for day in stage_days or [self._transcript_day()]:
+            # Ascending day order, as the product's own nightly schedule runs.
+            for day in sorted(stage_days or [self._transcript_day()]):
                 if day in self._dream_done_days:
                     # Already dreamed earlier in this stage (a day listed
                     # again after another day): the duplicate generates no
