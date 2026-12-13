@@ -130,8 +130,10 @@ External memory systems (live only; each has a sidecar template in
   the scenario `top_k=8` is not applied) (`configs/langmem.json`). Its LLM
   and embedding calls go through their own `/langmem/` gateway route, which
   meters them and sets the run's `memory_reasoning_effort` on every chat
-  call. The route changes two requests, both declared in the manifest and
-  flagged per row in the ledger: a forced `tool_choice` is sent as `auto`
+  call. The route changes two requests and, when a request has no
+  `prompt_cache_key`, adds a run-scoped one (the gateway's mechanism for every
+  gateway route); all are declared in the manifest and flagged per row in the
+  ledger: a forced `tool_choice` is sent as `auto`
   (live probe on 2026-12-13: the upstream muse-ember-1.1 at
   https://api.meta.ai/v1 answered HTTP 400 to `required`, and its error says
   only `auto` is supported; a named `tool_choice` was not tested;
