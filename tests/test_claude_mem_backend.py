@@ -373,6 +373,7 @@ def test_shipped_config_resolves_run_model_and_pins() -> None:
     assert resolved.observer_backlog_timeout_s == 600.0
     assert resolved.llm_model == RUN_MODEL
     assert resolved.llm_base_url == RUN_URL
+    assert resolved.llm_max_output_tokens == 16384
     assert resolved.llm_api_key_env == "MODEL_API_KEY"
     assert set(resolved.file_sha256) == {
         "scripts/worker-service.cjs",
@@ -430,6 +431,15 @@ def test_redacted_dict_holds_references_never_secret_values(monkeypatch) -> None
         ),
         (lambda raw: raw["limits"].pop("barrier_timeout_s"), "missing"),
         (lambda raw: raw["llm"].update(api_key_env=None), "api_key_env"),
+        (
+            lambda raw: raw["llm"].update(max_output_tokens=255),
+            "max_output_tokens",
+        ),
+        (
+            lambda raw: raw["llm"].update(max_output_tokens=1_000_001),
+            "max_output_tokens",
+        ),
+        (lambda raw: raw["llm"].pop("max_output_tokens"), "max_output_tokens"),
         (lambda raw: raw.update(mcp={"tools": ["search"]}), "unknown top-level"),
         (
             lambda raw: raw["package"]["file_sha256"].update(
@@ -659,6 +669,7 @@ def test_hook_env_points_at_route_and_never_carries_a_real_key(
     )
     assert env["DO_NOT_TRACK"] == "1" and env["CLAUDE_MEM_TELEMETRY"] == "0"
     assert env["CLAUDE_MEM_AUTO_UPDATE"] == "false"  # product default: "true"
+    assert env["CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS"] == "16384"  # product: 4096
     assert env["CLAUDE_MEM_CODEX_HOOK"] == "1"
     assert "sk-upstream" not in json.dumps(worker.envs)
     assert "MODEL_API_KEY" not in env

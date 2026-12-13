@@ -158,8 +158,29 @@ and resends the same request at once, and keeps that endpoint non-streamed for
 the rest of the worker process: one refused call per worker. The refusal is
 counted as `rejected_stream_calls` in the arm's metrics; no work is lost.
 
+**Output cap.** The observer's reply cap is `CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS`
+= 16384, set in the worker's environment from `llm.max_output_tokens` in
+`configs/claude_mem.json` (the product default is 4096). In the bundle
+`scripts/worker-service.cjs`, the environment overrides the settings file
+(`applyEnvOverrides`, line 89), and the observer reads the cap with `mm()`
+(line 4083), which accepts 256 to 1,000,000 (`jT`, line 4083), so 16384 is used
+as set. The reason is the cut-off case: when a reply ends at
+`finish_reason=length`, claude-mem keeps only its complete blocks, the
+unfinished tail is lost, and its log advises "Raise
+CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS if this repeats" (line 4123). One smoke
+reply hit the 4096 cap that way. The request's `max_tokens` is the cap plus a
+reasoning budget (`gLe`, line 4136), and that budget is 0 unless the host is
+openrouter.ai (`ls`, line 89). This route is a local metering endpoint, so
+`max_tokens` is exactly 16384. The same ceiling is set for LedgerMind's memory
+route (`generation.max_output_tokens` in `configs/ledgermind.json`). claude-mem's
+own presets are 3072 (lower-cost), 4096 (standard) and 8192 (thorough, line
+4083), so 16384 is above them.
+
 ## Deviations (also in the manifest)
 
+- Observer output cap 16384 (see Output cap above) instead of the product
+  default 4096: a reply cut at the cap loses its unfinished tail, and the owner
+  chose the ceiling that LedgerMind's memory route uses.
 - Active memory only: the plugin's MCP server (`.mcp.json`,
   `scripts/mcp-server.cjs`) and its skills are not offered to the agent.
   Like every other arm, the agent sees only what claude-mem injects on its

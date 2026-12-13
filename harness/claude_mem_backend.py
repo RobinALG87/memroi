@@ -59,13 +59,17 @@ What the adapter does, and why it is the product's own path:
 - **Memory LLM.** ``CLAUDE_MEM_PROVIDER=openai-compatible`` pointed at
   this family's memroi metering route (the run's model and endpoint,
   the run's ``memory_reasoning_effort``). The product's own request
-  shape is kept (temperature 0.3, max_tokens 4096, its prompts). It asks
+  shape is kept (temperature 0.3, its prompts); its reply cap is the observer
+  output cap of this harness, max_tokens 16384 (product default 4096). It asks
   for streaming first; the metering proxy answers that with HTTP 400
   ("use stream=false") and the product's own fallback resends the same
   request without streaming for the rest of the worker's life.
 
 Deviations, all forced by the benchmark (also listed in the manifest):
 
+- observer output cap 16384 (``llm.max_output_tokens``) instead of the product
+  default 4096: a reply cut at the cap loses its unfinished tail, and the owner
+  chose the ceiling that LedgerMind's memory route uses.
 - active memory only: the plugin's MCP server (``plugin/.mcp.json``,
   ``scripts/mcp-server.cjs``) is not offered to the probe agent. Like
   every other arm, the agent sees only what claude-mem injects itself.
@@ -203,7 +207,9 @@ _PACKAGE_KEYS = frozenset(
     {"name", "version", "license", "tarball_sha256", "root", "file_sha256"}
 )
 _RUNTIME_KEYS = frozenset({"node", "uvx", "cache_dir"})
-_LLM_KEYS = frozenset({"model", "base_url", "api_key_env", "api_key_token_file"})
+_LLM_KEYS = frozenset(
+    {"model", "base_url", "max_output_tokens", "api_key_env", "api_key_token_file"}
+)
 _LIMIT_KEYS = frozenset(
     {
         "max_hook_events_per_family",
@@ -303,6 +309,7 @@ class ResolvedClaudeMemConfig:
     llm_base_url: str
     llm_api_key_env: str | None
     llm_api_key_token_file: str | None
+    llm_max_output_tokens: int
     settings: dict[str, str]
     max_hook_events_per_family: int
     max_hook_events_per_run: int
@@ -339,6 +346,7 @@ class ResolvedClaudeMemConfig:
             "llm": {
                 "model": self.llm_model,
                 "base_url": self.llm_base_url,
+                "max_output_tokens": self.llm_max_output_tokens,
                 "api_key_env": self.llm_api_key_env,
                 "api_key_token_file": self.llm_api_key_token_file,
             },
@@ -429,6 +437,14 @@ def validate_claude_mem_config(
     )
     if not key_env and not key_file:
         raise _fail("llm needs api_key_env or api_key_token_file")
+    max_output_tokens = _positive_int(
+        llm.get("max_output_tokens"), "llm.max_output_tokens"
+    )
+    if not 256 <= max_output_tokens <= 1_000_000:
+        raise _fail(
+            "llm.max_output_tokens must be from 256 to 1000000 "
+            "(the observer cap range of claude-mem)"
+        )
 
     settings_raw = expanded.get("settings", {})
     if not isinstance(settings_raw, Mapping):
@@ -453,6 +469,7 @@ def validate_claude_mem_config(
         llm_base_url=base_url.rstrip("/"),
         llm_api_key_env=key_env,
         llm_api_key_token_file=(str(Path(key_file).expanduser()) if key_file else None),
+        llm_max_output_tokens=max_output_tokens,
         settings=settings,
         max_hook_events_per_family=_positive_int(
             limits["max_hook_events_per_family"], "limits.max_hook_events_per_family"
@@ -1097,6 +1114,10 @@ class ClaudeMemBackend:
                 # Product default "true": the pinned version must not change
                 # during a run.
                 "CLAUDE_MEM_AUTO_UPDATE": "false",
+                # Product default 4096; this run's cap from llm.max_output_tokens.
+                "CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS": str(
+                    self.config.llm_max_output_tokens
+                ),
             }
         )
         env.update(self.reasoning_env())

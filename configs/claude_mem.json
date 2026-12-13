@@ -20,6 +20,7 @@
   "llm": {
     "model": null,
     "base_url": null,
+    "max_output_tokens": 16384,
     "api_key_env": "MODEL_API_KEY",
     "api_key_token_file": null
   },
