@@ -93,10 +93,11 @@ Deviations, all forced by the benchmark (also listed in the manifest):
 - ``PostCompact`` and ``SubagentStart`` are not replayed. ``PostCompact``
   only sets claude-mem's ``codex-compaction-pending`` flag, which the next
   ``PostToolUse`` takes to re-inject the context; ``SubagentStart`` builds
-  the context and clears that flag on Codex. Neither writes observations or
-  summaries. The corpus does contain one recorded context compaction and
-  one subagent launch; both are replayed as their recorded messages and
-  tool calls.
+  the context and clears that flag on Codex, except for a forked transcript,
+  where the vendor returns before either step and the flag stays set. Neither
+  writes observations or summaries. The corpus does contain one recorded
+  context compaction and one subagent launch; both are replayed as their
+  recorded messages and tool calls.
 
 Nothing here talks to a cloud service: the worker is local, and its only
 egress is the memroi metering route. Secrets are resolved in memory and

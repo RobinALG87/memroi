@@ -114,10 +114,12 @@ session whose queued inputs no generator or timer will process. The worker
 starts that generator again on the session's next input (the enqueue calls
 `ensureGeneratorRunning`), unless a start guard holds it back, such as the
 overflow cooldown. So the two places that read the list act differently. At the
-pacing gate a non-empty list ends the wait at once and counts in
-`stall_releases`; the replay goes on, and the next input restarts the generator.
-At the stage barrier no input follows the last hook, so a non-empty list fails
-the family at once, and the error names the sessions. The metric
+pacing gate a non-empty list ends the wait at once; the replay goes on, and the
+next input restarts the generator. Each such release adds one to
+`stall_releases`, so the counter grows on every pacing round while a session
+stays stalled: it counts releases, not sessions. At the stage barrier no input
+follows the last hook, so a non-empty list fails the family at once, and the
+error names the sessions. The metric
 `abandoned_stall_sessions` is the longest list seen over all polls. An
 unreadable status or database, a missing database, or a field in another shape
 is an error, not a zero, so no check is skipped.
