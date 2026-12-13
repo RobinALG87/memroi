@@ -314,6 +314,29 @@ so its memory cost is understated and it is not compared with
 cached prefixes across keys. `tools/audit_bundle.py` prints the same
 finding as a `warn:` line without failing the score audit.
 
+Comparative pricing does not use that factual bill. The provider cache
+is content-addressed within one account, so a per-run `prompt_cache_key`
+(declared at run level in the manifest `gateway_prompt_cache_key` block,
+recorded per ledger row) does not isolate runs from it — a key can be
+present in every request while a first extraction call still comes back
+almost entirely cached. `summarize_run` (summary v4) therefore re-prices
+each arm automatically and cache-independently at summary time: the agent
+leg by `simulate_agent_bundle` over the bundle's recorded calls (empty
+cache per run × arm × leg × model scope), the memory leg by
+`simulate_memory_chains` over the metering-proxy hash chains, into
+`total_simulated_usd` (`memory_cache_cost` carries `simulated_usd`,
+`no_cache_usd`, `actual_usd`, `complete`, `reason`; `total_simulated_reason`
+says why it is unavailable). The booked provider cost (`cost_usd`,
+`memory_cost_usd`) and cache-hit statistics (`memory_cache`,
+`memory_cache_warm`) are disclosed in the same rows. A warm cache, or
+`cost_complete: false` from the provider's own metering (for example a
+missing `metering_complete`), does not by itself block comparison on a
+complete simulated price — but the table's `comparable` flag still
+requires `cost_complete`, no broken probes and no warm cache, and the
+runner's budget guard still settles on the factual provider bill. See
+`docs/EVALUATION_INTEGRITY.md`, "Automatic cache-independent comparative
+pricing".
+
 A probe whose trace ended on `memory_error` or `provider_error` is
 broken, not a memory failure: the runner replaced its trace with an empty
 one because the memory or the provider failed. A probe that the benchmark's

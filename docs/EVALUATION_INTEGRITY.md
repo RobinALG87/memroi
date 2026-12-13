@@ -141,9 +141,15 @@ the broken probes apart: `probes_broken`, the count by reason, and
   `comparable: false` and is marked `b` in the summary table. Its accuracy
   and cost describe a run that partly failed for reasons outside the
   memory. A comparison with `raw_history` is not comparable when either
-  side has a broken probe, just as it is not when either side's cost is not
-  fully priced or its memory calls hit a warm provider cache. The table's
-  `*` marks such comparisons, and its legend names the causes. Rerun the
+  side has a broken probe, just as it is not — in the table's `comparable`
+  flag — when either side's cost is not fully priced (`cost_complete:
+  false`) or its memory calls hit a warm provider cache
+  (`memory_cache_warm`). The table's `*` marks such comparisons, and its
+  legend names the causes. That flag is a statement about the factual
+  provider bill and the run's integrity, not about the simulated price: a
+  warm cache does not by itself make the simulated price incomparable when
+  the simulated block is complete (see "Automatic cache-independent
+  comparative pricing" below). Rerun the
   families that contain the broken probes; the arm is comparable again once
   none are left.
 - **Why the denominators do not change.** Broken probes stay in
@@ -226,3 +232,59 @@ says so. Proxy ledgers are outside v1 scope: they live outside the arm
 bundle, and the shared `provider_proxy` ledger is not attributable to one
 arm. A digest is not a signature; it anchors the files to a public,
 append-only record anyone can re-check.
+
+### Automatic cache-independent comparative pricing
+
+The provider cache is content-addressed inside one account, so a
+per-run `prompt_cache_key` does not isolate runs from it. The key is
+present in the requests — and declared at run level in the manifest
+`gateway_prompt_cache_key` block, with the key recorded per ledger
+row — yet a live first extraction call still came back 9716/9765
+prompt tokens cached under a fresh key. Whether a run's recorded
+provider bill was discounted by an earlier run's warm cache is
+therefore not something keying can assume away, and the provider's
+bill cannot be the comparative price.
+
+The comparative price is instead calculated automatically and
+cache-independently when the summary is built (`summarize_run` in
+`harness/run_summary.py`, summary v4, `SUMMARY_VERSION = 4`) — not
+afterwards by hand and not from the provider's bill. The agent leg is
+re-priced by `simulate_agent_bundle` over the bundle's recorded calls
+as if the cache started empty for each run × arm × leg × model scope,
+and the memory leg by `simulate_memory_chains` over the metering-proxy
+ledger hash chains. Each arm row carries the result as
+`total_simulated_usd` (with `total_simulated_reason` when it is
+unavailable), built from the `agent_cache_cost` block and the
+`memory_cache_cost` block (`simulated_usd`, `no_cache_usd`,
+`actual_usd`, `complete`, `reason`); the judge's cost enters none of
+these sums. The factual provider price and the cache-hit evidence are
+disclosed automatically in the same rows, next to the simulation:
+`cost_usd` and `memory_cost_usd` (the booked / actual figures), and
+`memory_cache` (`cached_share`, `prompt_tokens`, `cached_tokens`,
+`uncached_tokens_per_call`, `warm`) with `memory_cache_warm`.
+
+Two completeness lines must not be conflated:
+
+- **Price comparability follows the simulation.** When the simulated
+  block is complete on both sides — the agent simulation available and
+  `memory_cache_cost.complete` true — `total_simulated_usd` is present
+  and arms are comparable on that price (and on
+  `vs_raw_history.simulated_cost_ratio`), warm cache notwithstanding.
+- **`cost_complete` is a separate factual line about the provider's
+  metering.** It can be `false` — for example when `metering_complete`
+  is absent, which marks the memory-cost status `*_incomplete` — while
+  the simulated block is complete. The runner's budget guard still
+  settles on the factual provider bill, judge included, independently
+  of the simulation.
+
+The summary table's `comparable` flag is a third, distinct statement,
+and it has not changed with this pricing rule: in the current code
+`arm_row.comparable` still requires `cost_complete`, no broken probes
+and not `memory_cache_warm`, and `vs_raw_history.comparable` requires
+both sides. The table's `*` (and the `w` marker) therefore still mark
+a warm-cache or incompletely metered comparison as not comparable in
+that flag, even when a complete simulated price is available to
+compare on; the `*` legend names the causes. Warm cache alone does not
+make the simulated price incomparable — but the table's `comparable`
+flag still requires a cold cache, and the factual `cost_usd` of a warm
+arm remains understated.

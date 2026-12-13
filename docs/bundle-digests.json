@@ -139,36 +139,72 @@
       "arm": "no_memory",
       "protocol_version": 8,
       "files": {
-        "manifest.json": "7f86a4a42d396368516d2002abd0a5090b471908f567eb662e9e5e072fd2cf93",
-        "metrics.json": "7179f1c77bbd2c10f15b4b2e301d7a15ce82f3b8245a8f7c2a5269b31bb12270",
-        "probes.jsonl": "413db0c329c49d11f8ebc4e16d4507548082ce74876d399c56cac1d6bf4dcdf8",
-        "calls.jsonl": "9f219d62f9dc439a08c617ac09f382101c654afcc3861ac01c112fbc9b773c42"
+        "manifest.json": "1d8dda08e6080b097f83e1b707688db5c1898d8734ed479dd56862b2c40d1018",
+        "metrics.json": "5e93b5bf6dba01a3b00716fef7445b5bdd9f1c1e5c6b789f62b4088f34eec1da",
+        "probes.jsonl": "fa3b12c5cf38315aff7f07da04914ce28054abc3537f1c2fc867948b85eacf57",
+        "calls.jsonl": "db7b6cc368a9d77adeaa4e3733c35a41cc062e95f896331d6a4fc40b151c2bfe"
       },
-      "digest": "294b7d74548a376e45ef1e8b263202be594586490d13f4b1f4d6e0474254c43c"
+      "digest": "7f07d0e47af2c9f67a3d3c2fa8a135f1786bee3a49d1be5530f4c6aa995ae222"
     },
     {
       "bundle": "session-actions-all-baselines-cycle2-v8/all-live-baselines/raw_history",
       "arm": "raw_history",
       "protocol_version": 8,
       "files": {
-        "manifest.json": "7f86a4a42d396368516d2002abd0a5090b471908f567eb662e9e5e072fd2cf93",
-        "metrics.json": "fdbf834e4cfd9099f892c12e8422471a55c2d8314289ecf680b8250744a5c065",
-        "probes.jsonl": "38099718a9a0e789a94b2b3b1d5f07d85b68ce44789c28421e6afca03dc19b6b",
-        "calls.jsonl": "35db20fc62627c313c6eca2f75dc63a04ee85278d5e80ad7bfddd33cfbb42e82"
+        "manifest.json": "1d8dda08e6080b097f83e1b707688db5c1898d8734ed479dd56862b2c40d1018",
+        "metrics.json": "5ecf98350484d1c26c4258519ab1c1e2660ca307075e04fa5234d4567673a366",
+        "probes.jsonl": "05c516f637394f3aa6ea3b235b6b68a3fadd88501faefb168694059e94e7235e",
+        "calls.jsonl": "b778f82d7e4ea3b2f65fc1b611139bac230bd177074e973d656e03ec28983cb8"
       },
-      "digest": "20b4630b8371e22cba8c1d2e35ca2e51edd775d675a5ad1142a133d9df1efde5"
+      "digest": "454fbcc736e5f8cac27c29c91671266ffe01e66517b1d3f1ca1563b73cecb203"
     },
     {
       "bundle": "session-actions-all-baselines-cycle2-v8/all-live-baselines/sqlite_fts5",
       "arm": "sqlite_fts5",
       "protocol_version": 8,
       "files": {
-        "manifest.json": "1c42362549aa142cd2869d61739d175f5c6490722651ef82b398cd937acee88a",
-        "metrics.json": "73155e2a636eb188c28e89f9ea2c25760e10cd70c55f4ee6d0302f66591d5c50",
-        "probes.jsonl": "5c631ffd67e8f3804331ab362798e0c94001bfd3a303f35a17e761ae41193e19",
-        "calls.jsonl": "7dc8e37bbc4928c0af9bb1279b60f663a460cf1898fb5bafc57da81717e61989"
+        "manifest.json": "84a46740cf636e8e3d24a8a3af089a45026a907d6cc32685f6f5c80302791ab3",
+        "metrics.json": "5d1e51fe037517568fe91bc544d8dbf6eda6ab69ee7b2e500cf2dbcbf17efef5",
+        "probes.jsonl": "14f1ec6181f99a43c5ebbb64caeb1bb8589b7e7252f07220cec50003fd42b767",
+        "calls.jsonl": "1b8ba21b0d5cbb0bb5c80f69debafc368f1dfc78d5994fda61516d26688f44ab"
       },
-      "digest": "98bb782b117237ba405c096f497a900798824cf8dd6c4216f8dcea5947529765"
+      "digest": "fb8c79fab5457f29bf4bb173faf3d2c040f293718c6264b8896a73f376b97a0f"
+    },
+    {
+      "bundle": "session-actions-all-mem0-cycle2-v8/all-live-mem0/mem0_oss",
+      "arm": "mem0_oss",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "149d24319d446ef74a324608de87744cfcd7b09a47f3c11f9fc3cc74a440d927",
+        "metrics.json": "c634521ff1f1a11c5ba6185589d65a4068b1d94cb48d4df4fc0947ac2f8388f5",
+        "probes.jsonl": "95f60c57ba715233c4aec28c056a5442291d05f1e096b9fd1113bf30e51503c0",
+        "calls.jsonl": "aa6ea6b24ed49a9f3e8d833970549e8f9eb81faaddc8ac55be9a163c9e176cb8"
+      },
+      "digest": "39b641a6e55064822bfb1511020f585cf2d21be432ce896d8ab96be32dc6e31c"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-cycle2-v8/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "bf2adc9e25eda527050be61450557a5ba18873f5335d81138f2b0321a1f1a44f",
+        "metrics.json": "0771c783abc4dba8959a5f07fb14d89c30010c72a38327011f1017952d929906",
+        "probes.jsonl": "1b7a0f55ec089739891cba051d09ddf8b57e96bc853189f015280ef3ef2f33d9",
+        "calls.jsonl": "c024971ba5a75b8b1acd8a4ee6de0a01f2db0ebed29e1af8659dd524b8740053"
+      },
+      "digest": "b1aee74b435e2aee55c4cb03a7eb06430c11dde6f7594f01a675f646894398e9"
+    },
+    {
+      "bundle": "session-actions-all-reme-cycle2-v8/all-live-reme/reme",
+      "arm": "reme",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "bcfec55719478a546e64c711b89476f9645779003ada6a0641537cc9a181bed5",
+        "metrics.json": "a4e4675e6123e0d2ca297f943cd6479fce958c1fa4922f40befdce05c548b7ad",
+        "probes.jsonl": "d67e5a28eb9598f7bbeddcebb9091d9985df39283a45a75a3222cc5688953cf1",
+        "calls.jsonl": "f472fab0dca8fe3aaff8986ab61cd47de28e5f01347942b84415cf0b6b775905"
+      },
+      "digest": "8dbcff383d638dec4d60f9d9055067639d547c639a33c49baab4759f9f5381fa"
     }
   ]
 }

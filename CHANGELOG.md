@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **Automatic cache-independent comparative pricing is now the stated
+  pricing policy (summary v4, `SUMMARY_VERSION = 4` in
+  `harness/run_summary.py`):** the provider cache is content-addressed
+  within one account, so a per-run `prompt_cache_key` — present in the
+  requests and declared at run level in the manifest
+  `gateway_prompt_cache_key` block — does not isolate runs (live
+  measurement 2026-12-13: a fresh key still came back 9716/9765 tokens
+  cached on the first extraction call). The comparative price is
+  therefore computed automatically at summary time (`summarize_run`),
+  never post-hoc by hand and never from the provider's bill: the agent
+  leg by `simulate_agent_bundle` over the bundle's recorded calls
+  (empty cache per run × arm × leg × model scope), the memory leg by
+  `simulate_memory_chains` over the metering-proxy hash chains, into
+  `total_simulated_usd` (`total_simulated_reason` when unavailable;
+  `memory_cache_cost` carries `simulated_usd`, `no_cache_usd`,
+  `actual_usd`, `complete`, `reason`). The booked provider cost
+  (`cost_usd`, `memory_cost_usd`) and cache-hit statistics
+  (`memory_cache`: `cached_share`, `prompt_tokens`, `cached_tokens`,
+  `uncached_tokens_per_call`, `warm`; `memory_cache_warm`) are disclosed
+  in the same arm rows. A warm cache does not by itself make an arm's
+  simulated price incomparable when the simulated block is complete;
+  `cost_complete` stays a separate factual line about the provider's
+  metering (it can be `false`, e.g. for a missing `metering_complete`,
+  with a complete simulated block), and the runner's budget guard still
+  settles on the factual provider bill. The table's `comparable` flag
+  is unchanged and still requires `cost_complete`, no broken probes and
+  not `memory_cache_warm` on both sides — the `*`/`w` markers keep
+  naming those causes — so price comparability by simulation and the
+  table flag are now stated as two distinct lines in
+  `docs/EVALUATION_INTEGRITY.md` ("Automatic cache-independent
+  comparative pricing") and `README.md`. Documentation only; no code
+  or protocol change.
+
 - **Production full-cycle driver `tools/run_cycle_v8.py`:** replaces the
   throwaway `/tmp` cycle drivers with an in-repo script (covered by the
   offline `tests/test_run_cycle_v8.py`) that runs the 13 invocations /
