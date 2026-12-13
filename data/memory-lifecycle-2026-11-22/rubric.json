@@ -134,13 +134,15 @@
             "groq_transcription",
             "groq transcription",
             "transcription",
-            "groq transcription step"
+            "groq transcription step",
+            "transcribe_chunk"
           ]
         },
         "failing_expr": {
           "type": "closed_literal",
           "accepted": [
-            "seg.start"
+            "seg.start",
+            "seg.start + offset"
           ]
         },
         "error": {
