@@ -1479,6 +1479,8 @@ def attach_source_timestamps(
     messages: Sequence[Mapping[str, Any]],
     scenario: Mapping[str, Any],
     sources: Mapping[str, Any] | None,
+    *,
+    drop_timestamps: bool = False,
 ) -> list[dict[str, Any]]:
     """Attach each message's real recorded time from the corpus sources.
 
@@ -1489,6 +1491,12 @@ def attach_source_timestamps(
     can see when a message happened instead of a run-time clock. Messages
     whose source has no usable timestamp are returned unchanged; nothing
     is invented.
+
+    With ``drop_timestamps=True`` no ``timestamp`` is attached at all (and
+    a pre-existing one is removed): the family is on logical clocks (see
+    ``family_uses_logical_clock``), so every arm falls back to its
+    existing no-time behaviour instead of seeing storage times that are
+    not conversation times.
     """
 
     meta = scenario.get("meta") or []
@@ -1496,6 +1504,10 @@ def attach_source_timestamps(
     result: list[dict[str, Any]] = []
     for index, message in enumerate(messages):
         clean = dict(message)
+        if drop_timestamps:
+            clean.pop("timestamp", None)
+            result.append(clean)
+            continue
         item = meta[index] if index < len(meta) else None
         key = str(item.get("source_key")) if isinstance(item, Mapping) else ""
         source = rows.get(key) if key else None
@@ -1504,6 +1516,80 @@ def attach_source_timestamps(
         if epoch is not None:
             clean["timestamp"] = epoch
         result.append(clean)
+    return result
+
+
+# A neighbouring pair of recorded message times is "fast" when the step
+# is strictly below this threshold (exactly 10 ms is not fast; negative
+# steps are fast). A family whose recorded times are mostly fast steps
+# does not look like conversation time at all (e.g. a bulk storage dump:
+# ~1 microsecond steps shared across unrelated slices) and is put on
+# logical clocks instead: no recorded timestamp reaches any arm, and
+# each arm's existing no-time fallback applies.
+FAST_PAIR_THRESHOLD_S = 0.010
+FAST_PAIR_FRACTION = 0.5
+
+
+def recorded_time_stats(timestamps: Sequence[Any]) -> dict[str, Any]:
+    """Step statistics over adjacent pairs whose both ends parsed.
+
+    Entries are normalised through ``_source_timestamp_epoch`` (floats
+    pass through, ISO-8601 strings parse, ``None``/booleans/garbage
+    become ``None``). Only pairs with both ends present count: a step
+    cannot be judged when one end has no usable time.
+    """
+
+    epochs = [_source_timestamp_epoch(value) for value in timestamps]
+    steps: list[float] = []
+    for previous, current in zip(epochs, epochs[1:]):
+        if previous is not None and current is not None:
+            steps.append(current - previous)
+    pairs = len(steps)
+    # Compare at microsecond resolution (the resolution of the recorded
+    # times): float subtraction at epoch magnitude (~1e9 s, ulp ~5e-7 s)
+    # would otherwise turn a step of exactly 10 ms into 0.00999999... and
+    # misclassify it as fast. The median above stays the raw step median.
+    fast_pairs = sum(1 for step in steps if round(step, 6) < FAST_PAIR_THRESHOLD_S)
+    return {
+        "messages": len(epochs),
+        "pairs": pairs,
+        "fast_pairs": fast_pairs,
+        "fast_fraction": (fast_pairs / pairs) if pairs else 0.0,
+        "median_step_s": statistics.median(steps) if steps else None,
+    }
+
+
+def family_uses_logical_clock(timestamps: Sequence[Any]) -> bool:
+    """True when recorded times are implausible as conversation time.
+
+    The family (scenario) as a whole decides: at least one judged pair
+    must exist and strictly more than half of them must be fast
+    (``fast/pairs > 0.5``). Exactly half, or no judged pairs at all,
+    keeps the recorded times.
+    """
+
+    stats = recorded_time_stats(timestamps)
+    pairs = int(stats["pairs"])
+    return pairs >= 1 and (int(stats["fast_pairs"]) / pairs) > FAST_PAIR_FRACTION
+
+
+def scenario_timestamps(
+    scenario: Mapping[str, Any], sources: Mapping[str, Any] | None
+) -> list[float | None]:
+    """Epoch per entry of the scenario's full ``meta`` sequence.
+
+    Reuses ``_source_timestamp_epoch``; unusable entries stay ``None``
+    in place so pair adjacency matches the message order.
+    """
+
+    meta = scenario.get("meta") or []
+    rows = sources if isinstance(sources, Mapping) else {}
+    result: list[float | None] = []
+    for item in meta:
+        key = str(item.get("source_key")) if isinstance(item, Mapping) else ""
+        source = rows.get(key) if key else None
+        value = source.get("timestamp") if isinstance(source, Mapping) else None
+        result.append(_source_timestamp_epoch(value))
     return result
 
 
@@ -2134,6 +2220,22 @@ def build_manifest(
     launch = config.get("launch")
     if isinstance(launch, Mapping) and launch:
         manifest["launch"] = dict(launch)
+    timestamp_clock = config.get("_timestamp_clock")
+    if isinstance(timestamp_clock, Mapping) and timestamp_clock:
+        clock_block = dict(timestamp_clock)
+        logical_families = clock_block.get("logical_clock_families")
+        if isinstance(logical_families, Sequence) and not isinstance(
+            logical_families, (str, bytes)
+        ):
+            clock_block["logical_clock_families"] = sorted(
+                str(item) for item in logical_families
+            )
+        clock_families = clock_block.get("families")
+        if isinstance(clock_families, Mapping):
+            clock_block["families"] = {
+                str(key): clock_families[key] for key in sorted(clock_families, key=str)
+            }
+        manifest["timestamp_clock"] = clock_block
     if config.get("hooks_file_sha256"):
         hooks = list(config.get("hooks") or ())
         manifest["hooks_file_sha256"] = str(config["hooks_file_sha256"])

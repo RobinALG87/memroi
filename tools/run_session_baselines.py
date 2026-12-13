@@ -54,7 +54,12 @@ from harness.session_action_baselines import (  # noqa: E402
     load_json,
     probe_messages,
     attach_source_timestamps,
+    FAST_PAIR_FRACTION,
+    FAST_PAIR_THRESHOLD_S,
+    family_uses_logical_clock,
+    recorded_time_stats,
     retrieval_query,
+    scenario_timestamps,
     run_action_probe,
     verify_action_bundle,
     write_bundle,
@@ -1289,8 +1294,8 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "own chats_str description: 'pass the recent chats to enable "
                 "context search'. Upstream reference: memodb-io/memobase, "
                 "src/mcp/src/main.py on main (checked 2026-12-12): "
-                "search_memories calls u.context(chats=[{\"role\": \"user\", "
-                "\"content\": query}], max_token_size=max_length) "
+                'search_memories calls u.context(chats=[{"role": "user", '
+                '"content": query}], max_token_size=max_length) '
                 "(https://github.com/memodb-io/memobase/blob/main/src/mcp/"
                 "src/main.py)",
             },
@@ -1298,8 +1303,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "insert": "never: the server is not idempotent, a repeated insert "
                 "stores its blob twice (the SDK does not retry either)",
                 "flush": "never",
-                "buffer_status": "never; a status that cannot be read fails the "
-                "family",
+                "buffer_status": "never; a status that cannot be read fails the family",
                 "context": "retried on transient infrastructure failures "
                 "(context_max_retries); a read that changes no data",
             },
@@ -1748,6 +1752,10 @@ def build_jobs(
         wanted_set = set(wanted)
     jobs: list[dict[str, Any]] = []
     derived = False
+    # Per-scenario logical-clock decision, computed once from the full
+    # meta sequence (never per-probe prefixes, so probes of one family
+    # cannot disagree and prefix continuity is preserved).
+    clock_cache: dict[str, tuple[bool, dict[str, Any]]] = {}
     for entry in iter_corpus_probes(corpus):
         if wanted_set is not None and entry["scenario_id"] not in wanted_set:
             continue
@@ -1780,14 +1788,29 @@ def build_jobs(
         derived = derived or is_derived
         # Real recorded times ride along with each message so memory
         # plugins, raw history and FTS5 all see when things happened
-        # (not the wall clock of the benchmark run).
+        # (not the wall clock of the benchmark run) -- unless the
+        # family's recorded times are implausible as conversation time
+        # (mostly sub-10ms steps), in which case no arm sees them and
+        # each arm's existing no-time (logical clock) fallback applies.
+        if scenario_id not in clock_cache:
+            full_timestamps = scenario_timestamps(scenario, corpus.get("sources"))
+            clock_cache[scenario_id] = (
+                family_uses_logical_clock(full_timestamps),
+                recorded_time_stats(full_timestamps),
+            )
+        logical_clock, clock_stats = clock_cache[scenario_id]
         messages = attach_source_timestamps(
-            probe_messages(scenario, probe_id), scenario, corpus.get("sources")
+            probe_messages(scenario, probe_id),
+            scenario,
+            corpus.get("sources"),
+            drop_timestamps=logical_clock,
         )
         jobs.append(
             {
                 "probe_id": probe_id,
                 "scenario_id": scenario_id,
+                "timestamp_clock": "logical" if logical_clock else "recorded",
+                "timestamp_clock_stats": dict(clock_stats),
                 "stage_id": entry["stage_id"],
                 "group": entry["group"],
                 "is_derived": is_derived,
@@ -3416,9 +3439,7 @@ _ROUTE_FAILURE_KEYS = {
 }
 
 
-def _route_failure_counts(
-    proxy: Any, baseline0: Any
-) -> dict[str, int] | None:
+def _route_failure_counts(proxy: Any, baseline0: Any) -> dict[str, int] | None:
     """Arm-wide route deltas the per-family settles do not book.
 
     The telescoping settles book calls, tokens and cost only, so a
@@ -4305,9 +4326,7 @@ def _aggregate_supermemory_stats(
         ),
         "documents_done": total("documents_done"),
         "documents_failed": total("documents_failed"),
-        "documents_unfinished_at_deadline": total(
-            "documents_unfinished_at_deadline"
-        ),
+        "documents_unfinished_at_deadline": total("documents_unfinished_at_deadline"),
         "ready_after_last_stop_max_s": max(
             (
                 float(row["ready_after_last_stop_s"])
@@ -4421,9 +4440,7 @@ def _aggregate_memory_stats(
         )
         aggregated["extraction_cached_tokens"] = total("extraction_cached_tokens")
         aggregated["extraction_cost_usd"] = total_cost("extraction_cost_usd")
-        aggregated["extraction_length_truncated"] = total(
-            "extraction_length_truncated"
-        )
+        aggregated["extraction_length_truncated"] = total("extraction_length_truncated")
         aggregated["status"] = "metered_generation_gate"
     return aggregated
 
@@ -10217,6 +10234,32 @@ def _run_supermemory_family_parallel(
 def run(config: Mapping[str, Any]) -> dict[str, Any]:
     jobs, hashes, derived = build_jobs(config)
     config = dict(config)
+    # Declare the per-family clock decision in every bundle manifest of
+    # this run (statistics over the families actually run). Aggregation
+    # happens before dispatch so both manifest assembly paths see it.
+    clock_families: dict[str, dict[str, Any]] = {}
+    for job in jobs:
+        scenario_id = str(job["scenario_id"])
+        if scenario_id in clock_families:
+            continue
+        stats = job.get("timestamp_clock_stats")
+        entry = dict(stats) if isinstance(stats, Mapping) else {}
+        entry["clock"] = str(job.get("timestamp_clock") or "recorded")
+        clock_families[scenario_id] = entry
+    config["_timestamp_clock"] = {
+        "rule": "family_uses_logical_clock",
+        "fast_pair_threshold_s": FAST_PAIR_THRESHOLD_S,
+        "fast_pair_fraction_gt": FAST_PAIR_FRACTION,
+        "logical_clock_families": sorted(
+            scenario_id
+            for scenario_id, entry in clock_families.items()
+            if entry.get("clock") == "logical"
+        ),
+        "families": {
+            scenario_id: clock_families[scenario_id]
+            for scenario_id in sorted(clock_families)
+        },
+    }
     # One prompt-cache run id per runner launch (``run`` is the launch
     # unit: ``main`` -> ``run_repeated`` -> one ``run`` per repeat, so
     # repeats stay cold-start independent). Threaded through the config
