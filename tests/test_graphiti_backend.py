@@ -158,7 +158,9 @@ class LoopBackedClient(FakeClient):
 
     ``kind``: "timestamp" (WARNING on edge_operations), "valid_at" (WARNING on
     edge_operations), "empty_endpoint" (WARNING on edge_operations: one edge
-    dropped) or "debug_date" (DEBUG on temporal_edge_utils).
+    dropped), "empty_fact" (one edge dropped for an empty fact, counted by the
+    counter itself, as the LLM wrapper does) or "debug_date" (DEBUG on
+    temporal_edge_utils).
     """
 
     def __init__(self, warnings_per_episode: int, *, kind: str = "timestamp") -> None:
@@ -179,6 +181,8 @@ class LoopBackedClient(FakeClient):
                 edge_logger.warning(gb.EDGE_VALID_AT_WARNING)
             elif self.kind == "empty_endpoint":
                 edge_logger.warning(gb.EDGE_EMPTY_ENDPOINT_WARNING)
+            elif self.kind == "empty_fact":
+                gb._count_edge_warning_stat("edges_dropped_empty_fact")
             else:
                 date_logger.debug("Error parsing valid_at: %s", f"{name}-{index}")
 
@@ -585,6 +589,7 @@ def _temporal_logger_as_shipped():
         ("valid_at", "edge_date_parse_failures"),
         ("debug_date", "edge_date_parse_failures"),
         ("empty_endpoint", "edges_dropped"),
+        ("empty_fact", "edges_dropped_empty_fact"),
     ],
 )
 def test_edge_warnings_are_counted_on_their_own_family(kind, stat) -> None:
@@ -623,6 +628,7 @@ def test_edge_warnings_are_counted_on_their_own_family(kind, stat) -> None:
             "edge_timestamp_failures",
             "edge_date_parse_failures",
             "edges_dropped",
+            "edges_dropped_empty_fact",
         } - {stat}
         assert backends["E1"].stats()["episodes"] == 2
         assert backends["E1"].stats()[stat] == 2 * 3
@@ -787,6 +793,7 @@ def test_live_client_hands_graphiti_the_llm_client_with_the_empty_fact_counter(
     graphiti_core = pytest.importorskip("graphiti_core")
     from graphiti_core.driver import falkordb_driver
     from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+    from graphiti_core.graphiti_types import GraphitiClients
     from graphiti_core.prompts.extract_edges import ExtractedEdges
 
     seen: dict[str, Any] = {}
@@ -794,6 +801,8 @@ def test_live_client_hands_graphiti_the_llm_client_with_the_empty_fact_counter(
     class FakeGraphiti:
         def __init__(self, **kwargs: Any) -> None:
             seen.update(kwargs)
+            # No prompt routing: the clients bundle has neither field set.
+            self.clients = GraphitiClients.model_construct()
 
         async def build_indices_and_constraints(self) -> None:
             return None
@@ -822,6 +831,32 @@ def test_live_client_hands_graphiti_the_llm_client_with_the_empty_fact_counter(
         assert after == before + 1
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("routing", ["prompt_library", "llm_runtime"])
+def test_live_client_refuses_graphiti_prompt_routing(monkeypatch, routing) -> None:
+    if not _pinned_checkout_requested():
+        pytest.skip("no pinned graphiti mcp-v1.1.5 checkout: set GRAPHITI_MCP_ROOT")
+    graphiti_core = pytest.importorskip("graphiti_core")
+    from graphiti_core.driver import falkordb_driver
+    from graphiti_core.graphiti_types import GraphitiClients
+
+    class RoutedGraphiti:
+        def __init__(self, **kwargs: Any) -> None:
+            # Graphiti keeps what the caller passed, and its clients bundle then
+            # routes prompts through it (graphiti_types.uses_prompt_routing).
+            self.clients = GraphitiClients.model_construct(**{routing: object()})
+
+    monkeypatch.setattr(graphiti_core, "Graphiti", RoutedGraphiti)
+    monkeypatch.setattr(falkordb_driver, "FalkorDriver", lambda **kwargs: object())
+    with pytest.raises(SessionActionError, match="prompt_library or llm_runtime"):
+        gb.LiveGraphitiClient(
+            _resolved(),
+            group_id="g",
+            llm_base_url="http://unused.invalid/v1",
+            embedding_base_url="http://unused.invalid/v1",
+            api_key="test-key",
+        )
 
 
 # Each counted message, as the installed graphiti-core logs it: (module, level,
@@ -1525,6 +1560,119 @@ def test_two_parallel_families_attribute_loop_warnings_to_their_own_rows(
             assert sum(row["embedding_calls"] for row in family_rows) == (
                 meters[scenario].snapshot()["embedding_calls"]
             )
+    finally:
+        for client in clients.values():
+            client.close()
+
+
+class _ExtractingClient(LoopBackedClient):
+    """Runs graphiti-core's extract_edges on its loop, with the counter installed.
+
+    Every add_episode drops ``empty_facts`` edges for an empty fact inside the
+    vendor's own loop. The first add_episode of each family waits at
+    ``rendezvous``, so both families are inside add_episode at the same time.
+    """
+
+    def __init__(self, empty_facts: int, *, rendezvous) -> None:
+        super().__init__(0, kind="timestamp")
+        self.rendezvous = rendezvous
+        self.thread_id: int | None = None
+        answer = {"edges": [_edge_answer("Alice", "Bob", "")] * empty_facts}
+        self.llm = _AnswerLLM(answer)
+        gb.install_empty_fact_counter(self.llm)
+
+    async def _extract(self) -> None:
+        from graphiti_core.nodes import EntityNode, EpisodeType, EpisodicNode
+        from graphiti_core.utils.maintenance import edge_operations
+
+        now = datetime.now(timezone.utc)
+        episode = EpisodicNode(
+            name="episode",
+            group_id="g",
+            source=EpisodeType.message,
+            source_description="test",
+            content="user: Alice knows Bob",
+            valid_at=now,
+            created_at=now,
+        )
+        nodes = [
+            EntityNode(name=name, group_id="g", labels=[], created_at=now)
+            for name in ("Alice", "Bob")
+        ]
+        await edge_operations.extract_edges(
+            SimpleNamespace(llm_client=self.llm), episode, nodes, [], {}, group_id="g"
+        )
+
+    def add_episode(self, **kwargs: Any) -> dict[str, int]:
+        self.episodes.append(kwargs)
+        if self.thread_id is None:
+            self.thread_id = threading.get_ident()
+            self.rendezvous.wait()
+        self.loop.run(self._extract(), 30.0)
+        if self.meter is not None:
+            self.meter.charge(llm=True)
+        return {"nodes": 2, "edges": 0}
+
+
+def test_two_families_count_their_own_empty_fact_drops(tmp_path, monkeypatch) -> None:
+    # Two families on two workers, each running the real extract_edges with the
+    # real counter. Each drop must land in the stage rows of the family that
+    # caused it, and nothing may be unattributed.
+    pytest.importorskip("graphiti_core")
+    _add_second_family(monkeypatch)
+    empty_facts = {SECOND_FAMILY: 1}
+    rendezvous = threading.Barrier(2, timeout=30)
+    clients: dict[str, _ExtractingClient] = {}
+
+    config = _offline_graphiti_config(tmp_path, {})
+    config["workers"] = 2
+    meter_inner = config["_graphiti_meter_factory"]
+    meters: dict[str, Any] = {}
+
+    def meter_factory(scenario_id: str):
+        meters[scenario_id] = meter_inner(scenario_id)
+        return meters[scenario_id]
+
+    def client_factory(resolved, *, group_id: str, scenario_id: str):
+        client = _ExtractingClient(
+            empty_facts.get(scenario_id, 3), rendezvous=rendezvous
+        )
+        client.meter = meters.get(scenario_id)
+        clients[scenario_id] = client
+        return client
+
+    config["_graphiti_meter_factory"] = meter_factory
+    config["_graphiti_client_factory"] = client_factory
+    rows: dict[str, list[dict]] = {}
+    real_delta = gb.GraphitiBackend.stats_delta
+
+    def recording(self, before):
+        row = real_delta(self, before)
+        rows.setdefault(self.scenario_id, []).append(row)
+        return row
+
+    monkeypatch.setattr(gb.GraphitiBackend, "stats_delta", recording)
+    try:
+        runner.run(config)
+        metrics = json.loads(
+            (tmp_path / config["name"] / "graphiti" / "metrics.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        extraction = metrics["memory_extraction"]
+        assert set(rows) == set(clients) and len(rows) == 2
+        assert len({client.thread_id for client in clients.values()}) == 2
+        assert extraction["family_errors"] == []
+        assert extraction["edges_dropped_empty_fact_unattributed"] == 0
+        # The arm total is not asserted: _add_second_family gives both families
+        # the same job indices, and the arm aggregate is keyed by job index.
+        for scenario, family_rows in rows.items():
+            episodes = len(clients[scenario].episodes)
+            assert episodes > 0
+            assert sum(row["episodes"] for row in family_rows) == episodes
+            expected = empty_facts.get(scenario, 3) * episodes
+            got = sum(row["edges_dropped_empty_fact"] for row in family_rows)
+            assert got == expected
     finally:
         for client in clients.values():
             client.close()

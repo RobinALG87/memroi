@@ -166,8 +166,10 @@ silently.
   because `strict_edge_types` stays False (the `add_episode` default; the
   harness does not pass it).
 - **Not a loss, not counted.** An exact duplicate edge is skipped by the
-  dedupe (`find_exact_duplicate_edge`, `edge_operations.py`, line 505): an
-  identical edge is already kept. A WARNING that the LLM returned invalid
+  dedupe (`find_exact_duplicate_edge`, `edge_operations.py`: called at line
+  505, defined at lines 666-694): an edge with the same normalized fact
+  between the same two nodes, or between them reversed with the same name,
+  is already kept. A WARNING that the LLM returned invalid
   `duplicate_facts` or `contradicted_facts` indices (lines 996 and 1013)
   keeps the edge. The 'Materialized ... dangling edge endpoint node(s)'
   WARNING (line 396) keeps the edge too.

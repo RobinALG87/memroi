@@ -866,6 +866,7 @@ class LiveGraphitiClient:
 
         from graphiti_core import Graphiti
         from graphiti_core.driver.falkordb_driver import FalkorDriver
+        from graphiti_core.graphiti_types import uses_prompt_routing
 
         password = None
         if resolved.db_password_env:
@@ -887,6 +888,16 @@ class LiveGraphitiClient:
             cross_encoder=cross_encoder,
             max_coroutines=resolved.semaphore_limit,
         )
+        # With llm_runtime, prompts go to the runtime's own transport client, which
+        # the empty-fact counter does not wrap, so such a run would count less with
+        # no error. The counter is tested only on the legacy route: refuse routing.
+        if uses_prompt_routing(self._graphiti.clients):
+            self._loop.stop()
+            raise SessionActionError(
+                "graphiti: Graphiti routes prompts through prompt_library or "
+                "llm_runtime; the empty-fact counter is tested only on the legacy "
+                "route, so its drops could go uncounted"
+            )
         self._loop.run(
             self._graphiti.build_indices_and_constraints(), resolved.startup_timeout_s
         )
