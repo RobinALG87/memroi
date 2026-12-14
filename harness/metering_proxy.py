@@ -368,6 +368,7 @@ class MeteringProxy:
         additional_client_api_keys: Iterable[str] | None = None,
         embedded: bool = False,
         normalize_embedding_encoding_format: bool = False,
+        embedding_dimensions: int | None = None,
         normalize_tool_choice: bool = False,
         max_tokens_floor: int | None = None,
         reasoning_effort: str | None = None,
@@ -440,6 +441,18 @@ class MeteringProxy:
         # upstream); the other routes do not rewrite these fields.
         self._normalize_embedding_encoding_format = bool(
             normalize_embedding_encoding_format
+        )
+        if embedding_dimensions is not None and (
+            isinstance(embedding_dimensions, bool)
+            or not isinstance(embedding_dimensions, int)
+            or embedding_dimensions < 1
+        ):
+            raise ValueError(
+                "metering proxy: embedding_dimensions must be a positive int, "
+                f"got {embedding_dimensions!r}"
+            )
+        self._embedding_dimensions = (
+            None if embedding_dimensions is None else int(embedding_dimensions)
         )
         # Opt-in tool_choice normalization ("required"/"none"/named
         # dict -> "auto") on the LLM leg only. Enabled by the hindsight
@@ -971,6 +984,16 @@ class MeteringProxy:
                 request_body, ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
             encoding_format_rewritten = True
+
+        if (
+            self._embedding_dimensions is not None
+            and kind == "embedding"
+            and request_body.get("dimensions") is None
+        ):
+            request_body = {**request_body, "dimensions": self._embedding_dimensions}
+            raw = json.dumps(
+                request_body, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
 
         # Measured compatibility gap (hindsight reflect smoke,
         # 2026-12-11): the Hindsight server's reflect agent sends its

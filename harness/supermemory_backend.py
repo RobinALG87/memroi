@@ -44,36 +44,43 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
   server accepts it, so the next Stop resends what was not accepted. The
   rollout rows carry the corpus' real recorded times; the plugin's own
   ``metadata.timestamp`` is its wall clock (product behaviour, kept).
-- consolidation: Supermemory 0.0.9 exposes no completion signal for its
-  memory agent: the v5 document GET has no ``dreamingStatus``, and
-  ``status=done`` is set before the memory agent runs. Readiness cannot be
-  observed, so each stage is probed a fixed window after its last Stop: the
-  window ends at ``stage_deadline_s`` (1800 s) after the stage's last Stop,
-  or at ``barrier_timeout_s`` after the barrier starts, whichever comes
-  first. The window is held in full whatever the status says. Every poll
-  (``poll_interval_s``) first checks that the server process is alive: a dead
-  process fails the family at once. Then it reads
-  ``GET .../document/{id}?include=memories``. A read that fails with the
-  process alive (timeout, connection error, 5xx, unreadable body or no
-  ``system.status``) is counted in ``status_poll_failures`` and the next poll
-  reads again; inside the window such failures never fail the family. A 404
-  after a saved Stop, a refused key (401/403) and any other answer outside 2xx
-  and 5xx (a 4xx, or a redirect the client did not follow) fail it at once. The
-  end-of-window read must answer: it is retried every poll for at
-  most 120 s (``FINAL_READ_GRACE_S``) after the window's end, and if no read
-  answers within that time with the process alive, the family fails. The last
+- consolidation: Supermemory 0.0.9 exposes ``dreamingStatus`` on its
+  v3 document GET (``GET /v3/documents/{id}?namespace={containerTag}``),
+  where ``status=done`` is set after text extraction/indexing and
+  ``dreamingStatus`` transitions from ``dreaming`` to ``done`` once the
+  deferred memory agent finishes. The barrier polls that endpoint up to
+  ``stage_deadline_s`` (1800 s) after the stage's last Stop or
+  ``barrier_timeout_s`` after the barrier starts, whichever comes first,
+  and exits early once ``status == "done"`` and ``dreamingStatus == "done"``
+  remain steady across ``max(settle_s, poll_interval_s)`` (or immediately on
+  ``status == "failed"``). When ``dreamingStatus`` is absent (legacy v5
+  shape), the full window is held. Every poll (``poll_interval_s``) first
+  checks that the server process is alive: a dead process fails the family
+  at once. A read that fails with the process alive (timeout, connection
+  error, 5xx, unreadable body or no ``status``) is counted in
+  ``status_poll_failures`` and the next poll reads again; inside the window
+  such failures never fail the family. A 404 after a saved Stop, a refused
+  key (401/403) and any other answer outside 2xx and 5xx (a 4xx, or a
+  redirect the client did not follow) fail it at once. The end-of-window
+  read must answer: it is retried every poll for at most 120 s
+  (``FINAL_READ_GRACE_S``) after the window's end, and if no read answers
+  within that time with the process alive, the family fails. The last
   attempt may wait one ``status_timeout_s`` (30 s by default) for its answer,
   so the barrier ends at the latest at the window's end + 120 s + one read
-  timeout. The first answered read at or after the window's end is the
+  timeout. The first answered read at completion or window's end is the
   stage's product result: ``done`` (``documents_done``), ``failed``
   (``documents_failed``), or any other status (``documents_unfinished``). The
   probe reads whatever memory exists.
-- memory model: the server's own OpenAI-compatible LLM slot
+- memory model & embeddings: the server's own OpenAI-compatible LLM slot
   (``OPENAI_BASE_URL``/``OPENAI_MODEL``) points at the run's metering
   proxy, which forwards to the run's provider model and sets the run's
   single ``memory_reasoning_effort``; every memory LLM call is metered
-  and charged to the budget. Embeddings are the server's built-in
-  local model (``Xenova/bge-base-en-v1.5``, the default).
+  and charged to the budget. When ``embedding`` is configured (as in the
+  shipped template), embeddings route through the same metering proxy to
+  the local GPU ``nemotron-3-embed-1b-bf16`` (1536 dims, matching
+  pgvector's 2000-dim HNSW cap) via
+  ``SUPERMEMORY_EMBEDDING_PROVIDER=openai-compatible`` instead of CPU
+  ``Xenova/bge-base-en-v1.5``.
 - server knobs: ``SUPERMEMORY_INGEST_CONCURRENCY`` (vendor default 2;
   here ``server.ingest_concurrency`` = 12) and ``SUPERMEMORY_EMBEDDING_RAM_LIMIT``
   (vendor default 1gb; here ``server.embedding_ram_limit`` = "2gb") are
@@ -157,7 +164,15 @@ _FAILED = "failed"
 # seconds after the window's end; earlier failed reads are only counted.
 FINAL_READ_GRACE_S = 120
 _TOP_KEYS = frozenset(
-    {"schema_version", "plugin", "server", "llm", "plugin_config", "limits"}
+    {
+        "schema_version",
+        "plugin",
+        "server",
+        "llm",
+        "embedding",
+        "plugin_config",
+        "limits",
+    }
 )
 _PLUGIN_KEYS = frozenset(
     {
@@ -186,6 +201,10 @@ _SERVER_PLATFORMS = frozenset(
     {"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"}
 )
 _LLM_KEYS = frozenset({"model", "base_url", "api_key_env", "api_key_token_file"})
+_EMBEDDING_KEYS = frozenset(
+    {"upstream_base_url", "model", "dimensions", "api_key_env", "api_key_token_file"}
+)
+_MAX_PGVECTOR_HNSW_DIMS = 2000
 SUPERMEMORY_API_VERSION = "v5"
 _PLUGIN_CONFIG_KEYS = frozenset({"recallMode", "captureEveryNTurns"})
 _LIMITS_KEYS = frozenset(
@@ -358,6 +377,11 @@ class ResolvedSupermemoryConfig:
     llm_api_key_token_file: str | None
     plugin_config: dict[str, Any]
     limits: SupermemoryLimits
+    embedding_upstream_base_url: str | None = None
+    embedding_model: str | None = None
+    embedding_dimensions: int | None = None
+    embedding_api_key_env: str | None = None
+    embedding_api_key_token_file: str | None = None
 
     def resolved_entrypoint_path(self, key: str) -> Path:
         return Path(self.plugin_root).expanduser() / self.entrypoints[key]
@@ -379,7 +403,7 @@ class ResolvedSupermemoryConfig:
     def redacted_dict(self) -> dict[str, Any]:
         """Digest input: secret references only, never values."""
 
-        return {
+        data: dict[str, Any] = {
             "plugin": {
                 "root": self.plugin_root,
                 "package": self.plugin_package,
@@ -419,6 +443,15 @@ class ResolvedSupermemoryConfig:
                 "startup_timeout_s": self.limits.startup_timeout_s,
             },
         }
+        if self.embedding_upstream_base_url is not None:
+            data["embedding"] = {
+                "upstream_base_url": self.embedding_upstream_base_url,
+                "model": self.embedding_model,
+                "dimensions": self.embedding_dimensions,
+                "api_key_env": self.embedding_api_key_env,
+                "api_key_token_file": self.embedding_api_key_token_file,
+            }
+        return data
 
 
 def validate_supermemory_config(
@@ -533,6 +566,33 @@ def validate_supermemory_config(
     if llm_key_env is None and llm_key_file is None:
         raise _err("llm needs api_key_env or api_key_token_file")
 
+    emb_url: str | None = None
+    emb_model: str | None = None
+    emb_dims: int | None = None
+    emb_key_env: str | None = None
+    emb_key_file: str | None = None
+    if raw.get("embedding") is not None:
+        emb = _section(raw, "embedding")
+        _check_keys(emb, _EMBEDDING_KEYS, "embedding")
+        emb_url = _required_string(
+            emb.get("upstream_base_url"), "embedding.upstream_base_url"
+        ).rstrip("/")
+        emb_model = _required_string(emb.get("model"), "embedding.model")
+        emb_dims = _positive_int(emb.get("dimensions"), "embedding.dimensions")
+        if emb_dims > _MAX_PGVECTOR_HNSW_DIMS:
+            raise _err(
+                f"embedding.dimensions ({emb_dims}) exceeds pgvector HNSW cap "
+                f"{_MAX_PGVECTOR_HNSW_DIMS}"
+            )
+        emb_key_env = _optional_string(emb.get("api_key_env"), "embedding.api_key_env")
+        emb_key_file = _optional_string(
+            emb.get("api_key_token_file"), "embedding.api_key_token_file"
+        )
+        if emb_key_file is not None:
+            _absolute_path(emb_key_file, "embedding.api_key_token_file")
+        if emb_key_env is None and emb_key_file is None:
+            raise _err("embedding needs api_key_env or api_key_token_file")
+
     plugin_config_raw = _section(raw, "plugin_config")
     _check_keys(plugin_config_raw, _PLUGIN_CONFIG_KEYS, "plugin_config")
     recall_mode = _required_string(
@@ -608,6 +668,11 @@ def validate_supermemory_config(
         llm_api_key_token_file=llm_key_file,
         plugin_config=plugin_config,
         limits=limits,
+        embedding_upstream_base_url=emb_url,
+        embedding_model=emb_model,
+        embedding_dimensions=emb_dims,
+        embedding_api_key_env=emb_key_env,
+        embedding_api_key_token_file=emb_key_file,
     )
 
 
@@ -694,23 +759,38 @@ def count_tool_fed(records: Sequence[Mapping[str, Any]]) -> int:
     return count
 
 
-def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
-    """``(status, linked memory count)`` from a v5 document GET body.
+def _document_readiness(payload: Mapping[str, Any]) -> tuple[str, str | None, int]:
+    """``(status, dreaming_status, linked memory count)`` from a document GET body.
 
-    The body comes from ``?include=memories``: the server adds a
-    ``memories`` array (possibly empty) to it, and reports the status under
-    ``system``. A body with no status there is unreadable, not a status, and
-    so is an empty string: the plugin accepts only its listed statuses
-    (codex-supermemory 1.2.1, dist/hooks/flush.js ~6817), and none is empty.
+    Accepts both ``GET /v3/documents/{id}?namespace=...`` (top-level
+    ``status`` and optional ``dreamingStatus``) and legacy v5
+    ``/ns/{tag}/document/{id}`` (``system.status``).
     """
 
     system = payload.get("system")
-    raw = system.get("status") if isinstance(system, Mapping) else None
+    raw = (
+        system.get("status")
+        if isinstance(system, Mapping) and "status" in system
+        else payload.get("status")
+    )
     if not isinstance(raw, str) or not raw.strip():
-        raise _StatusPollError("no system.status in the document body")
+        raise _StatusPollError("no status in the document body")
     status = raw.strip().lower()
+    raw_dream = payload.get("dreamingStatus")
+    dreaming_status = (
+        raw_dream.strip().lower()
+        if isinstance(raw_dream, str) and raw_dream.strip()
+        else None
+    )
     memories = payload.get("memories")
-    return status, len(memories) if isinstance(memories, list) else 0
+    return status, dreaming_status, len(memories) if isinstance(memories, list) else 0
+
+
+def _document_state(payload: Mapping[str, Any]) -> tuple[str, int]:
+    """``(status, linked memory count)`` from a document GET body."""
+
+    status, _dreaming, count = _document_readiness(payload)
+    return status, count
 
 
 class _StatusPollError(Exception):
@@ -1451,9 +1531,9 @@ class SupermemoryBackend:
     def _document_url(self) -> str:
         namespace = urllib.parse.quote(self.container_tag, safe="")
         doc_id = urllib.parse.quote(self._seed_session_id(), safe="")
-        return f"{self.base_url}/ns/{namespace}/document/{doc_id}?include=memories"
+        return f"{self.base_url}/v3/documents/{doc_id}?namespace={namespace}"
 
-    def _poll_document(self) -> tuple[str, int]:
+    def _poll_document(self) -> tuple[str, str | None, int]:
         """Check the server process, then read the document once.
 
         A dead process fails the family at once. A read that fails with the
@@ -1465,15 +1545,19 @@ class SupermemoryBackend:
                 f"supermemory: the local server process is not running for scenario "
                 f"{self.scenario_id} (it exited, or was never started)"
             )
-        return self._fetch_state()
+        return self._fetch_readiness()
 
     def _fetch_state(self) -> tuple[str, int]:
-        """``(status, linked memory count)`` of the family's session document.
+        status, _dreaming, count = self._fetch_readiness()
+        return status, count
+
+    def _fetch_readiness(self) -> tuple[str, str | None, int]:
+        """``(status, dreaming_status, linked memory count)`` of the document.
 
         The barrier runs only after a saved Stop of its stage, so the document
         exists. A read that fails with the server process alive (a timeout or
         connection error, a 5xx answer, an unreadable body or one with no
-        ``system.status``) raises ``_StatusPollError``, and the barrier counts
+        status) raises ``_StatusPollError``, and the barrier counts
         it and polls again. A 404 (the document is gone after a saved Stop), a
         refused key (401/403) and any other answer outside 2xx and 5xx (a 4xx,
         or a redirect the client did not follow) are harness errors at once.
@@ -1513,35 +1597,18 @@ class SupermemoryBackend:
             )
         if not isinstance(body, Mapping):
             raise _StatusPollError("unreadable body")
-        return _document_state(body)
+        return _document_readiness(body)
 
     def _wait_barrier(self) -> str:
-        """Hold the stage window; return the document's status at its end.
+        """Wait for memory processing completion or the stage window deadline.
 
-        Supermemory 0.0.9 exposes no completion signal for its memory agent:
-        the v5 document GET has no ``dreamingStatus``, and ``status=done`` is
-        set before the memory agent runs. Readiness cannot be observed, so
-        the window is fixed and held in full, whatever the status says. It
-        ends ``stage_deadline_s`` after the stage's last Stop, or
-        ``barrier_timeout_s`` after the barrier starts, whichever comes first.
-        Every poll (``poll_interval_s``) first checks that the server process
-        is alive: a dead process fails the family at once. A read that fails
-        with the process alive (timeout, connection error, 5xx, unreadable
-        body or no ``system.status``) is counted in ``status_poll_failures``
-        and the next poll reads again; inside the window such failures never
-        fail the family.
-
-        The end-of-window read must answer. It is retried every poll, for at
-        most ``FINAL_READ_GRACE_S`` (120 s) after the window's end; if no read
-        answers within that time with the process alive, the family fails
-        ("server alive but not answering status reads"). The last attempt may
-        wait one ``status_timeout_s`` for its answer, so the barrier ends at
-        the latest 120 s plus one read timeout after the window's end.
-
-        The status of the first answered read at or after the window's end is
-        the stage's product result: ``done`` (``documents_done``), ``failed``
-        (``documents_failed``), or any other status (``documents_unfinished``).
-        The probe reads whatever memory exists.
+        Reads ``GET /v3/documents/{id}?namespace={containerTag}``: when
+        ``dreamingStatus`` is reported, the barrier exits early once
+        ``status == "done"`` and ``dreamingStatus == "done"`` hold steady for
+        ``max(settle_s, poll_interval_s)``, or immediately on ``status == "failed"``.
+        When ``dreamingStatus`` is absent (legacy v5 mock shape), the window is
+        held until ``window_end = min(last_stop + stage_deadline_s,
+        started + barrier_timeout_s)``.
         """
 
         limits = self.config.limits
@@ -1557,19 +1624,34 @@ class SupermemoryBackend:
                 self._sleep(remaining)
         state: tuple[str, int] = ("", 0)
         last_error = ""
+        ready_since: float | None = None
+        ready_settle = max(limits.settle_s, limits.poll_interval_s)
         try:
             while True:
                 self._stats.barrier_polls += 1
+                dreaming_status: str | None = None
                 try:
-                    state = self._poll_document()
+                    status_val, dreaming_status, mem_count = self._poll_document()
                 except _StatusPollError as exc:
                     self._stats.status_poll_failures += 1
                     last_error = str(exc)
                     answered = False
+                    ready_since = None
                 else:
+                    state = (status_val, mem_count)
                     self._document_state = state
                     answered = True
                 now = self._clock()
+                if answered and dreaming_status is not None:
+                    if state[0] == _FAILED:
+                        break
+                    if state[0] == _DONE and dreaming_status == _DONE:
+                        if ready_since is None:
+                            ready_since = now
+                        if now - ready_since >= ready_settle:
+                            break
+                    else:
+                        ready_since = None
                 if now < window_end:
                     self._sleep(min(limits.poll_interval_s, window_end - now))
                     continue

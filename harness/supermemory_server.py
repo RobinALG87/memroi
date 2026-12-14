@@ -275,6 +275,14 @@ class SupermemoryLocalServer:
         ram_limit = self.config.server_embedding_ram_limit
         if ram_limit is not None:
             env["SUPERMEMORY_EMBEDDING_RAM_LIMIT"] = ram_limit
+        if self.config.embedding_upstream_base_url is not None:
+            env["SUPERMEMORY_EMBEDDING_PROVIDER"] = "openai-compatible"
+            env["SUPERMEMORY_EMBEDDING_BASE_URL"] = proxy.host_base_url
+            env["SUPERMEMORY_EMBEDDING_API_KEY"] = proxy.client_api_key
+            env["SUPERMEMORY_EMBEDDING_MODEL"] = str(self.config.embedding_model or "")
+            env["SUPERMEMORY_EMBEDDING_DIMENSIONS"] = str(
+                int(self.config.embedding_dimensions or 0)
+            )
         for key in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"):
             if os.environ.get(key):
                 env[key] = os.environ[key]
@@ -325,19 +333,30 @@ class SupermemoryLocalServer:
         llm_key = resolve_secret(
             cfg.llm_api_key_env, cfg.llm_api_key_token_file, "memory LLM key"
         )
+        embedding_upstream = cfg.embedding_upstream_base_url or cfg.llm_base_url
+        embedding_key = (
+            resolve_secret(
+                cfg.embedding_api_key_env,
+                cfg.embedding_api_key_token_file,
+                "embedding",
+            )
+            if cfg.embedding_upstream_base_url is not None
+            else llm_key
+        )
         self._prepare_dirs()
         embedded = self._gateway is not None
         self.proxy = MeteringProxy(
             upstream_llm_base_url=cfg.llm_base_url,
-            # The server embeds locally; the embedding upstream is unused.
-            upstream_embedding_base_url=cfg.llm_base_url,
+            upstream_embedding_base_url=embedding_upstream,
             llm_api_key=llm_key,
-            embedding_api_key=llm_key,
+            embedding_api_key=embedding_key,
             rates=self._rates,
             ledger_path=self.ledger_path,
             limiter=self._limiter,
             request_timeout_s=SUPERMEMORY_PROXY_REQUEST_TIMEOUT_S,
             embedded=embedded,
+            normalize_embedding_encoding_format=False,
+            embedding_dimensions=cfg.embedding_dimensions,
             # The Meta upstream accepts only tool_choice="auto"; a
             # forced choice is rewritten and flagged per ledger row
             # (same route option as hindsight).
@@ -424,7 +443,12 @@ class SupermemoryLocalServer:
             "boot_ms": self.boot_ms,
             "llm_model": self.config.llm_model,
             "memory_reasoning_effort": self._memory_reasoning_effort,
-            "embeddings": "server built-in local model (developer default)",
+            "embeddings": (
+                f"{self.config.embedding_model} "
+                f"({self.config.embedding_dimensions}d via metering proxy)"
+                if self.config.embedding_upstream_base_url is not None
+                else "server built-in local model (developer default)"
+            ),
             # Vendor knobs: value set by this arm (None = vendor default
             # applies) and the vendor default from the 0.0.9 binary.
             "vendor_knobs": {

@@ -293,9 +293,14 @@ class FakePlugin:
             {"url": url, "headers": dict(headers), "timeout": timeout}
         )
         if self.status_script:
-            status, memories = self.status_script.pop(0)
+            entry = self.status_script.pop(0)
+            if len(entry) == 3:
+                status, dreaming_status, memories = entry
+            else:
+                status, memories = entry
+                dreaming_status = None
         else:
-            status, memories = "done", 1
+            status, dreaming_status, memories = "done", None, 1
         if status == "boom":
             raise OSError("connection reset")
         if status == "404":
@@ -314,6 +319,13 @@ class FakePlugin:
         if status == "nostatus":
             # system.status present but not a string: unreadable too.
             return 200, {"id": "x", "system": {"status": None}, "memories": []}
+        if dreaming_status is not None:
+            return 200, {
+                "id": "x",
+                "status": status,
+                "dreamingStatus": dreaming_status,
+                "memories": [{"id": f"m{index}"} for index in range(memories)],
+            }
         return 200, {
             "id": "x",
             "system": {"status": status},
@@ -402,6 +414,8 @@ def test_shipped_template_validates_with_installer_defaults() -> None:
     assert resolved.llm_model == "muse-ember-1.1"
     assert resolved.llm_base_url == "https://api.meta.ai/v1"
     assert resolved.llm_api_key_env == "MODEL_API_KEY"
+    assert resolved.embedding_model == "nemotron-3-embed-1b-bf16"
+    assert resolved.embedding_dimensions == 1536
     assert resolved.plugin_config == {"recallMode": "direct", "captureEveryNTurns": 0}
     redacted = json.dumps(resolved.redacted_dict())
     assert "api.supermemory.ai" not in redacted
@@ -582,8 +596,8 @@ def test_ingest_fires_one_stop_per_answered_segment_and_holds_the_window(
     assert stats["documents_done"] == 1
     assert stats["documents_unfinished"] == 0
     assert plugin.status_calls[-1]["url"] == (
-        "http://127.0.0.1:6767/ns/memroi_sm_tok12345_S1/document/"
-        "memroi-sm-S1-tok12345-seed?include=memories"
+        "http://127.0.0.1:6767/v3/documents/memroi-sm-S1-tok12345-seed"
+        "?namespace=memroi_sm_tok12345_S1"
     )
     assert plugin.status_calls[-1]["headers"]["Authorization"] == "Bearer sm-local-key"
     # No seed UserPromptSubmit: recall only reads, its output is discarded.
@@ -1512,6 +1526,7 @@ def _server_config(tmp_path: Path) -> tuple[smb.ResolvedSupermemoryConfig, Path]
 
 def test_local_server_starts_with_metered_llm_slot(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("MODEL_API_KEY", "provider-secret")
+    monkeypatch.setenv("LEDGERMIND_INFERENCE_TOKEN", "emb-test-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-leak")
     resolved, binary = _server_config(tmp_path)
     launched: dict[str, Any] = {}
@@ -1539,11 +1554,17 @@ def test_local_server_starts_with_metered_llm_slot(tmp_path: Path, monkeypatch) 
         assert env["OPENAI_BASE_URL"] == server.proxy.host_base_url
         assert env["OPENAI_API_KEY"] == server.proxy.client_api_key
         assert env["OPENAI_MODEL"] == "muse-ember-1.1"
+        assert env["SUPERMEMORY_EMBEDDING_PROVIDER"] == "openai-compatible"
+        assert env["SUPERMEMORY_EMBEDDING_BASE_URL"] == server.proxy.host_base_url
+        assert env["SUPERMEMORY_EMBEDDING_API_KEY"] == server.proxy.client_api_key
+        assert env["SUPERMEMORY_EMBEDDING_MODEL"] == "nemotron-3-embed-1b-bf16"
+        assert env["SUPERMEMORY_EMBEDDING_DIMENSIONS"] == "1536"
         assert env["SUPERMEMORY_HOST"] == "127.0.0.1"
         assert env["SUPERMEMORY_DATA_DIR"] == str(server.data_dir)
         assert env["SUPERMEMORY_DISABLE_TELEMETRY"] == "1"
         assert env["SUPERMEMORY_NO_UPDATE_CHECK"] == "1"
         assert "provider-secret" not in json.dumps(env)
+        assert "emb-test-key" not in json.dumps(env)
         assert "ANTHROPIC_API_KEY" not in env
         assert (server.data_dir / "models").is_symlink()
         manifest = server.manifest()
@@ -1688,3 +1709,71 @@ def test_over_budget_blocks_lose_items_not_whole_blocks() -> None:
     assert "recalled memory 5 " not in fitted[1]
     assert fitted[0] == profile
     assert fitted[1].startswith("<supermemory-recall>") and fitted[1].endswith("</supermemory-recall>")
+
+
+def test_barrier_exits_early_when_dreaming_status_becomes_done(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [
+        ("done", "dreaming", 0),
+        ("done", "dreaming", 1),
+        ("done", "done", 2),
+        ("done", "done", 2),
+        ("done", "done", 2),
+    ]
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path,
+            stage_deadline_s=1800.0,
+            barrier_timeout_s=3600.0,
+            poll_interval_s=5.0,
+            settle_s=10.0,
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_done"] == 1
+    assert stats["documents_unfinished"] == 0
+    assert stats["barrier_polls"] == 5
+    assert stats["barrier_wait_s"] < 60.0
+
+
+def test_barrier_exits_early_on_failed_with_dreaming_status(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    plugin.status_script = [("failed", "done", 0)]
+    backend = _backend(
+        tmp_path,
+        plugin,
+        resolved=_resolved_barrier(
+            tmp_path,
+            stage_deadline_s=1800.0,
+            barrier_timeout_s=3600.0,
+            poll_interval_s=5.0,
+            settle_s=10.0,
+        ),
+    )
+    stats = backend.ingest_rounds(_segments(1))
+    assert stats["documents_failed"] == 1
+    assert stats["barrier_polls"] == 1
+    assert stats["barrier_wait_s"] < 20.0
+
+
+def test_server_env_omits_embedding_when_section_absent(tmp_path: Path) -> None:
+    raw = _raw_template()
+    del raw["embedding"]
+    resolved = smb.validate_supermemory_config(
+        raw, run_model="muse-ember-1.1", run_base_url="https://api.meta.ai/v1"
+    )
+    server = sms.SupermemoryLocalServer(
+        resolved, workdir=tmp_path / "srv", run_token="tok12345"
+    )
+    server.port = 6767
+    env = server._server_env(_EnvProxy())
+    assert "SUPERMEMORY_EMBEDDING_PROVIDER" not in env
+
+
+def test_embedding_dimensions_above_hnsw_cap_rejected() -> None:
+    raw = _raw_template()
+    raw["embedding"]["dimensions"] = 2048
+    with pytest.raises(SessionActionError, match="pgvector HNSW cap"):
+        smb.validate_supermemory_config(raw, run_model="m", run_base_url="https://x/v1")

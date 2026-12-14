@@ -37,6 +37,13 @@
     "api_key_env": "MODEL_API_KEY",
     "api_key_token_file": null
   },
+  "embedding": {
+    "upstream_base_url": "${MEMROI_INFERENCE_URL:-http://127.0.0.1:8766/v1}",
+    "model": "nemotron-3-embed-1b-bf16",
+    "dimensions": 1536,
+    "api_key_env": "LEDGERMIND_INFERENCE_TOKEN",
+    "api_key_token_file": "${MEMROI_SECRETS_DIR:-~/Проекты/ledgermind/ledgermind-platform/deploy/secrets}/inference.token"
+  },
   "plugin_config": {
     "recallMode": "direct",
     "captureEveryNTurns": 0
