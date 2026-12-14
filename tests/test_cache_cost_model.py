@@ -59,8 +59,9 @@ def test_manifest_snapshots_cache_params_and_rates():
     }
     assert block["retention"] == "unbounded_within_scope"
     # Protocol is untouched: the snapshot is additive manifest data.
-    assert manifest["protocol_version"] == 8
-    assert sab.ACTION_PROTOCOL_VERSION == 8
+    assert manifest["protocol_version"] == 9
+    assert sab.ACTION_PROTOCOL_VERSION == 9
+    assert sab.AGENT_PROTOCOL_VERSION == 9
     # Rates also land in the resolved provider settings, secrets never do.
     settings = manifest["provider_settings"]
     assert settings["input_rate_usd_per_million"] == 0.07

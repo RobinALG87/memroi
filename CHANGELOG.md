@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **Protocol v9: HTTP 500 is transient in both retry layers, gateway
+  overload pauses are exponential, and the cycle driver is renamed:**
+  `ACTION_PROTOCOL_VERSION` / `AGENT_PROTOCOL_VERSION` bump 8 → 9
+  (`CITATION.cff` 0.3.2). A 500 is now retried wholesale, without
+  parsing the error body, in the agent/judge client (which keeps its
+  v8 policy unchanged: transient 429/500/502/503/504, 7 retries,
+  combined sleep-class cap 8, base 1 s doubling capped at 64 s with
+  equal jitter and an exactly honoured `Retry-After`) and in the
+  metering gateway's overload branch: the former fixed overload
+  pauses are replaced by exponential pauses from a 2 s base (2, 4, 8, 16, 32 s),
+  up to 5 retries, honouring a valid `Retry-After` exactly (capped at
+  60 s; an invalid header falls back to the exponent). The gateway
+  stays deterministic (no jitter); the runner route keeps gateway
+  retries off, and the embedding leg is never retried. The verifier
+  accepts protocol versions {4, 5, 6, 7, 8, 9} with their history
+  strings, so genuine v8 (and earlier) bundles still verify and
+  rescore. The production cycle driver is renamed
+  `tools/run_cycle_v8.py` → `tools/run_cycle.py` (tests
+  `tests/test_run_cycle.py`, no shim), its default label is now
+  `cycle3-v9`, and its G6 cost gate passes on factual
+  `cost_complete` or on a complete simulated price
+  (`memory_cache_cost.complete` with `total_simulated_usd` present),
+  recording the factual `cost_complete` value in state either way —
+  no manual waiver. Scoring, the wire contract and the corpus are
+  unchanged.
+
 - **Automatic cache-independent comparative pricing is now the stated
   pricing policy (summary v4, `SUMMARY_VERSION = 4` in
   `harness/run_summary.py`):** the provider cache is content-addressed

@@ -12,11 +12,11 @@ Usage (from anywhere; tool paths are absolute and subprocesses run with
 ``cwd=<runs-root>`` and a bundle argument relative to it so the digest
 registry keeps its canonical relative bundle ids)::
 
-    python3 tools/run_cycle_v8.py --dry-run
-    python3 tools/run_cycle_v8.py --preflight-only
-    python3 tools/run_cycle_v8.py                      # fresh full cycle
-    python3 tools/run_cycle_v8.py --resume             # continue from state
-    python3 tools/run_cycle_v8.py --cycle-label cycle3-v8
+    python3 tools/run_cycle.py --dry-run
+    python3 tools/run_cycle.py --preflight-only
+    python3 tools/run_cycle.py                         # fresh full cycle
+    python3 tools/run_cycle.py --resume                # continue from state
+    python3 tools/run_cycle.py --cycle-label cycle3-v9
 
 The FalkorDB container required by the ``graphiti`` arm is *not* started
 by this script; preflight checks ``127.0.0.1:6379`` and prints the exact
@@ -43,8 +43,12 @@ chain; stage names are recorded in the state):
   ``probes_total == 24`` and ``fields_total == 110`` (the corpus
   ``data/memory-lifecycle-2026-11-22`` has 12 scenarios x 2 probes and
   110 rubric fields);
-* ``G6`` ``cost_complete`` holds under the same logic as
-  ``tools/summarize_run.py`` (``harness.run_summary``);
+* ``G6`` cost accounting is complete under the same logic as
+  ``tools/summarize_run.py`` (``harness.run_summary``): either factual
+  ``cost_complete`` holds, or the cache-independent comparative price
+  is complete (``memory_cache_cost.complete`` with a
+  ``total_simulated_usd`` present), with factual ``cost_complete``
+  disclosed as-is in state when the simulated path passes;
 * ``G7`` ``tools/bundle_digest.py publish`` (without ``--replace``;
   bundle id relative to the runs root, as the registry contract
   requires) and ``verify`` (by absolute path) pass for every bundle.
@@ -85,7 +89,7 @@ DIGEST_TOOL = ROOT / "tools" / "bundle_digest.py"
 DATA_DIR = ROOT / "data" / "memory-lifecycle-2026-11-22"
 SCENARIOS_DIR = ROOT / "configs" / "scenarios"
 
-DEFAULT_LABEL = "cycle2-v8"
+DEFAULT_LABEL = "cycle3-v9"
 BUDGET_CAP_USD = 3.0
 
 # Corpus constants (data/memory-lifecycle-2026-11-22): 12 scenarios with
@@ -608,6 +612,13 @@ def _new_bundle_entry(path: Path) -> dict[str, Any]:
         "fields_total": None,
         "cost_booked": None,
         "cost_complete": None,
+        "cost_gate_via": None,
+        "total_simulated_usd": None,
+        "memory_cache_cost_complete": None,
+        "memory_simulated_usd": None,
+        "memory_no_cache_usd": None,
+        "memory_actual_usd": None,
+        "memory_cached_share": None,
         "audit_ok": False,
         "digest_ok": False,
     }
@@ -673,11 +684,46 @@ def check_metrics(metrics: Any) -> tuple[int | None, str | None]:
     return broken, None
 
 
+def _cost_info(row: Any, gate_via: str | None) -> dict[str, Any]:
+    """Factual G6 disclosure extracted from one ``arm_row``.
+
+    Missing or mistyped blocks yield ``None`` values, never an
+    exception: the gate verdict is computed from these same keys.
+    """
+
+    row_dict = row if isinstance(row, dict) else {}
+    memory_block = row_dict.get("memory_cache_cost")
+    if not isinstance(memory_block, dict):
+        memory_block = {}
+    cache = row_dict.get("memory_cache")
+    if not isinstance(cache, dict):
+        cache = {}
+    return {
+        "cost_complete": row_dict.get("cost_complete"),
+        "cost_gate_via": gate_via,
+        "total_simulated_usd": row_dict.get("total_simulated_usd"),
+        "memory_cache_cost_complete": memory_block.get("complete"),
+        "memory_simulated_usd": memory_block.get("simulated_usd"),
+        "memory_no_cache_usd": memory_block.get("no_cache_usd"),
+        "memory_actual_usd": memory_block.get("actual_usd"),
+        "memory_cached_share": cache.get("cached_share"),
+    }
+
+
 def check_cost(
     bundle_dir: Path, metrics: dict[str, Any]
-) -> tuple[bool, float | None, str | None]:
-    """G6: cost_complete under harness.run_summary's logic (as used by
-    tools/summarize_run.py).  Returns (complete, cost_booked, error).
+) -> tuple[bool, float | None, str | None, dict[str, Any]]:
+    """G6: complete cost accounting under harness.run_summary's logic
+    (as used by tools/summarize_run.py).
+
+    Returns (passed, cost_booked, error, info).  The gate passes when
+    factual ``cost_complete`` holds, or when the cache-independent
+    comparative price is complete: ``memory_cache_cost.complete`` is
+    True *and* ``total_simulated_usd`` is present (the automatic
+    pricing policy in ``docs/EVALUATION_INTEGRITY.md``; no waiver).
+    ``info`` always carries the factual row values for state
+    disclosure — a simulated pass keeps ``cost_complete`` as-is
+    (typically ``false``) alongside the simulated sums.
 
     Any exception from the summary evaluation — ``summarize_run``
     itself, or the ``arm_row`` fallback used when the arm row is absent
@@ -702,18 +748,39 @@ def check_cost(
             False,
             booked_fallback,
             f"cost evaluation failed: {type(exc).__name__}: {exc}",
+            _cost_info(None, None) | {"cost_complete": False},
         )
-    complete = row.get("cost_complete") is True
-    booked_raw = row.get("cost_usd")
+    row_dict = row if isinstance(row, dict) else {}
+    memory_block = row_dict.get("memory_cache_cost")
+    memory_complete = (
+        memory_block.get("complete") is True
+        if isinstance(memory_block, dict)
+        else False
+    )
+    simulated_complete = memory_complete and (
+        row_dict.get("total_simulated_usd") is not None
+    )
+    factual_complete = row_dict.get("cost_complete") is True
+    if factual_complete:
+        gate_via: str | None = "cost_complete"
+    elif simulated_complete:
+        gate_via = "simulated"
+    else:
+        gate_via = None
+    info = _cost_info(row_dict, gate_via)
+    booked_raw = row_dict.get("cost_usd")
     booked = float(booked_raw) if isinstance(booked_raw, (int, float)) else None
-    if not complete:
+    if gate_via is None:
         return (
             False,
             booked,
-            f"cost_complete={row.get('cost_complete')!r} "
-            f"(memory_cost_status={row.get('memory_cost_status')!r})",
+            f"cost_complete={row_dict.get('cost_complete')!r} "
+            f"memory_cache_cost.complete={memory_block.get('complete') if isinstance(memory_block, dict) else None!r} "
+            f"total_simulated_usd={row_dict.get('total_simulated_usd')!r} "
+            f"(memory_cost_status={row_dict.get('memory_cost_status')!r})",
+            info,
         )
-    return True, booked, None
+    return True, booked, None, info
 
 
 def _populate_entry(entry: dict[str, Any], manifest: Any, metrics: Any) -> None:
@@ -781,10 +848,17 @@ def evaluate_existing_bundles(
         entry["broken_probes"] = broken
         if error is not None:
             return ("G5", f"bundle {bundle}: {error}")
-    # G6: complete cost accounting.
+    # G6: complete cost accounting (factual or complete simulated price).
     for (bundle, _manifest, metrics), entry in zip(loaded, entries):
-        complete, booked, error = check_cost(bundle, metrics)
-        entry["cost_complete"] = complete
+        _passed, booked, error, info = check_cost(bundle, metrics)
+        entry["cost_complete"] = info.get("cost_complete")
+        entry["cost_gate_via"] = info.get("cost_gate_via")
+        entry["total_simulated_usd"] = info.get("total_simulated_usd")
+        entry["memory_cache_cost_complete"] = info.get("memory_cache_cost_complete")
+        entry["memory_simulated_usd"] = info.get("memory_simulated_usd")
+        entry["memory_no_cache_usd"] = info.get("memory_no_cache_usd")
+        entry["memory_actual_usd"] = info.get("memory_actual_usd")
+        entry["memory_cached_share"] = info.get("memory_cached_share")
         if booked is not None:
             entry["cost_booked"] = booked
         if error is not None:
@@ -1082,7 +1156,7 @@ def run_chain(
     by_id = _steps_by_id(state)
     runs_root = plans[0].out_dir.parent if plans else ROOT
     resume_hint = (
-        f"resume: python3 {ROOT / 'tools' / 'run_cycle_v8.py'} --resume "
+        f"resume: python3 {ROOT / 'tools' / 'run_cycle.py'} --resume "
         f"--cycle-label {label} --runs-root {runs_root} --work-dir {work_dir}"
     )
 
@@ -1261,7 +1335,7 @@ def print_plan(
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="run_cycle_v8.py",
+        prog="run_cycle.py",
         description=(
             "Run one full live benchmark cycle: 13 sequential invocations "
             "(15 arms) in VALID_ARMS order with a $3.0 budget cap per "
@@ -1272,16 +1346,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "examples:\n"
-            "  python3 tools/run_cycle_v8.py --dry-run\n"
-            "  python3 tools/run_cycle_v8.py --preflight-only\n"
-            "  python3 tools/run_cycle_v8.py --cycle-label cycle3-v8\n"
-            "  python3 tools/run_cycle_v8.py --resume --cycle-label cycle3-v8\n"
+            "  python3 tools/run_cycle.py --dry-run\n"
+            "  python3 tools/run_cycle.py --preflight-only\n"
+            "  python3 tools/run_cycle.py --cycle-label cycle3-v9\n"
+            "  python3 tools/run_cycle.py --resume --cycle-label cycle3-v9\n"
             "\n"
             "gates: G1 runner rc==0; G2 expected bundle count; "
             "G3 audit_bundle; G4 manifest protocol_version == current "
             "ACTION_PROTOCOL_VERSION; G5 broken_probes==0, "
-            "probes_total==24, fields_total==110; G6 cost_complete "
-            "(harness.run_summary logic); G7 bundle_digest publish "
+            "probes_total==24, fields_total==110; G6 cost_complete or "
+            "complete simulated price (harness.run_summary logic, "
+            "factual cost_complete disclosed in state); G7 bundle_digest publish "
             "(no --replace) + verify.  A failed gate stops the chain "
             "and exits non-zero; Ctrl-C marks the running step "
             "interrupted and exits 130.  --resume skips verified "

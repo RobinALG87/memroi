@@ -102,7 +102,7 @@ def _free_port() -> int:
 def _final_llm_rejection(row: Mapping[str, Any]) -> tuple[int, bool] | None:
     """``(status, upstream)`` of a route answer the container got as final 4xx.
 
-    Route retries (429 and 502/503/504) are rows of their own, flagged as
+    Route retries (429 and 500/502/503/504) are rows of their own, flagged as
     retries, and a call that succeeded after them is a 200 row. The route
     refuses two requests itself, and the container gets the status it sends:
     a wrong key is 401 (``rejected_auth``, metering_proxy.py:672 and 676) and

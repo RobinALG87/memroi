@@ -131,7 +131,7 @@ def test_action_catalog_is_stable_and_finish_is_last() -> None:
     assert [entry["action"] for entry in catalog][-1] == "finish"
     assert [item["name"] for item in catalog[-1]["parameters"]] == ["deployment_window"]
     contract = sab.output_contract(catalog)
-    assert contract["schema_version"] == 8
+    assert contract["schema_version"] == 9
     assert contract["contract_name"] == "session_action_tools"
     tool_names = [tool["function"]["name"] for tool in contract["tools"]]
     assert tool_names == [entry["action"] for entry in catalog]
@@ -451,7 +451,7 @@ def test_manifest_digests_and_bundle_verifier(tmp_path: Path) -> None:
         derived=True,
     )
     assert manifest["agent_history_protocol"] == sab.AGENT_HISTORY_PROTOCOL
-    assert manifest["agent_protocol_version"] == 8
+    assert manifest["agent_protocol_version"] == 9
     assert manifest["task_digests_by_probe"]["P1"] == sab.public_task_digest(task)
     assert manifest["action_catalog_digests_by_probe"]["P1"] == sab.digest_json(catalog)
     assert manifest["system_prompt_digest"] == sab.digest_json({"P1": prompt})
@@ -514,7 +514,7 @@ def test_manifest_gateway_prompt_cache_key_block_only_when_supplied(
     assert block["routes_at_start"] == ["mem0", "runner"]
     assert block["applies_to"] == sab.GATEWAY_PROMPT_CACHE_KEY_DECLARATION["applies_to"]
     assert "9716/9765" in block["provider_cache_isolation"]
-    assert with_key["protocol_version"] == 8
+    assert with_key["protocol_version"] == 9
 
     without_key = sab.build_manifest(
         config={"arms": ["no_memory"], "mode": "offline", "language": "en"},
@@ -639,7 +639,7 @@ def test_manifest_protocol_label_is_additive() -> None:
         derived=True,
     )
     assert manifest["protocol"] == "action_task"
-    assert manifest["protocol_version"] == 8
+    assert manifest["protocol_version"] == 9
     assert manifest["reasoning"]["style"] == "nested_openrouter"
     assert (
         sab.build_manifest(
@@ -786,7 +786,7 @@ def test_mini_rubric_derives_v3_without_forbidden() -> None:
         assert "forbidden" not in rule and "equivalents" not in rule
 
 
-def test_manifest_rubric_version_v8_and_manual_review_ban(tmp_path: Path) -> None:
+def test_manifest_rubric_version_v9_and_manual_review_ban(tmp_path: Path) -> None:
     parts = mini_parts()
     manifest = sab.build_manifest(
         config={"arms": ["no_memory"], "mode": "offline"},
@@ -797,7 +797,9 @@ def test_manifest_rubric_version_v8_and_manual_review_ban(tmp_path: Path) -> Non
         source_hashes={"sessions": "s", "rubric": "r"},
         derived=True,
     )
-    assert manifest["protocol_version"] == 8
+    assert manifest["protocol_version"] == 9
+    assert manifest["agent_protocol_version"] == 9
+    assert manifest["agent_history_protocol"] == sab.AGENT_HISTORY_PROTOCOL
     assert manifest["rubric_version"] == 3
     probe = {
         "probe_id": "P1",
@@ -887,17 +889,31 @@ def test_manifest_rubric_version_v8_and_manual_review_ban(tmp_path: Path) -> Non
         calls=[{"agent_protocol_version": 7}],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is True
-    # Protocol v9 is not accepted.
+    # A genuine v8 manifest (previous protocol, rubric v3) still verifies.
     sab.write_bundle(
         bundle,
         manifest={
             **manifest,
-            "protocol_version": 9,
-            "agent_protocol_version": 9,
+            "protocol_version": 8,
+            "agent_protocol_version": 8,
+            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V8,
         },
         metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
-        calls=[{"agent_protocol_version": 9}],
+        calls=[{"agent_protocol_version": 8}],
+    )
+    assert sab.verify_action_bundle(bundle)["ok"] is True
+    # Protocol v10 (and any unknown version) is not accepted.
+    sab.write_bundle(
+        bundle,
+        manifest={
+            **manifest,
+            "protocol_version": 10,
+            "agent_protocol_version": 10,
+        },
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
+        probes=[probe],
+        calls=[{"agent_protocol_version": 10}],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is False
     # A v6 manifest without rubric_version gets no legacy fallback.
@@ -916,7 +932,7 @@ def test_manifest_rubric_version_v8_and_manual_review_ban(tmp_path: Path) -> Non
         calls=[],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is False
-    # The current (v8) manifest without rubric_version is likewise rejected.
+    # The current (v9) manifest without rubric_version is likewise rejected.
     sab.write_bundle(
         bundle,
         manifest={
@@ -927,15 +943,29 @@ def test_manifest_rubric_version_v8_and_manual_review_ban(tmp_path: Path) -> Non
         calls=[],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is False
-    # A v8 manifest carrying the v7 history string is rejected.
+    # A current (v9) manifest carrying the v8 history string is rejected.
     sab.write_bundle(
         bundle,
         manifest={
             **manifest,
-            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V7,
+            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V8,
         },
         metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
         probes=[probe],
         calls=[],
+    )
+    assert sab.verify_action_bundle(bundle)["ok"] is False
+    # A v8 manifest carrying a foreign history string is rejected.
+    sab.write_bundle(
+        bundle,
+        manifest={
+            **manifest,
+            "protocol_version": 8,
+            "agent_protocol_version": 8,
+            "agent_history_protocol": sab.AGENT_HISTORY_PROTOCOL_V7,
+        },
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
+        probes=[probe],
+        calls=[{"agent_protocol_version": 8}],
     )
     assert sab.verify_action_bundle(bundle)["ok"] is False

@@ -288,3 +288,10 @@ compare on; the `*` legend names the causes. Warm cache alone does not
 make the simulated price incomparable — but the table's `comparable`
 flag still requires a cold cache, and the factual `cost_usd` of a warm
 arm remains understated.
+
+The production full-cycle driver (`tools/run_cycle.py`) applies the
+same two lines at its G6 gate: the gate passes on factual
+`cost_complete` or on a complete simulated price
+(`memory_cache_cost.complete` with `total_simulated_usd` present),
+and the factual `cost_complete` value is recorded in its state either
+way.

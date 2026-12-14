@@ -126,6 +126,11 @@ def _offline_in_memory(config: dict) -> dict:
 # schema_version 8, calls carrying agent_protocol_version 8, and metrics
 # gaining the additive ``transient_retries`` counter (0 offline). Probes
 # are byte-identical.
+# Manifest/metrics/calls hashes refreshed again for protocol v9
+# (HTTP 500 transient in both retry layers, gateway overload on
+# exponential pauses): protocol_version/agent_protocol_version 9,
+# agent_history_protocol ...-v9, output-contract schema_version 9,
+# calls carrying agent_protocol_version 9. Probes are byte-identical.
 # Manifest hashes refreshed again for the cache-cost model snapshot:
 # every manifest gains the additive ``cost_model_version`` block
 # (prompt-cache parameters + rate table resolved from the merged
@@ -135,22 +140,22 @@ def _offline_in_memory(config: dict) -> dict:
 # (the resolver's anti-laundering guard for fallback snapshots).
 LEGACY_GOLDEN = {
     "no_memory": {
-        "manifest.json": "da4febba8e2a68a378f1dad56d6b9adb9293d63f36655d6e4be725fba56e2fbe",
-        "metrics.json": "62748f45ddcb79665a8509dac8e239b0eb02f7e885acc6a8fa58918bd1b39094",
+        "manifest.json": "6fc8f24cabeba2ec45b992d4cb02ea8833b9f5f754e278798a99bb8265b6ca5a",
+        "metrics.json": "1c22c3649e63b7853da3aa9f5bb02fd539d4d0abd984242a0aa4aad88a1bc829",
         "probes.jsonl": "33d031d6b8d590f58dec34f0c0b3927422475cd50fd9720073878d5ac7c1a1ff",
-        "calls.jsonl": "10044788ff7ba7905ab684fe0d49632263616ec05543adf60bcb65d01241c28f",
+        "calls.jsonl": "fc1eb7e2b4168259640f1a828b80161092e736f6436b3fc71ee95a0ceef85d2d",
     },
     "raw_history": {
-        "manifest.json": "da4febba8e2a68a378f1dad56d6b9adb9293d63f36655d6e4be725fba56e2fbe",
-        "metrics.json": "1ad01ddc6e0d90765d21d987cf5dc5e991ef6346b428599982ec140e888c6b2f",
+        "manifest.json": "6fc8f24cabeba2ec45b992d4cb02ea8833b9f5f754e278798a99bb8265b6ca5a",
+        "metrics.json": "9c68c2871ae652fe01ab7d0b8d9017e5930605aa16d80b223579d64ae7dca17e",
         "probes.jsonl": "de467fe926ed2d29b39094e3786dd5d9ab37dbd441ff2412716618d6a92fbc5b",
-        "calls.jsonl": "4269283dbdda9e2642c806df1cfade3791532da74f430e894dcfedcc0bffb219",
+        "calls.jsonl": "09abd9a50645aa502cc2012866b740732cfbc26a969de3f86b2a753be571414e",
     },
     "sqlite_fts5": {
-        "manifest.json": "44ad8807ec34eea7e831d73db0e8ba51863db892ad6dc44e39d2add4edfaad94",
-        "metrics.json": "99918698f9f7be66b0d34ccefa565d4ce6825689c2e8bd7740ceb91d7ed69a10",
+        "manifest.json": "f789007ff1f23310903111f3f723e8835ddb1d242f91e222e5ae55b43f9f6b4a",
+        "metrics.json": "90e08282e51ed1ee485a56b37bed31aabb61922285e558977c60761c630f0d1e",
         "probes.jsonl": "fe24505d28f03b0b130d83ba33836241555d8062fa3556880f115230bc2a35e4",
-        "calls.jsonl": "62907a53811031e859219d12fe5cff3b7d931681318daa7a50c047929680f036",
+        "calls.jsonl": "7f3721a7beb786119c8f8261b0349374580acf171bef3b9486af19a858f9ead0",
     },
 }
 

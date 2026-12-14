@@ -75,11 +75,11 @@ def _rewrite_manifest(bundle: Path, **changes) -> None:
     (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def test_v8_bundle_verifies_rescores_and_declares_timestamp_clock(tmp_path):
+def test_v9_bundle_verifies_rescores_and_declares_timestamp_clock(tmp_path):
     bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
     manifest = json.loads((bundle / "manifest.json").read_text("utf-8"))
-    assert manifest["protocol_version"] == 8
-    assert manifest["agent_protocol_version"] == 8
+    assert manifest["protocol_version"] == 9
+    assert manifest["agent_protocol_version"] == 9
     assert manifest["agent_history_protocol"] == sab.AGENT_HISTORY_PROTOCOL
     clock = manifest["timestamp_clock"]
     assert clock["rule"] == "family_uses_logical_clock"
@@ -130,17 +130,47 @@ def test_v7_legacy_bundle_still_verifies_and_rescores(tmp_path):
     assert result["ok"], result["errors"]
 
 
-def test_v8_bundle_with_v7_history_string_is_rejected(tmp_path):
+def test_v8_legacy_bundle_still_verifies_and_rescores(tmp_path):
     bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
-    forged = tmp_path / "v8_forged_history"
+    legacy = tmp_path / "v8_legacy"
+    shutil.copytree(bundle, legacy)
+    _rewrite_manifest(
+        legacy,
+        protocol_version=8,
+        agent_protocol_version=8,
+        agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V8,
+    )
+    rows = _rows(legacy / "calls.jsonl")
+    for row in rows:
+        if "agent_protocol_version" in row:
+            row["agent_protocol_version"] = 8
+    _write_rows(legacy / "calls.jsonl", rows)
+    assert sab.verify_action_bundle(legacy)["ok"]
+    result = rescore_action_bundle(legacy, **DATA)
+    assert result["ok"], result["errors"]
+    # The same v8 bundle with a foreign history string is rejected.
+    _rewrite_manifest(legacy, agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V7)
+    verification = sab.verify_action_bundle(legacy)
+    assert not verification["ok"]
+    assert any("history protocol" in e for e in verification["errors"])
+
+
+def test_v9_bundle_with_v8_history_string_is_rejected(tmp_path):
+    bundle = _run(tmp_path, ["no_memory"]) / "no_memory"
+    forged = tmp_path / "v9_forged_history"
     shutil.copytree(bundle, forged)
-    _rewrite_manifest(forged, agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V7)
+    _rewrite_manifest(forged, agent_history_protocol=sab.AGENT_HISTORY_PROTOCOL_V8)
     verification = sab.verify_action_bundle(forged)
     assert not verification["ok"]
     assert any("history protocol" in e for e in verification["errors"])
     result = rescore_action_bundle(forged, **DATA)
     assert not result["ok"]
     assert any("history protocol" in e for e in result["errors"])
+    # An unknown future protocol is likewise rejected.
+    forged_v10 = tmp_path / "v10_forged"
+    shutil.copytree(bundle, forged_v10)
+    _rewrite_manifest(forged_v10, protocol_version=10, agent_protocol_version=10)
+    assert not sab.verify_action_bundle(forged_v10)["ok"]
 
 
 def test_edited_evaluation_and_metrics_are_rejected(tmp_path):
@@ -622,7 +652,7 @@ def _edit_metrics(bundle: Path, change) -> None:
     metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
 
 
-def test_deleted_termination_reasons_fail_the_audit_at_protocol_v8(tmp_path, capsys):
+def test_deleted_termination_reasons_fail_the_audit_at_protocol_v9(tmp_path, capsys):
     # The key is what the broken-probe gate reads: a v5+ bundle without it is
     # an edit, not a legacy bundle.
     run_dir = _run(tmp_path, ["no_memory"])

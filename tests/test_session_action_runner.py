@@ -244,7 +244,7 @@ def test_offline_mini_produces_three_verified_bundles(
         assert all(call.get("tool_count", 0) > 0 for call in bundle["calls"])
         first_call = bundle["calls"][0]
         assert first_call["messages"] == bundle["probes"][0]["conversation"][:2]
-        assert all(item["agent_protocol_version"] == 8 for item in bundle["calls"])
+        assert all(item["agent_protocol_version"] == 9 for item in bundle["calls"])
 
 
 def test_budget_guard_checks_before_each_call(tmp_path: Path) -> None:
@@ -1140,7 +1140,37 @@ def test_combined_retry_cap_stops_after_eight_absorbed_retries(monkeypatch) -> N
     assert "no_response_retry" not in provider.records[8]
 
 
-def test_transient_http_500_is_terminal_without_retry(monkeypatch) -> None:
+def test_transient_http_500_retries_then_succeeds(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        if len(calls) <= 2:
+            raise _agent_http_error(500)
+        return _FakeResponse(_fake_success_body())
+
+    sleeps: list[float] = []
+    provider, messages, contract = _scripted_provider(
+        monkeypatch, fake_urlopen, sleeps, lambda lo, hi: hi
+    )
+    decision = provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    assert decision["action"] == "finish"
+    assert len(calls) == 3
+    # Upper-bound jitter stub: pauses are the nominals, strictly doubling.
+    assert sleeps == [1.0, 2.0]
+    assert all(b > a for a, b in zip(sleeps, sleeps[1:]))
+    assert [row["status"] for row in provider.records] == ["failed", "failed", "ok"]
+    assert len(provider.records) == 3
+    for index, row in enumerate(provider.records[:2]):
+        assert row["transient_retry"] is True
+        assert row["retry_attempt"] == index + 1
+        assert row["retry_delay_s"] == sleeps[index]
+    assert provider.records[2]["transient_retries"] == 2
+    assert provider.transient_retries == 2
+    assert provider.guard.calls == 1
+
+
+def test_transient_http_500_stops_after_seven_retries(monkeypatch) -> None:
     from harness.session_action_providers import ProviderError
 
     calls: list[dict] = []
@@ -1155,10 +1185,47 @@ def test_transient_http_500_is_terminal_without_retry(monkeypatch) -> None:
     )
     with pytest.raises(ProviderError, match="provider HTTP 500"):
         provider.act(messages, task_id="P1", step=1, output_contract=contract)
-    # 500 is not a transient code: one attempt, no pause, no marker.
+    # 1 initial attempt + 7 retries, then the terminal ProviderError.
+    assert len(calls) == 8
+    assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+    assert all(b > a for a, b in zip(sleeps, sleeps[1:]))
+    assert len(provider.records) == 8
+    assert all(row["status"] == "failed" for row in provider.records)
+    for index, row in enumerate(provider.records[:7]):
+        assert row["transient_retry"] is True
+        assert row["retry_attempt"] == index + 1
+        assert row["retry_delay_s"] == sleeps[index]
+    assert "transient_retry" not in provider.records[7]
+    assert "retry_attempt" not in provider.records[7]
+    assert "retry_delay_s" not in provider.records[7]
+    assert provider.guard.calls == 1
+    assert provider.transient_retries == 7
+
+
+def test_transient_http_500_context_length_stays_terminal(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        calls.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        raise urllib.error.HTTPError(
+            "https://openrouter.ai/api/v1/chat/completions",
+            500,
+            "busy",
+            {},
+            io.BytesIO(b'{"error":"maximum context length exceeded"}'),
+        )
+
+    sleeps: list[float] = []
+    provider, messages, contract = _scripted_provider(
+        monkeypatch, fake_urlopen, sleeps, lambda lo, hi: hi
+    )
+    with pytest.raises(ProviderContextLengthError):
+        provider.act(messages, task_id="P1", step=1, output_contract=contract)
+    # Context-length classification wins over the transient retry.
     assert len(calls) == 1
     assert sleeps == []
     assert provider.transient_retries == 0
+    assert len(provider.records) == 1
     assert "transient_retry" not in provider.records[0]
     assert provider.guard.calls == 1
 

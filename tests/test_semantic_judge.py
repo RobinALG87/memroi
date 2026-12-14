@@ -1356,6 +1356,56 @@ def test_complete_json_retries_429_then_succeeds(monkeypatch):
     assert provider.records == []
 
 
+def test_complete_json_retries_500_then_succeeds(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(monkeypatch, guard, sleeps)
+    replies = [
+        _http_error(500),
+        _http_error(500),
+        {
+            "choices": [{"message": {"content": '{"verdicts": []}'}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+        },
+    ]
+
+    def fake_post(payload):
+        item = replies.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    provider._post = fake_post  # type: ignore[method-assign]
+    parsed, usage, cost = provider.complete_json([{"role": "user", "content": "x"}])
+    assert parsed == {"verdicts": []}
+    # Upper-bound jitter stub: pauses are the nominals, strictly doubling.
+    assert sleeps == [1.0, 2.0]
+    assert all(b > a for a, b in zip(sleeps, sleeps[1:]))
+    assert guard.calls == 1
+    assert cost == pytest.approx(11 / 1_000_000)
+    assert provider.transient_retries == 2
+    assert provider.records == []
+
+
+def test_complete_json_gives_up_after_500_retries(monkeypatch):
+    guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
+    sleeps: list[float] = []
+    provider = _judge_provider(monkeypatch, guard, sleeps)
+
+    def always_500(payload):
+        raise _http_error(500)
+
+    provider._post = always_500  # type: ignore[method-assign]
+    with pytest.raises(ProviderError, match="provider HTTP 500"):
+        provider.complete_json([{"role": "user", "content": "x"}])
+    assert sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+    assert all(b > a for a, b in zip(sleeps, sleeps[1:]))
+    assert provider.transient_retries == 7
+    assert guard.calls == 1
+    assert guard.spent_usd == 0.0
+    assert provider.records == []
+
+
 def test_complete_json_gives_up_after_transient_retries(monkeypatch):
     guard = BudgetGuard(max_calls=3, budget_cap_usd=1.0)
     sleeps: list[float] = []

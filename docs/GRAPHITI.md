@@ -52,9 +52,11 @@ silently.
   `Retry-After` (seconds or an HTTP date), or after 1, 2, 4 ... s (2^n) when
   there is none, capped at 60 s (`_retry_after_delay`,
   `harness/metering_proxy.py`);
-  502/503/504 up to 3 retries (`_OVERLOAD_RETRY_PAUSES_S`) on 2, 5 and 15 s
-  pauses, each taken only if its pause fits in the route's request timeout;
-  the proxy does not retry 500 or the embedding leg. Reranker calls use the
+  500/502/503/504 up to 5 retries (`_OVERLOAD_MAX_RETRIES`) on exponential
+  pauses from a 2 s base (2, 4, 8, 16, 32 s; a valid `Retry-After` is
+  honoured exactly, capped at 60 s), each taken only if its pause fits in
+  the route's request timeout; the proxy does not retry the embedding leg.
+  Reranker calls use the
   SDK directly with layers 1 and 3; the embedder has layer 1 only. Checked
   offline with `httpx.MockTransport`: a 429 through `generate_response`
   made 12 HTTP requests (3 SDK attempts x 4 tenacity attempts), a 500 made

@@ -307,18 +307,21 @@ def _embedding_input_texts(value: Any) -> list[str]:
 
 _RATE_LIMIT_MAX_RETRIES = 6
 _RATE_LIMIT_MAX_DELAY_S = 60.0
-# Upstream overload (502/503/504 from the provider or its gateway) rides on
-# the same ``retry_rate_limited`` opt-in: three retries on fixed pauses, each
-# inside the route's request timeout. Overload is the benchmark's shared-
-# upstream problem, not the product's (same reasoning as the 429 quota).
-_OVERLOAD_STATUSES = frozenset({502, 503, 504})
-_OVERLOAD_RETRY_PAUSES_S = (2.0, 5.0, 15.0)
+# Upstream overload (500/502/503/504 from the provider or its gateway) rides
+# on the same ``retry_rate_limited`` opt-in: five retries on exponential
+# pauses (base 2 s: 2, 4, 8, 16, 32 s; a valid Retry-After is honoured
+# exactly, capped at 60 s), each inside the route's request timeout.
+# Overload is the benchmark's shared-upstream problem, not the product's
+# (same reasoning as the 429 quota).
+_OVERLOAD_STATUSES = frozenset({500, 502, 503, 504})
+_OVERLOAD_BASE_DELAY_S = 2.0
+_OVERLOAD_MAX_RETRIES = 5
 
 
-def _retry_after_delay(raw: str | None, attempt: int) -> float:
-    """Retry-After (seconds or HTTP date), else 1, 2, 4 ... s, capped."""
+def _retry_after_delay(raw: str | None, attempt: int, base: float = 1.0) -> float:
+    """Retry-After (seconds or HTTP date), else ``base`` doubling, capped."""
 
-    default_delay = min(_RATE_LIMIT_MAX_DELAY_S, float(2**attempt))
+    default_delay = min(_RATE_LIMIT_MAX_DELAY_S, float(base * (2**attempt)))
     if not raw:
         return default_delay
     text = str(raw).strip()
@@ -494,9 +497,10 @@ class MeteringProxy:
         # backoff) and tries again, re-acquiring the shared limiter
         # each time, within this proxy's request timeout. The runner
         # route keeps it off: the agent and judge clients count and
-        # retry their own 429s. The same opt-in absorbs 502/503/504 from
+        # retry their own 429s. The same opt-in absorbs 500/502/503/504 from
         # the upstream (overload of the shared upstream, the benchmark's
-        # problem too): three retries on fixed pauses (2, 5, 15 s).
+        # problem too): five retries on exponential pauses from a 2 s base
+        # (2, 4, 8, 16, 32 s), honouring a valid Retry-After (cap 60 s).
         self._retry_rate_limited = bool(retry_rate_limited)
         self._sleep = sleep
         # Opt-in prompt-cache hash chain (memory routes only, branch
@@ -562,8 +566,8 @@ class MeteringProxy:
             # (``retry_rate_limited`` routes only). A call that still
             # fails after the last retry counts in llm_upstream_failures.
             "llm_rate_limited_retries": 0,
-            # 502/503/504 answers absorbed the same way (three retries on
-            # fixed pauses, ``retry_rate_limited`` routes only).
+            # 500/502/503/504 answers absorbed the same way (five retries
+            # on exponential pauses, ``retry_rate_limited`` routes only).
             "upstream_overload_retries": 0,
             "embedding_calls": 0,
             "embedding_tokens": 0,
@@ -829,18 +833,22 @@ class MeteringProxy:
 
         Only LLM calls on ``retry_rate_limited`` routes retry. A 429 is
         retried at most ``_RATE_LIMIT_MAX_RETRIES`` times (Retry-After,
-        else exponential backoff). A 502/503/504 is retried at most
-        ``len(_OVERLOAD_RETRY_PAUSES_S)`` times on the fixed pauses. Either
-        retry must start within this proxy's own request timeout, counted
-        from the first attempt.
+        else exponential backoff from a 1 s base). A 500/502/503/504 is
+        retried at most ``_OVERLOAD_MAX_RETRIES`` times (Retry-After
+        honoured exactly, else exponential backoff from a 2 s base:
+        2, 4, 8, 16, 32 s; both capped at 60 s). Either retry must start
+        within this proxy's own request timeout, counted from the first
+        attempt.
         """
 
         if kind != "llm" or not self._retry_rate_limited:
             return None
         if status in _OVERLOAD_STATUSES:
-            if overload_retries >= len(_OVERLOAD_RETRY_PAUSES_S):
+            if overload_retries >= _OVERLOAD_MAX_RETRIES:
                 return None
-            delay = _OVERLOAD_RETRY_PAUSES_S[overload_retries]
+            delay = _retry_after_delay(
+                retry_after, overload_retries, base=_OVERLOAD_BASE_DELAY_S
+            )
         elif status == 429:
             if rate_retries >= _RATE_LIMIT_MAX_RETRIES:
                 return None
@@ -1127,7 +1135,7 @@ class MeteringProxy:
             else None
         )
         rate_retries = 0  # 429 retries so far (also the Retry-After backoff step)
-        overload_retries = 0  # 502/503/504 retries so far
+        overload_retries = 0  # 500/502/503/504 retries so far
         retries_forwarded = 0
         overload_forwarded = 0
         pending_retry_row: dict[str, Any] | None = None

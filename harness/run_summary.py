@@ -281,7 +281,7 @@ def _is_unanswered_row(row: Any) -> bool:
     """A terminal forwarded status-0 LLM row (no answer, possibly paid).
 
     Pending-retry rows never carry status 0 in the proxy ledger (they
-    carry the absorbed 429/502/503/504), and route refusals are marked
+    carry the absorbed 429/500/502/503/504), and route refusals are marked
     ``rejected_auth`` / ``rejected_stream``, so the predicate is exactly
     the rows the proxy marks ``upstream_unanswered`` today.
     """

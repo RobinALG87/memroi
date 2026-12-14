@@ -1,4 +1,4 @@
-"""Offline tests for tools/run_cycle_v8.py (the production cycle driver).
+"""Offline tests for tools/run_cycle.py (the production cycle driver).
 
 No live run, provider call or real subprocess of the runner happens here:
 ``run_process`` is replaced by a fake that records argv/cwd and, for
@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from harness.session_action_baselines import ACTION_PROTOCOL_VERSION  # noqa: E402
-from tools import run_cycle_v8 as cycle  # noqa: E402
+from tools import run_cycle as cycle  # noqa: E402
 from tools.run_session_baselines import VALID_ARMS  # noqa: E402
 
 
@@ -398,8 +398,10 @@ def test_gates_g4_g5_g6_each_fail_independently(tmp_path):
     error = cycle.check_protocol({"protocol_version": ACTION_PROTOCOL_VERSION + 1})
     assert error is not None and "protocol_version" in error
     assert cycle.check_metrics(valid) == (0, None)
-    complete, booked, error = cycle.check_cost(bundle, valid)
+    complete, booked, error, info = cycle.check_cost(bundle, valid)
     assert (complete, booked, error) == (True, 0.01, None)
+    assert info["cost_complete"] is True
+    assert info["cost_gate_via"] == "cost_complete"
 
     broken = _metrics("mem0_oss", broken=2)
     broken_count, error = cycle.check_metrics(broken)
@@ -413,12 +415,22 @@ def test_gates_g4_g5_g6_each_fail_independently(tmp_path):
     _count, error = cycle.check_metrics(short_fields)
     assert error is not None and "fields_total" in error
 
-    unmetered = _metrics("mem0_oss", cost_status="unmetered_extraction")
+    # Metered but metering incomplete, with no memory ledger to
+    # simulate: cost_complete is false *and* total_simulated_usd is
+    # None (memory simulation incomplete), so the simulated G6 path
+    # must not rescue it. (An ``unmetered_extraction`` status has no
+    # metered leg, hence a trivially complete memory block and a
+    # present total -- it would now pass via simulation by design.)
+    unmetered = _metrics("mem0_oss", cost_status="metered_proxy")
     bad_bundle = make_bundle(
-        tmp_path / "run2" / "mem0_oss", "mem0_oss", cost_status="unmetered_extraction"
+        tmp_path / "run2" / "mem0_oss", "mem0_oss", cost_status="metered_proxy"
     )
-    complete, _booked, error = cycle.check_cost(bad_bundle, unmetered)
+    complete, _booked, error, info = cycle.check_cost(bad_bundle, unmetered)
     assert complete is False and error is not None and "cost_complete" in error
+    assert info["cost_complete"] is False
+    assert info["cost_gate_via"] is None
+    assert info["total_simulated_usd"] is None
+    assert info["memory_cache_cost_complete"] is False
 
 
 def test_check_cost_summarize_exception_is_clean_g6_failure(
@@ -434,11 +446,13 @@ def test_check_cost_summarize_exception_is_clean_g6_failure(
         raise RuntimeError("synthetic summarize boom")
 
     monkeypatch.setattr(cycle, "summarize_run", boom)
-    complete, booked, error = cycle.check_cost(bundle, metrics)
+    complete, booked, error, info = cycle.check_cost(bundle, metrics)
     assert complete is False
     assert booked == 0.01  # metrics costs.cost_usd, still recorded
     assert error is not None and "cost evaluation failed" in error
     assert "RuntimeError" in error
+    assert info["cost_complete"] is False
+    assert info["cost_gate_via"] is None
 
     # At the gate-evaluation level the same failure is stage G6.
     plans = {p.step_id: p for p in _plans(tmp_path, env_root)}
@@ -451,6 +465,135 @@ def test_check_cost_summarize_exception_is_clean_g6_failure(
     )
 
 
+def _simulated_row(**overrides):
+    row = {
+        "arm": "mem0_oss",
+        "cost_complete": False,
+        "cost_usd": 0.01,
+        "memory_cost_status": "metered_incomplete",
+        "total_simulated_usd": 0.02,
+        "memory_cache_cost": {
+            "complete": True,
+            "simulated_usd": 0.005,
+            "no_cache_usd": 0.007,
+            "actual_usd": 0.01,
+        },
+        "memory_cache": {"cached_share": 0.42},
+    }
+    row.update(overrides)
+    return row
+
+
+def test_check_cost_passes_on_complete_simulation_with_disclosure(
+    tmp_path, monkeypatch
+):
+    bundle = make_bundle(tmp_path / "run" / "mem0_oss", "mem0_oss")
+    metrics = _metrics("mem0_oss")
+    monkeypatch.setattr(
+        cycle, "summarize_run", lambda _run_dir: {"arms": [_simulated_row()]}
+    )
+    passed, booked, error, info = cycle.check_cost(bundle, metrics)
+    assert passed is True
+    assert error is None
+    assert booked == 0.01
+    # Factual disclosure is preserved next to the simulated pass.
+    assert info["cost_complete"] is False
+    assert info["cost_gate_via"] == "simulated"
+    assert info["total_simulated_usd"] == 0.02
+    assert info["memory_cache_cost_complete"] is True
+    assert info["memory_simulated_usd"] == 0.005
+    assert info["memory_no_cache_usd"] == 0.007
+    assert info["memory_actual_usd"] == 0.01
+    assert info["memory_cached_share"] == 0.42
+
+
+def test_check_cost_fails_when_simulation_incomplete(tmp_path, monkeypatch):
+    bundle = make_bundle(tmp_path / "run" / "mem0_oss", "mem0_oss")
+    metrics = _metrics("mem0_oss")
+    row = _simulated_row(
+        total_simulated_usd=None,
+        memory_cache_cost={
+            "complete": False,
+            "simulated_usd": None,
+            "no_cache_usd": None,
+            "actual_usd": 0.01,
+        },
+    )
+    monkeypatch.setattr(cycle, "summarize_run", lambda _run_dir: {"arms": [row]})
+    passed, _booked, error, info = cycle.check_cost(bundle, metrics)
+    assert passed is False
+    assert info["cost_gate_via"] is None
+    assert info["cost_complete"] is False
+    assert info["memory_cache_cost_complete"] is False
+    assert info["total_simulated_usd"] is None
+    assert error is not None
+    assert "cost_complete" in error
+    assert "memory_cache_cost.complete" in error
+    assert "total_simulated_usd" in error
+
+
+def test_check_cost_fails_when_memory_complete_but_total_missing(tmp_path, monkeypatch):
+    # Conjunction: a complete memory simulation alone is not enough
+    # without the agent leg's total.
+    bundle = make_bundle(tmp_path / "run" / "mem0_oss", "mem0_oss")
+    metrics = _metrics("mem0_oss")
+    monkeypatch.setattr(
+        cycle,
+        "summarize_run",
+        lambda _run_dir: {"arms": [_simulated_row(total_simulated_usd=None)]},
+    )
+    passed, _booked, error, info = cycle.check_cost(bundle, metrics)
+    assert passed is False
+    assert info["cost_gate_via"] is None
+    assert info["memory_cache_cost_complete"] is True
+    assert info["total_simulated_usd"] is None
+    assert error is not None and "total_simulated_usd" in error
+
+
+def test_evaluate_g6_simulated_pass_discloses_factual_cost_complete(
+    tmp_path, env_root, monkeypatch, fake_process
+):
+    plans = {p.step_id: p for p in _plans(tmp_path, env_root)}
+    mem0_plan = plans["mem0"]
+    make_bundle(mem0_plan.out_dir / "all-live-mem0" / "mem0_oss", "mem0_oss")
+    monkeypatch.setattr(
+        cycle, "summarize_run", lambda _run_dir: {"arms": [_simulated_row()]}
+    )
+    step: dict = {"bundles": []}
+    assert cycle.evaluate_existing_bundles(mem0_plan, step) is None
+    (entry,) = step["bundles"]
+    assert entry["cost_complete"] is False
+    assert entry["cost_gate_via"] == "simulated"
+    assert entry["cost_booked"] == 0.01
+    assert entry["total_simulated_usd"] == 0.02
+    assert entry["memory_cache_cost_complete"] is True
+    assert entry["memory_simulated_usd"] == 0.005
+    assert entry["memory_no_cache_usd"] == 0.007
+    assert entry["memory_actual_usd"] == 0.01
+    assert entry["memory_cached_share"] == 0.42
+
+
+def test_default_label_is_cycle3_v9(tmp_path, env_root, capsys):
+    assert cycle.DEFAULT_LABEL == "cycle3-v9"
+    plans = _plans(tmp_path, env_root, label=cycle.DEFAULT_LABEL)
+    assert plans and all("cycle3-v9" in p.out_dir.name for p in plans)
+    # The CLI default (no --cycle-label) plans the same label and the
+    # derived state dir name carries it too.
+    rc = cycle.main(
+        [
+            "--runs-root",
+            str(tmp_path / "runs"),
+            "--env-root",
+            str(env_root),
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "cycle3-v9" in out
+    assert f"_cycle-{cycle.DEFAULT_LABEL}-state" == "_cycle-cycle3-v9-state"
+
+
 def test_digest_publish_relative_id_real_subprocess(tmp_path):
     # B1 integration proof with REAL subprocesses against a tmp registry
     # (the committed registry is never touched): publish writes the
@@ -461,7 +604,7 @@ def test_digest_publish_relative_id_real_subprocess(tmp_path):
 
     runs_root = tmp_path / "runs"
     bundle = make_bundle(
-        runs_root / "session-actions-all-mem0-cycle2-v8" / "all-live-mem0" / "mem0_oss",
+        runs_root / "session-actions-all-mem0-cycle3-v9" / "all-live-mem0" / "mem0_oss",
         "mem0_oss",
     )
     registry = tmp_path / "registry.json"
@@ -471,7 +614,7 @@ def test_digest_publish_relative_id_real_subprocess(tmp_path):
     assert step["bundles"][0]["digest_ok"] is True
     data = json.loads(registry.read_text(encoding="utf-8"))
     assert [e["bundle"] for e in data["bundles"]] == [
-        "session-actions-all-mem0-cycle2-v8/all-live-mem0/mem0_oss"
+        "session-actions-all-mem0-cycle3-v9/all-live-mem0/mem0_oss"
     ]
 
     # Verify by absolute path from the repo root (real subprocess).
@@ -491,7 +634,7 @@ def test_digest_publish_relative_id_real_subprocess(tmp_path):
     relocated = (
         tmp_path
         / "elsewhere"
-        / "session-actions-all-mem0-cycle2-v8"
+        / "session-actions-all-mem0-cycle3-v9"
         / "all-live-mem0"
         / "mem0_oss"
     )
@@ -542,6 +685,13 @@ def test_state_roundtrip(tmp_path, env_root):
         "fields_total",
         "cost_booked",
         "cost_complete",
+        "cost_gate_via",
+        "total_simulated_usd",
+        "memory_cache_cost_complete",
+        "memory_simulated_usd",
+        "memory_no_cache_usd",
+        "memory_actual_usd",
+        "memory_cached_share",
         "audit_ok",
         "digest_ok",
     }
@@ -608,6 +758,7 @@ def test_fresh_chain_completes_and_publishes(tmp_path, env_root, fake_process, c
         for entry in step["bundles"]:
             assert entry["audit_ok"] and entry["digest_ok"]
             assert entry["cost_complete"] is True
+            assert entry["cost_gate_via"] == "cost_complete"
 
 
 def test_fresh_refuses_existing_state_without_resume(tmp_path, env_root, fake_process):

@@ -442,53 +442,121 @@ def test_embedding_429_is_never_retried(tmp_path, upstream):
     assert snap["embedding_calls"] == 0
 
 
-def test_llm_500_is_never_retried(tmp_path, upstream):
+def test_llm_500_retries_on_memory_route_then_counts_once(tmp_path, upstream):
+    # 500 rides the overload opt-in: five exponential retries from a 2 s
+    # base (2, 4, 8, 16, 32 s), then the last 500 stands and counts once.
+    # A terminal 500 is an answered status, never ``unanswered``.
     RateLimitedUpstream.limited = 100
     RateLimitedUpstream.limited_status = 500
-    RateLimitedUpstream.retry_after = "1"
+    RateLimitedUpstream.retry_after = None
     proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
     try:
         assert _post(proxy) == 500
     finally:
         proxy.stop()
-    assert RateLimitedUpstream.calls == 1
-    assert sleeps == []
+    assert RateLimitedUpstream.calls == 6
+    assert sleeps == [2.0, 4.0, 8.0, 16.0, 32.0]
+    assert all(b > a for a, b in zip(sleeps, sleeps[1:]))
     snap = proxy.snapshot()
+    assert snap["upstream_overload_retries"] == 5
     assert snap["llm_rate_limited_retries"] == 0
     assert snap["llm_upstream_failures"] == 1
-
-
-def test_overload_answers_retry_on_fixed_pauses_then_count_once(tmp_path, upstream):
-    # 502/503/504 ride the same opt-in as 429: three retries on the fixed
-    # pauses 2, 5, 15 s (Retry-After is not used for overload). The last
-    # answer then stands and counts once as an upstream failure.
-    RateLimitedUpstream.limited = 100
-    RateLimitedUpstream.limited_status = 503
-    RateLimitedUpstream.retry_after = "1"
-    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
-    try:
-        assert _post(proxy) == 503
-    finally:
-        proxy.stop()
-    assert RateLimitedUpstream.calls == 4
-    assert sleeps == [2.0, 5.0, 15.0]
-    snap = proxy.snapshot()
-    assert snap["upstream_overload_retries"] == 3
-    assert snap["llm_rate_limited_retries"] == 0
-    assert snap["llm_upstream_failures"] == 1
+    assert snap["llm_unanswered_calls"] == 0
     rows = _rows(proxy)
-    assert [row["upstream_status"] for row in rows] == [503, 503, 503, 503]
+    assert [row["upstream_status"] for row in rows] == [500] * 6
     assert [bool(row.get("upstream_overload_retry", False)) for row in rows] == [
+        True,
+        True,
         True,
         True,
         True,
         False,
     ]
     assert not any(row.get("rate_limited_retry", False) for row in rows)
-    assert rows[-1]["upstream_overload_retries"] == 3
+    assert not any(row.get("upstream_unanswered", False) for row in rows)
+    assert rows[-1]["upstream_overload_retries"] == 5
 
 
-@pytest.mark.parametrize("status", [502, 504])
+def test_overload_answers_retry_on_exponential_pauses_then_count_once(
+    tmp_path, upstream
+):
+    # 500/502/503/504 ride the same opt-in as 429: five retries on
+    # exponential pauses from a 2 s base (2, 4, 8, 16, 32 s; no
+    # Retry-After sent here). The last answer then stands and counts
+    # once as an upstream failure.
+    RateLimitedUpstream.limited = 100
+    RateLimitedUpstream.limited_status = 503
+    RateLimitedUpstream.retry_after = None
+    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
+    try:
+        assert _post(proxy) == 503
+    finally:
+        proxy.stop()
+    assert RateLimitedUpstream.calls == 6
+    assert sleeps == [2.0, 4.0, 8.0, 16.0, 32.0]
+    assert all(b > a for a, b in zip(sleeps, sleeps[1:]))
+    snap = proxy.snapshot()
+    assert snap["upstream_overload_retries"] == 5
+    assert snap["llm_rate_limited_retries"] == 0
+    assert snap["llm_upstream_failures"] == 1
+    rows = _rows(proxy)
+    assert [row["upstream_status"] for row in rows] == [503] * 6
+    assert [bool(row.get("upstream_overload_retry", False)) for row in rows] == [
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert not any(row.get("rate_limited_retry", False) for row in rows)
+    assert rows[-1]["upstream_overload_retries"] == 5
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected_sleeps"),
+    [("3", [3.0] * 5), ("600", [60.0] * 5)],
+)
+def test_overload_honours_retry_after_with_cap(
+    tmp_path, upstream, retry_after, expected_sleeps
+):
+    # A valid Retry-After on overload is honoured exactly (cap 60 s),
+    # like the 429 branch; it no longer is ignored for overload.
+    RateLimitedUpstream.limited = 100
+    RateLimitedUpstream.limited_status = 503
+    RateLimitedUpstream.retry_after = retry_after
+    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
+    try:
+        assert _post(proxy) == 503
+    finally:
+        proxy.stop()
+    assert RateLimitedUpstream.calls == 6
+    assert sleeps == expected_sleeps
+    snap = proxy.snapshot()
+    assert snap["upstream_overload_retries"] == 5
+    assert snap["llm_upstream_failures"] == 1
+
+
+@pytest.mark.parametrize("retry_after", ["-3", "nan"])
+def test_overload_invalid_retry_after_falls_back_to_exponent(
+    tmp_path, upstream, retry_after
+):
+    # Negative/non-finite Retry-After is invalid, not immediate: the
+    # 2 s-base exponential backoff applies.
+    RateLimitedUpstream.limited = 100
+    RateLimitedUpstream.limited_status = 503
+    RateLimitedUpstream.retry_after = retry_after
+    proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
+    try:
+        assert _post(proxy) == 503
+    finally:
+        proxy.stop()
+    assert RateLimitedUpstream.calls == 6
+    assert sleeps == [2.0, 4.0, 8.0, 16.0, 32.0]
+    assert proxy.snapshot()["upstream_overload_retries"] == 5
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
 def test_overload_then_success_is_absorbed_and_counted_apart(
     tmp_path, upstream, status
 ):
@@ -503,18 +571,19 @@ def test_overload_then_success_is_absorbed_and_counted_apart(
     snap = proxy.snapshot()
     assert snap["llm_calls"] == 1
     assert snap["upstream_overload_retries"] == 2
+    assert snap["llm_rate_limited_retries"] == 0
     assert snap["llm_upstream_failures"] == 0
-    assert sleeps == [2.0, 5.0]
+    assert sleeps == [2.0, 4.0]
     rows = _rows(proxy)
     assert [row["upstream_status"] for row in rows] == [status, status, 200]
     assert rows[-1]["upstream_overload_retries"] == 2
 
 
 def test_overload_retry_must_start_inside_the_route_deadline(tmp_path, upstream):
-    # Each attempt lasts 0.5 s on the fake clock. The pauses 2 s and 5 s
-    # fit the 20 s route timeout; the third pause (15 s) would start at
-    # 8.5 s elapsed and end past the deadline, so it is not taken and the
-    # last 503 stands.
+    # Each attempt lasts 0.5 s on the fake clock. The pauses 2 s and 4 s
+    # fit the 10 s route timeout; the third pause (8 s) would start at
+    # 7.5 s elapsed and end past the deadline, so it is not taken and the
+    # last 503 stands (its pending row is never ledgered).
     clock = FakeMonotonicClock()
     sleeps: list[float] = []
     RateLimitedUpstream.limited = 100
@@ -526,7 +595,7 @@ def test_overload_retry_must_start_inside_the_route_deadline(tmp_path, upstream)
         tmp_path,
         upstream,
         retry_rate_limited=True,
-        request_timeout_s=20.0,
+        request_timeout_s=10.0,
         monotonic_clock=clock,
         sleep=_fake_sleep(clock, sleeps),
     )
@@ -535,19 +604,22 @@ def test_overload_retry_must_start_inside_the_route_deadline(tmp_path, upstream)
     finally:
         proxy.stop()
     assert RateLimitedUpstream.calls == 3
-    assert sleeps == [2.0, 5.0]
-    assert clock.now == 8.5
+    assert sleeps == [2.0, 4.0]
+    assert clock.now == 7.5
     snap = proxy.snapshot()
     assert snap["upstream_overload_retries"] == 2
     assert snap["llm_upstream_failures"] == 1
 
 
-def test_runner_route_passes_overload_through(tmp_path, upstream):
+@pytest.mark.parametrize("status", [502, 500])
+def test_runner_route_passes_overload_through(tmp_path, upstream, status):
+    # Runner route (retry flag off): the gateway forwards 500/502 1:1;
+    # only the agent/judge client retries them there.
     RateLimitedUpstream.limited = 1
-    RateLimitedUpstream.limited_status = 502
+    RateLimitedUpstream.limited_status = status
     proxy, sleeps = _make_proxy(tmp_path, upstream)
     try:
-        assert _post(proxy) == 502
+        assert _post(proxy) == status
     finally:
         proxy.stop()
     snap = proxy.snapshot()
@@ -558,17 +630,20 @@ def test_runner_route_passes_overload_through(tmp_path, upstream):
 
 
 def test_overload_and_429_keep_separate_budgets(tmp_path, upstream):
-    # 429, 503, 429, then 200. Each absorbed answer lands in its own
-    # counter; the 429 waits stay on Retry-After and the overload retry
-    # does not shift them.
-    RateLimitedUpstream.statuses = [429, 503, 429]
-    RateLimitedUpstream.retry_after = "3"
+    # 429, 500, 429, then 200, without Retry-After. Each absorbed answer
+    # lands in its own counter and its own exponent: the 429 pauses are
+    # 1, 2 (base 1, attempts 0/1) and the overload pause in between is
+    # the 2 s base (attempt 0) -- the overload retry does not shift the
+    # 429 exponent. (With RA="3" sent on every failing answer, overload
+    # honours it too and all three pauses would be 3.0.)
+    RateLimitedUpstream.statuses = [429, 500, 429]
+    RateLimitedUpstream.retry_after = None
     proxy, sleeps = _make_proxy(tmp_path, upstream, retry_rate_limited=True)
     try:
         assert _post(proxy) == 200
     finally:
         proxy.stop()
-    assert sleeps == [3.0, 2.0, 3.0]
+    assert sleeps == [1.0, 2.0, 2.0]
     snap = proxy.snapshot()
     assert snap["llm_rate_limited_retries"] == 2
     assert snap["upstream_overload_retries"] == 1
@@ -580,6 +655,15 @@ def test_retry_after_delay_parsing():
     assert _retry_after_delay("600", 0) == 60.0
     assert _retry_after_delay(None, 3) == 8.0
     assert _retry_after_delay("not a date", 1) == 2.0
+    # Overload base 2.0: 2, 4, 8, 16, 32 s; valid RA capped at 60 s;
+    # invalid RA falls back to the same base-2 exponent.
+    assert _retry_after_delay(None, 0, base=2.0) == 2.0
+    assert _retry_after_delay(None, 2, base=2.0) == 8.0
+    assert _retry_after_delay(None, 4, base=2.0) == 32.0
+    assert _retry_after_delay("3", 2, base=2.0) == 3.0
+    assert _retry_after_delay("600", 0, base=2.0) == 60.0
+    assert _retry_after_delay("-3", 1, base=2.0) == 4.0
+    assert _retry_after_delay("nan", 0, base=2.0) == 2.0
 
 
 def test_retry_after_delay_falls_back_for_negative_and_non_finite():

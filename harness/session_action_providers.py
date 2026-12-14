@@ -33,8 +33,8 @@ from .session_action_baselines import (
     reasoning_style,
 )
 
-_TRANSIENT_HTTP_CODES = frozenset({429, 502, 503, 504})
-# Transient HTTP (429/502/503/504) shares ONE counter across codes:
+_TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+# Transient HTTP (429/500/502/503/504) shares ONE counter across codes:
 # in a provider storm the codes correlate (same overload), and a single
 # budget bounds the worst case honestly. 7 retries = 8 attempts per
 # logical call; the nominal pauses 1, 2, 4, 8, 16, 32, 64 s span past
@@ -1260,7 +1260,7 @@ class OpenAICompatibleChatProvider:
             model=model,
         )
         # Same transient-HTTP policy as agent calls (``_act_inner``): a
-        # 429/502/503/504 is retried up to ``_MAX_TRANSIENT_RETRIES``
+        # 429/500/502/503/504 is retried up to ``_MAX_TRANSIENT_RETRIES``
         # times inside the one reserved call slot, honouring Retry-After
         # exactly and otherwise backing off exponentially with equal
         # jitter. Without it a single provider 429 turned every

@@ -54,7 +54,7 @@ through the run's own ``/langmem/`` gateway route
 (``tools/run_session_baselines.py``, ``_make_langmem_route_proxy``). The
 route applies the run's one ``memory_reasoning_effort``, normalizes the
 ``tool_choice`` and embedding ``encoding_format`` values the upstreams
-accept, retries shared-quota 429 and 502/503/504 answers on the LLM leg
+accept, retries shared-quota 429 and 500/502/503/504 answers on the LLM leg
 only, and gives up before the client does (min(30 s, a quarter of the client's
 timeout) before the client's timeout). The chat client keeps the openai SDK's default
 retries. Each SDK attempt is one request through the route and one ledger

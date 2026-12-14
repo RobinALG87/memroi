@@ -205,6 +205,18 @@
         "calls.jsonl": "f472fab0dca8fe3aaff8986ab61cd47de28e5f01347942b84415cf0b6b775905"
       },
       "digest": "8dbcff383d638dec4d60f9d9055067639d547c639a33c49baab4759f9f5381fa"
+    },
+    {
+      "bundle": "session-actions-all-hindsight-cycle2-v8/all-live-hindsight/hindsight",
+      "arm": "hindsight",
+      "protocol_version": 8,
+      "files": {
+        "manifest.json": "66cf6a27b02e9bbc10536b02e73baa43e4a815ec285e7fe70a296b8374f18876",
+        "metrics.json": "ca60a70582267ae10c1a19551c0a494bacdeed8b0d7e9446b6c09c8436676818",
+        "probes.jsonl": "440299c53a42013966c595744190bb099a73daf139a01cd6b93d98cf52d48c6e",
+        "calls.jsonl": "021d2b9fd50c2fc9a4385d15f9465bccf953469ead84cc2bbd9ba9bd1f14c62a"
+      },
+      "digest": "d079f6d06207eea2f128a58d2e0a5dd921c39fa909b5013712bbec7a96b2b56e"
     }
   ]
 }
