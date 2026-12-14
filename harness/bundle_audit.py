@@ -687,4 +687,5 @@ def rescore_action_bundle(
         "probes_total": expected_metrics["probes_total"],
         "probes_passed": expected_metrics["probes_passed"],
         "fields_correct": expected_metrics["fields_correct"],
+        "fields_total": expected_fields_total,
     }

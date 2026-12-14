@@ -983,7 +983,7 @@ class LettaBackend:
     ) -> None:
         self.config = resolved_config
         self.scenario_id = str(scenario_id)
-        self.workdir = Path(workdir)
+        self.workdir = Path(workdir).expanduser().resolve()
         self.budget_tokens = None if budget_tokens is None else int(budget_tokens)
         self.top_k = top_k
         self.server = server

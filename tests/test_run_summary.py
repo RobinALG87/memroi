@@ -55,10 +55,13 @@ def test_summary_compares_cost_and_accuracy_with_raw_history(tmp_path):
     rows = {row["arm"]: row for row in summary["arms"]}
     raw, fts, mem0 = rows["raw_history"], rows["sqlite_fts5"], rows["mem0_oss"]
     assert raw["fields_total"] == 8 and raw["field_accuracy"] == 0.375
-    assert raw["cost_per_passed_probe_usd"] == 1.0
+    assert raw["cost_per_correct_field_usd"] == round(2.0 / 3, 8)
+    assert "probes_total" not in raw
+    assert "probes_passed" not in raw
+    assert "probe_accuracy" not in raw
+    assert "cost_per_passed_probe_usd" not in raw
     assert fts["vs_raw_history"] == {
         "field_accuracy_delta": -0.125,
-        "probes_passed_delta": -1,
         "cost_ratio": 0.25,
         # No calls.jsonl in these synthetic bundles: no simulated total.
         "simulated_cost_ratio": None,
@@ -88,11 +91,9 @@ def test_roi_counts_agent_cost_only(tmp_path):
     }
     summary = summarize_run(_write(tmp_path / "run", judged, arm))
     rows = {row["arm"]: row for row in summary["arms"]}
-    # $/probe and $/field use the agent share only (1.0 / 0.3), never
+    # $/field uses the agent share only (1.0 / 0.3), never
     # the guard total that also settles the judge.
-    assert rows["raw_history"]["cost_per_passed_probe_usd"] == 0.5
     assert rows["raw_history"]["cost_per_correct_field_usd"] == 0.25
-    assert rows["sqlite_fts5"]["cost_per_passed_probe_usd"] == 0.3
     assert rows["sqlite_fts5"]["cost_per_correct_field_usd"] == 0.15
     assert rows["sqlite_fts5"]["cost_agent_usd"] == 0.3
     assert rows["sqlite_fts5"]["cost_judge_usd"] == 0.6
@@ -105,14 +106,12 @@ def test_roi_legacy_metrics_without_agent_split(tmp_path):
     row = summarize_run(_write(tmp_path / "run", legacy))["arms"][0]
     assert row["cost_agent_usd"] == 0.75
     assert row["cost_judge_usd"] == 0.25
-    assert row["cost_per_passed_probe_usd"] == 0.75
     assert row["cost_per_correct_field_usd"] == 0.375
 
 
 def test_zero_passes_has_no_cost_per_answer(tmp_path):
     run_dir = _write(tmp_path / "run", _metrics("no_memory", 0, 0, 1.0))
     row = summarize_run(run_dir)["arms"][0]
-    assert row["cost_per_passed_probe_usd"] is None
     assert row["cost_per_correct_field_usd"] is None
     assert "vs_raw_history" not in row
 
@@ -386,11 +385,10 @@ def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path)
         "budget_exceeded": 0,
     }
     assert row["probes_broken_ids"] == ["P1", "P2"]
-    # Broken fails stay in the denominators: 1 of 4 passed, not 1 of 2.
-    assert row["probes_total"] == 4 and row["probe_accuracy"] == 0.25
+    # Broken fails stay in the denominators: 2 of 8 fields correct.
+    assert row["fields_total"] == 8 and row["field_accuracy"] == 0.25
     assert row["comparable"] is False
     assert row["vs_raw_history"]["comparable"] is False
-    assert row["vs_raw_history"]["probes_passed_delta"] == -1
     assert rows["raw_history"]["probes_broken"] == 0
     assert rows["raw_history"]["comparable"] is True
     assert rows["raw_history"]["vs_raw_history"]["comparable"] is True
@@ -399,7 +397,8 @@ def test_broken_probes_are_counted_apart_and_make_the_arm_incomparable(tmp_path)
         "the arm is not comparable; rerun the broken families"
     )
     table = render_table(summary)
-    assert "1/4b" in table
+    assert "2/8b" in table
+    assert "25.0%" in table
     assert (
         "b mem0_oss: 2 probes broken (memory_error: 1, provider_error: 1, "
         "budget_exceeded: 0): the arm is not comparable; rerun the broken families"
@@ -449,7 +448,7 @@ def test_legacy_metrics_without_termination_reasons_are_unknown_not_broken(tmp_p
     # Unknown is marked, so silence never reads as "0 broken".
     table = render_table(summary)
     assert "b sqlite_fts5" not in table
-    assert "1/4?" in table
+    assert "2/8?l" in table
     assert "? broken probes unknown" in table
 
 
@@ -613,7 +612,7 @@ def test_empty_traces_keep_their_rubric_fields_in_the_denominator(tmp_path):
     assert legacy_row["fields_total_source"] == "legacy_field_statuses"
     assert legacy_row["field_accuracy"] == round(2 / 3, 4)
     table = render_table(legacy_summary)
-    assert "2/3l" in table
+    assert "2/3bl" in table
     assert "l fields counted from field_statuses" in table
 
 

@@ -426,8 +426,9 @@ without an explicit `judge_model` the judge falls back to the config's
 `model` (from `configs/provider.json`). A judge that is the agent's own
 model must be declared with `judge_allow_same_model: true` (the shipped
 configs do, because the judge only confirms format equivalence of exact
-values); the manifest records `same_model_as_agent`, and `metrics.json`
-reports `literal_probes_passed` next to `judged_probes_passed`. Set
+values); the manifest records `same_model_as_agent`, and summaries report
+judged field accuracy (`fields_correct / fields_total`) as the sole headline
+accuracy metric (literal matching acts only as a pre-filter before the judge). Set
 `repeats: <n>` to run the same configuration n times: each repeat is a
 full run named `<name>-rep<i>` (the budget cap applies per repeat), and
 `<out_dir>/<name>-repeats.json` reports pass^k and pass@k per arm. The
@@ -695,9 +696,9 @@ operator code — no sandbox is promised. See
   produces a blind sheet for an independent second review; no second
   review is published yet.
 - The judge defaults to the agent's own model. Its effect is bounded
-  (upgrades only, literal score kept) and auditable with
-  `tools/judge_audit.py`; publish its agreement with a human next to
-  any judged result.
+  (upgrades only, literal matching used strictly as a pre-filter) and
+  auditable with `tools/judge_audit.py`; publish its agreement with a human
+  next to any judged result.
 - Active auto-inject arms (`mem0_oss`, `ledgermind`, `reme`, `hindsight`,
   `cognee`, `memobase`, `langmem`) recall once per probe before the action
   loop (`memory_tools=None`); tool-backed arms (`claude_mem`, `graphiti`,

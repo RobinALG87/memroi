@@ -363,6 +363,7 @@ def test_mem0_extraction_metered_without_generation_concurrency(tmp_path, monkey
     bundle = read_bundle(tmp_path, config["name"], "mem0_oss")
     extraction = bundle["metrics"]["memory_extraction"]
     assert extraction["status"] == "metered_generation_gate"
+    assert extraction["metering_complete"] is True
     assert extraction["extraction_calls"] > 0
     assert extraction["extraction_calls"] == extraction["add_calls"]
     assert "extraction_prompt_tokens" in extraction
@@ -1270,6 +1271,7 @@ def test_max_calls_derivation_counts_extraction_via_unlimited_gate(
     assert observed_adds > 0
     extraction = gated_bundle["metrics"]["memory_extraction"]
     assert extraction["status"] == "metered_generation_gate"
+    assert extraction["metering_complete"] is False
     assert extraction["extraction_calls"] == 0  # plain fake never calls the llm
     assert "extraction_prompt_tokens" in extraction
     assert "extraction_completion_tokens" in extraction

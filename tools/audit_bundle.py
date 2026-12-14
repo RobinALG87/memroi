@@ -141,8 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         for bundle, result in results.items():
             if result["ok"]:
                 print(
-                    f"ok   {bundle}: {result['probes_passed']}/{result['probes_total']}"
-                    f" probes, {result['fields_correct']} fields correct"
+                    f"ok   {bundle}: {result['fields_correct']}/{result['fields_total']}"
+                    " fields correct"
                 )
                 for warning in _warnings(result):
                     print(f"     warn: {warning}")

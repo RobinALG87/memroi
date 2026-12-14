@@ -1799,7 +1799,8 @@ def test_provider_error_is_isolated_to_one_probe(tmp_path: Path, monkeypatch) ->
     assert by_id["P3"]["status"] == "completed"
     assert bundle["metrics"]["probes_total"] == 3
     assert bundle["metrics"]["context_overflow_count"] == 0
-    assert summary["arms"][0]["probes_total"] == 3
+    assert summary["arms"][0]["fields_correct"] == bundle["metrics"]["fields_correct"]
+    assert summary["arms"][0]["fields_total"] == bundle["metrics"]["fields_total"]
 
 
 def test_two_offline_runs_are_byte_identical(tmp_path: Path) -> None:

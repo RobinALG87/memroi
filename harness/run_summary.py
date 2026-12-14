@@ -497,8 +497,6 @@ def arm_row(
     else:
         fields_total = sum(len(item) for item in statuses.values())
         fields_total_source = "legacy_field_statuses"
-    probes_total = int(metrics.get("probes_total") or 0)
-    probes_passed = int(metrics.get("probes_passed") or 0)
     fields_correct = int(metrics.get("fields_correct") or 0)
     costs = metrics.get("costs") or {}
     cost = float(costs.get("cost_usd") or 0.0)
@@ -542,11 +540,6 @@ def arm_row(
         status = f"{status}_incomplete"
     row = {
         "arm": metrics.get("arm"),
-        "probes_total": probes_total,
-        "probes_passed": probes_passed,
-        "probe_accuracy": round(probes_passed / probes_total, 4)
-        if probes_total
-        else None,
         "fields_total": fields_total,
         "fields_total_source": fields_total_source,
         "fields_correct": fields_correct,
@@ -561,7 +554,6 @@ def arm_row(
         "cost_complete": status in COMPLETE_COST_STATUSES,
         "unanswered_proxy_calls": unanswered_proxy_calls,
         # ROI: agent spend only — judge (and metered memory) excluded.
-        "cost_per_passed_probe_usd": _per(agent_cost, probes_passed),
         "cost_per_correct_field_usd": _per(agent_cost, fields_correct),
         "memory_injection_tokens": metrics.get("memory_injection_tokens"),
         "agent_tokens": (metrics.get("tokens") or {}).get("agent"),
@@ -582,7 +574,6 @@ def arm_row(
     )
     judge = metrics.get("judge")
     if isinstance(judge, Mapping):
-        row["judge_upgraded_fields"] = judge.get("upgraded")
         row["judge_cost_usd"] = judge.get("cost_usd")
     # Cache-independent comparative price (summary v4): simulated
     # agent leg (empty cache per run x arm x leg x model), simulated
@@ -659,7 +650,6 @@ def summarize_run(run_dir: str | Path) -> dict[str, Any]:
                 if row["field_accuracy"] is None or reference["field_accuracy"] is None
                 else round(row["field_accuracy"] - reference["field_accuracy"], 4)
             ),
-            "probes_passed_delta": row["probes_passed"] - reference["probes_passed"],
             "cost_ratio": _ratio(row["cost_agent_usd"], reference["cost_agent_usd"]),
             "simulated_cost_ratio": _ratio(
                 row.get("total_simulated_usd"), reference.get("total_simulated_usd")
@@ -682,8 +672,8 @@ def _fmt(value: Any, spec: str) -> str:
 
 def render_table(summary: Mapping[str, Any]) -> str:
     header = (
-        f"{'arm':<14}{'probes':>9}{'fields':>9}{'cost $':>11}{'sim $':>11}"
-        f"{'$/probe':>11}{'$/field':>11}{'vs raw $':>10}"
+        f"{'arm':<14}{'fields':>11}{'acc %':>8}{'cost $':>11}{'sim $':>11}"
+        f"{'$/field':>11}{'vs raw $':>10}"
     )
     arms = summary["arms"]
     lines = [header]
@@ -695,17 +685,21 @@ def render_table(summary: Mapping[str, Any]) -> str:
         cost_text = _fmt(row["cost_usd"], ".4f")
         if row.get("memory_cache_warm"):
             cost_text += "w"
-        # Probe markers: b = broken probes counted, ? = count unknown (legacy).
-        probes_text = f"{row['probes_passed']:>4}/{row['probes_total']}"
+        # Field markers: b = broken runs counted, ? = count unknown (legacy),
+        # l = denominator counted from field_statuses (legacy).
+        fields_text = f"{row['fields_correct']:>4}/{row['fields_total']}"
         broken = row.get("probes_broken")
         if broken:
-            probes_text += "b"
+            fields_text += "b"
         elif broken is None:
-            probes_text += "?"
-        # Field marker: l = denominator counted from field_statuses (legacy).
-        fields_text = f"{row['fields_correct']:>4}/{row['fields_total']}"
+            fields_text += "?"
         if row.get("fields_total_source") == "legacy_field_statuses":
             fields_text += "l"
+        acc_text = (
+            "-"
+            if row.get("field_accuracy") is None
+            else f"{100.0 * row['field_accuracy']:.1f}%"
+        )
         agent_block = row.get("agent_cache_cost")
         sim_text = (
             _fmt(agent_block.get("simulated_usd"), ".4f")
@@ -714,11 +708,10 @@ def render_table(summary: Mapping[str, Any]) -> str:
         )
         lines.append(
             f"{row['arm']:<14}"
-            f"{probes_text:<9}"
-            f"{fields_text:<9}"
+            f"{fields_text:<11}"
+            f"{acc_text:>8}"
             f"{cost_text:>11}"
             f"{sim_text:>11}"
-            f"{_fmt(row['cost_per_passed_probe_usd'], '.4f'):>11}"
             f"{_fmt(row['cost_per_correct_field_usd'], '.4f'):>11}"
             f"{ratio:>10}"
         )

@@ -21,10 +21,12 @@ of files). Scoring happens in three layers, and each layer is recorded.
    (not `unknown`, not forbidden), are sent to the judge. The judge can
    only upgrade a field to `correct`; it never downgrades one, and any
    judge failure keeps the literal status.
-3. **Both outcomes are kept.** A judged evaluation carries `literal`
-   (the literal-only success and statuses). `metrics.json` reports
-   `literal_probes_passed` and `judged_probes_passed` side by side, so
-   the judge's whole effect on an arm is one subtraction.
+3. **Field accuracy is the headline metric.** Literal matching in step 1 is a
+   deterministic pre-filter before the semantic judge (to avoid judging exact
+   matches and non-literal types), not a standalone headline score. Summaries
+   and tables report only the judged field accuracy (`fields_correct /
+   fields_total`); `metrics.json` still retains the per-probe breakdown and
+   judge audit counters inside existing bundles.
 
 ### Using the agent's own model as the judge
 
@@ -162,11 +164,10 @@ the broken probes apart: `probes_broken`, the count by reason, and
   comparative pricing" below). Rerun the
   families that contain the broken probes; the arm is comparable again once
   none are left.
-- **Why the denominators do not change.** Broken probes stay in
-  `probes_total` and `probe_accuracy` as fails, and their rubric fields stay
-  in the field accuracy. Leaving them out would let an arm that fails its
-  hard probes look better, which is the error this rule prevents. The broken
-  arm is held out of the comparison, not scored higher.
+- **Why the denominators do not change.** Broken runs still keep all of their
+  rubric fields in `fields_total` as fails so an arm that breaks on hard
+  tasks cannot look better. The broken arm is held out of comparisons,
+  not scored higher.
 - **Why every probe's fields count.** `fields_total` is the rubric field
   count of every probe, empty traces included. An empty trace has
   `field_statuses: {}`, so counting the `field_statuses` entries drops its

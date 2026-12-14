@@ -4587,6 +4587,9 @@ def _aggregate_memory_stats(
         aggregated["extraction_length_truncated"] = total(
             "extraction_length_truncated"
         )
+        aggregated["metering_complete"] = (
+            total("add_calls") == 0 or total("extraction_calls") > 0
+        )
         aggregated["status"] = "metered_generation_gate"
     return aggregated
 
@@ -5394,8 +5397,8 @@ def run_arm(
         "arm": arm,
         "bundle": str(bundle),
         "verification": verify_action_bundle(bundle),
-        "probes_passed": metrics["probes_passed"],
-        "probes_total": metrics["probes_total"],
+        "fields_correct": metrics["fields_correct"],
+        "fields_total": metrics["fields_total"],
     }
 
 
@@ -5817,8 +5820,8 @@ def _assemble_and_write_arm_bundle(
         "arm": arm,
         "bundle": str(bundle),
         "verification": verify_action_bundle(bundle),
-        "probes_passed": metrics["probes_passed"],
-        "probes_total": metrics["probes_total"],
+        "fields_correct": metrics["fields_correct"],
+        "fields_total": metrics["fields_total"],
     }
 
 
@@ -11233,7 +11236,6 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
         "mode": config["mode"],
         "provider": config["provider"],
         "self_test": config["mode"] == "offline",
-        "probes_total": len(jobs),
         "arms": results,
     }
 
