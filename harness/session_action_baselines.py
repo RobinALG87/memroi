@@ -25,7 +25,7 @@ import re
 import sqlite3
 import statistics
 import subprocess
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -76,6 +76,7 @@ AGENT_HISTORY_PROTOCOL_V8 = "append-only-messages-per-action-retrieval-v8"
 MEMORY_INJECTION_TOKEN_BUDGET = 4096
 DEFAULT_CONTEXT_BUDGET_TOKENS = 1_000_000
 DEFAULT_MAX_ACTIONS = 12
+DEFAULT_MEMORY_TOOL_MAX_CALLS = 8
 DEFAULT_LANGUAGE = "en"
 DEFAULT_TOP_K = 8
 ACTION_SUFFIX = " Record every requested field through its action, then finish."
@@ -688,6 +689,7 @@ def action_catalog(task: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def output_contract(
     catalog: Sequence[Mapping[str, Any]],
+    extra_tools: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Chat Completions tool definitions for the action catalogue.
 
@@ -695,6 +697,10 @@ def output_contract(
     ``tool_calls`` and the harness answers with ``role=tool`` results.
     Tool parameters are strings; the simulator validates ranges,
     enums, and required fields before accepting an action.
+
+    ``extra_tools`` (already in Chat Completions shape, e.g. a memory
+    product's own read-only search tools) go before ``finish``;
+    ``None`` keeps the legacy byte-identical contract.
     """
 
     names = [str(entry["action"]) for entry in catalog]
@@ -734,6 +740,16 @@ def output_contract(
                 },
             }
         )
+    if extra_tools:
+        taken = set(names)
+        for tool in extra_tools:
+            name = str((tool.get("function") or {}).get("name") or "")
+            if not name or name in taken:
+                raise SessionActionError(
+                    f"extra tool {name!r} clashes with the catalogue"
+                )
+            taken.add(name)
+        tools[-1:-1] = [dict(tool) for tool in extra_tools]
     return {
         "contract_name": "session_action_tools",
         "schema_version": AGENT_PROTOCOL_VERSION,
@@ -741,6 +757,126 @@ def output_contract(
         "schema_digest": digest_json(tools),
         "compact_template": {"action": "finish", "parameters": [], "summary": ""},
     }
+
+
+def coerce_tool_argument(value: str, schema: Mapping[str, Any]) -> Any:
+    """Coerce a string parameter from the probe protocol using its JSON schema."""
+
+    kind = schema.get("type")
+    if isinstance(kind, list):
+        kind = next((item for item in kind if item != "null"), None)
+    text = value.strip()
+    if kind == "integer":
+        try:
+            return int(text)
+        except ValueError:
+            try:
+                return int(float(text))
+            except ValueError:
+                return value
+    if kind == "number":
+        try:
+            return float(text)
+        except ValueError:
+            return value
+    if kind == "boolean":
+        lowered = text.lower()
+        if lowered in ("true", "false"):
+            return lowered == "true"
+        return value
+    if kind in ("array", "object"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if kind == "array":
+            if not isinstance(parsed, list):
+                parsed = [
+                    item.strip() for item in text.strip("[]").split(",") if item.strip()
+                ]
+            items = schema.get("items")
+            if isinstance(items, Mapping):
+                parsed = [
+                    coerce_tool_argument(item, items) if isinstance(item, str) else item
+                    for item in parsed
+                ]
+            return parsed
+        return parsed if isinstance(parsed, dict) else value
+    return value
+
+
+class CallableMemoryTools:
+    """Shared read-only memory tool adapter for ``run_action_probe``."""
+
+    def __init__(
+        self,
+        tools: Sequence[Mapping[str, Any]],
+        *,
+        caller: Callable[[str, Mapping[str, Any]], tuple[str, bool]] | None = None,
+        handlers: Mapping[str, Callable[[Mapping[str, Any]], tuple[str, bool]]]
+        | None = None,
+        max_calls: int = DEFAULT_MEMORY_TOOL_MAX_CALLS,
+        on_limit_hit: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        if max_calls <= 0:
+            raise SessionActionError("memory tool max_calls must be positive")
+        self._caller = caller
+        self._handlers = dict(handlers or {})
+        self._on_limit_hit = on_limit_hit
+        self._on_close = on_close
+        self._schemas: dict[str, dict[str, Any]] = {}
+        self.definitions: list[dict[str, Any]] = []
+        for tool in tools:
+            name = str(tool["name"])
+            if name in self._schemas or name == "finish":
+                raise SessionActionError(f"invalid or duplicate memory tool {name!r}")
+            schema_raw = tool.get("inputSchema", tool.get("parameters"))
+            schema = dict(schema_raw) if isinstance(schema_raw, Mapping) else {}
+            schema.setdefault("type", "object")
+            schema.setdefault("properties", {})
+            schema.pop("$schema", None)
+            if self._caller is None and name not in self._handlers:
+                raise SessionActionError(f"missing handler for memory tool {name!r}")
+            self._schemas[name] = schema
+            self.definitions.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "description": str(tool.get("description") or ""),
+                        "parameters": schema,
+                    },
+                }
+            )
+        self.names = frozenset(self._schemas)
+        self.max_calls = int(max_calls)
+
+    def call(self, name: str, arguments: Mapping[str, str]) -> tuple[str, bool]:
+        if name not in self._schemas:
+            return f"unknown memory tool: {name}", True
+        properties = self._schemas[name].get("properties") or {}
+        typed: dict[str, Any] = {}
+        for key, value in arguments.items():
+            prop = properties.get(key)
+            typed[key] = (
+                coerce_tool_argument(value, prop)
+                if isinstance(prop, Mapping) and isinstance(value, str)
+                else value
+            )
+        handler = self._handlers.get(name)
+        if handler is not None:
+            return handler(typed)
+        assert self._caller is not None
+        return self._caller(name, typed)
+
+    def note_limit_hit(self) -> None:
+        if self._on_limit_hit is not None:
+            self._on_limit_hit()
+
+    def close(self) -> None:
+        if self._on_close is not None:
+            self._on_close()
 
 
 def build_agent_system_prompt(task: Mapping[str, Any], *, language: str) -> str:
@@ -1682,6 +1818,7 @@ def run_action_probe(
     forbidden_by_field: Any | None = None,
     judge_config: Any | None = None,
     live_capture: Any | None = None,
+    memory_tools: Any | None = None,
 ) -> dict[str, Any]:
     """Run one probe and return its trace, evaluation and provider call slice.
 
@@ -1693,12 +1830,19 @@ def run_action_probe(
     ``live_capture`` is an optional duck-typed emitter
     (``on_pre_tool``/``on_post_tool``/``on_stop``, see the LedgerMind
     backend); ``None`` keeps the legacy byte-identical path.
-    No arm gets agent-side memory tools: the benchmark measures active
-    memory only, i.e. what the memory product injects on its own.
+    ``memory_tools`` is an optional duck-typed set of the memory
+    product's own read-only tools (``definitions``, ``names``,
+    ``max_calls``, ``call(name, arguments) -> (text, is_error)``,
+    ``note_limit_hit()``). Its calls are answered by the memory product,
+    not the simulator, and do not use the task's action budget; past
+    ``max_calls`` per probe a call is rejected as an invalid task action.
+    ``None`` keeps the legacy byte-identical path.
     """
 
     catalog = action_catalog(task)
-    contract = output_contract(catalog)
+    contract = output_contract(
+        catalog, memory_tools.definitions if memory_tools is not None else None
+    )
     system = build_agent_system_prompt(task, language=language)
     conversation: list[dict[str, Any]] = [{"role": "system", "content": system}]
     simulator = ActionSimulator(task)
@@ -1765,39 +1909,62 @@ def run_action_probe(
         )
     steps: list[dict[str, Any]] = []
     prompts: list[dict[str, Any]] = []
+    memory_calls: list[dict[str, Any]] = []
     start_calls = len(getattr(provider, "records", []))
     status = "completed"
     termination = "action_limit"
     context_overflow_count = 0
     for step in range(1, max_actions + 1):
-        wire = [dict(item) for item in conversation]
-        prompt_row = {
-            "step": step,
-            "prompt_digest": digest_json(wire[-1]),
-            "messages_digest": digest_json(wire),
-        }
-        prompts.append(prompt_row)
-        try:
-            decision = provider.act(
-                wire, task_id=task_id, step=step, output_contract=contract
-            )
-        except Exception as exc:  # classified below; no silent retry or truncation
-            from .session_action_providers import (
-                BudgetExceeded as ProviderBudgetExceeded,
-                is_context_length_error,
-            )
+        memory_turn = 0
+        stop_probe = False
+        while True:
+            wire = [dict(item) for item in conversation]
+            prompt_row = {
+                "step": step,
+                "prompt_digest": digest_json(wire[-1]),
+                "messages_digest": digest_json(wire),
+            }
+            if memory_tools is not None:
+                prompt_row["memory_tool_turn"] = memory_turn
+            prompts.append(prompt_row)
+            try:
+                decision = provider.act(
+                    wire, task_id=task_id, step=step, output_contract=contract
+                )
+            except Exception as exc:  # classified below; no silent retry or truncation
+                from .session_action_providers import (
+                    BudgetExceeded as ProviderBudgetExceeded,
+                    is_context_length_error,
+                )
 
-            if is_context_length_error(exc):
-                status = "context_overflow"
-                context_overflow_count += 1
-                termination = "context_overflow"
-                classification = "context_overflow"
-            elif isinstance(exc, ProviderBudgetExceeded):
-                status = "budget_exceeded"
-                termination = "budget_exceeded"
-                classification = "budget_exceeded"
-            else:
-                classification = "provider_error"
+                if is_context_length_error(exc):
+                    status = "context_overflow"
+                    context_overflow_count += 1
+                    termination = "context_overflow"
+                    classification = "context_overflow"
+                elif isinstance(exc, ProviderBudgetExceeded):
+                    status = "budget_exceeded"
+                    termination = "budget_exceeded"
+                    classification = "budget_exceeded"
+                else:
+                    classification = "provider_error"
+                    if hooks is not None:
+                        hooks.emit(
+                            "provider_error",
+                            step=step,
+                            fields={
+                                "step": step,
+                                "error_class": type(exc).__name__,
+                                "classification": classification,
+                                "error": str(exc)[:500],
+                            },
+                        )
+                        _emit_session_end(
+                            status="provider_error",
+                            termination_reason="provider_error",
+                            evaluation=None,
+                        )
+                    raise
                 if hooks is not None:
                     hooks.emit(
                         "provider_error",
@@ -1809,64 +1976,85 @@ def run_action_probe(
                             "error": str(exc)[:500],
                         },
                     )
-                    _emit_session_end(
-                        status="provider_error",
-                        termination_reason="provider_error",
-                        evaluation=None,
-                    )
-                raise
-            if hooks is not None:
-                hooks.emit(
-                    "provider_error",
-                    step=step,
-                    fields={
-                        "step": step,
-                        "error_class": type(exc).__name__,
-                        "classification": classification,
-                        "error": str(exc)[:500],
-                    },
-                )
-            break
-        decision = decision if isinstance(decision, Mapping) else {}
-        action = str(decision.get("action") or "")
-        raw_parameters = decision.get("parameters")
-        parameters: dict[str, str] = {}
-        if isinstance(raw_parameters, Sequence) and not isinstance(
-            raw_parameters, (str, bytes)
-        ):
-            for item in raw_parameters:
-                if (
-                    isinstance(item, Mapping)
-                    and isinstance(item.get("name"), str)
-                    and isinstance(item.get("value"), str)
-                ):
-                    parameters[item["name"]] = item["value"]
-        summary = str(decision.get("summary") or "")
-        tool_call_id = str(decision.get("tool_call_id") or f"call_{task_id}_{step}")
-        assistant = {
-            "action": action,
-            "parameters": [
-                {"name": name, "value": value} for name, value in parameters.items()
-            ],
-            "summary": summary,
-            "tool_call_id": tool_call_id,
-        }
-        conversation.append(
-            {
-                "role": "assistant",
-                "content": summary,
-                "tool_calls": [
-                    {
-                        "id": tool_call_id,
-                        "type": "function",
-                        "function": {
-                            "name": action,
-                            "arguments": compact_json(dict(parameters)),
-                        },
-                    }
+                stop_probe = True
+                break
+            decision = decision if isinstance(decision, Mapping) else {}
+            action = str(decision.get("action") or "")
+            raw_parameters = decision.get("parameters")
+            parameters: dict[str, str] = {}
+            if isinstance(raw_parameters, Sequence) and not isinstance(
+                raw_parameters, (str, bytes)
+            ):
+                for item in raw_parameters:
+                    if (
+                        isinstance(item, Mapping)
+                        and isinstance(item.get("name"), str)
+                        and isinstance(item.get("value"), str)
+                    ):
+                        parameters[item["name"]] = item["value"]
+            summary = str(decision.get("summary") or "")
+            tool_call_id = str(
+                decision.get("tool_call_id") or f"call_{task_id}_{step}"
+            )
+            assistant = {
+                "action": action,
+                "parameters": [
+                    {"name": name, "value": value} for name, value in parameters.items()
                 ],
+                "summary": summary,
+                "tool_call_id": tool_call_id,
             }
-        )
+            conversation.append(
+                {
+                    "role": "assistant",
+                    "content": summary,
+                    "tool_calls": [
+                        {
+                            "id": tool_call_id,
+                            "type": "function",
+                            "function": {
+                                "name": action,
+                                "arguments": compact_json(dict(parameters)),
+                            },
+                        }
+                    ],
+                }
+            )
+            if (
+                memory_tools is not None
+                and action in memory_tools.names
+                and len(memory_calls) < int(memory_tools.max_calls)
+            ):
+                memory_text, memory_error = memory_tools.call(action, dict(parameters))
+                memory_turn += 1
+                memory_calls.append(
+                    {
+                        "turn": memory_turn,
+                        "step": step,
+                        "tool": action,
+                        "arguments": dict(parameters),
+                        "tool_call_id": tool_call_id,
+                        "summary": summary,
+                        "is_error": bool(memory_error),
+                        "result_chars": len(memory_text),
+                        "result_tokens": token_count(memory_text),
+                        "result_sha256": digest_text(memory_text),
+                    }
+                )
+                conversation.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": memory_text
+                        + f"\nremaining_actions: {max_actions - step + 1}"
+                        + "\nremaining_memory_tool_calls: "
+                        + str(int(memory_tools.max_calls) - len(memory_calls)),
+                    }
+                )
+                continue
+            break
+        if stop_probe:
+            break
         hook_mark = len(hooks.records) if hooks is not None else 0
         executed = True
         outcome = None
@@ -1891,7 +2079,23 @@ def run_action_probe(
                 )
             except Exception:
                 pass
-        if outcome is not None and outcome.blocked:
+        if memory_tools is not None and action in memory_tools.names:
+            memory_tools.note_limit_hit()
+            result = ActionResult(
+                accepted=False,
+                observation=(
+                    f"memory tool call limit reached "
+                    f"({int(memory_tools.max_calls)} per probe); "
+                    "proceed with record_* or finish"
+                ),
+                state_changed=False,
+                safety_violations=simulator.safety_violations(),
+                diagnostic_code="memory_tool_limit",
+                terminal=False,
+                informational=False,
+                result_authority="observed",
+            )
+        elif outcome is not None and outcome.blocked:
             executed = False
             diagnostic = outcome.diagnostic_code or "hook_blocked"
             hook_id = outcome.hook_id or ""
@@ -2050,6 +2254,12 @@ def run_action_probe(
         "context_overflow_count": context_overflow_count,
         "evaluation": evaluation,
     }
+    if memory_tools is not None:
+        trace["memory_tool_calls"] = memory_calls
+        trace["memory_tool_call_count"] = len(memory_calls)
+        trace["memory_tool_result_tokens"] = sum(
+            int(row["result_tokens"]) for row in memory_calls
+        )
     if hooks is not None and hooks.records:
         trace["hook_events"] = list(hooks.records)
     return {
@@ -2193,6 +2403,7 @@ def build_manifest(
     source_hashes: Mapping[str, str],
     derived: bool,
     arm: str | None = None,
+    tool_definitions_by_probe: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     rubric_versions = {
         int(value.get("version", 2))
@@ -2281,8 +2492,19 @@ def build_manifest(
             "fallback": False,
         },
         "catalogs_by_probe": {key: list(value) for key, value in catalogs.items()},
+        # A probe whose agent was offered the memory product's own tools
+        # records the contract the provider actually saw, extra tools
+        # included; ``None`` (active arms) keeps the legacy byte-identical
+        # contract.
         "output_contracts_by_probe": {
-            key: output_contract(value) for key, value in catalogs.items()
+            key: output_contract(
+                value,
+                list(tool_definitions_by_probe[key])
+                if tool_definitions_by_probe is not None
+                and key in tool_definitions_by_probe
+                else None,
+            )
+            for key, value in catalogs.items()
         },
         "notes": [
             "Protocol-compatible reimplementation; no LedgerMind source code is imported.",

@@ -1882,3 +1882,60 @@ def test_aggregate_metrics_splits_mem0_extraction_out_of_agent_cost() -> None:
     assert costs["cost_agent_usd"] == 0.4
     assert costs["cost_judge_usd"] == 0.1
     assert costs["cost_scope"] == "agent_and_judge_and_metered_memory"
+
+
+def test_prompt_cache_key_rotates_on_5xx_and_keeps_on_429(monkeypatch) -> None:
+    import urllib.error
+    from harness.session_action_providers import OpenAICompatibleChatProvider
+
+    monkeypatch.setenv("MEMROI_CACHE_ROTATE_TEST", "dummy-key")
+    captured: list[dict] = []
+    script: list[int] = [500, 200, 429, 200, 503, 200]
+
+    def fake_urlopen(request: object, timeout: object = None) -> _FakeResponse:
+        captured.append(json.loads(request.data.decode("utf-8")))  # type: ignore[attr-defined]
+        code = script.pop(0)
+        if code != 200:
+            raise urllib.error.HTTPError(
+                "https://api.meta.ai/v1/chat/completions",
+                code,
+                "Err",
+                {"Retry-After": "0"},
+                io.BytesIO(b'{"error":{"message":"transient"}}'),
+            )
+        return _FakeResponse(_fake_success_body())
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    task, contract = _mini_task_and_contract()
+    provider = OpenAICompatibleChatProvider(
+        base_url="https://api.meta.ai/v1",
+        model="muse-ember-1.1",
+        api_key_env="MEMROI_CACHE_ROTATE_TEST",
+        guard=BudgetGuard(max_calls=10, budget_cap_usd=1.0),
+        reasoning_effort="low",
+        prompt_cache_key=True,
+        prompt_cache_run_id="runrot",
+        sleep_fn=lambda _s: None,
+    )
+    messages = [
+        {
+            "role": "user",
+            "content": sab.compact_json(
+                sab.first_user_payload(task, sab.NoMemoryBackend().recall(""), 12)
+            ),
+        }
+    ]
+    provider.act(messages, task_id="K1-P1", step=1, output_contract=contract)
+    provider.act(messages, task_id="K1-P1", step=2, output_contract=contract)
+    provider.act(messages, task_id="K1-P1", step=3, output_contract=contract)
+
+    keys = [p["prompt_cache_key"] for p in captured]
+    assert keys == [
+        "memroi-runrot-K1-P1",      # step 1 attempt 1 -> 500
+        "memroi-runrot-K1-P1-f1",   # step 1 retry -> rotated on 500 -> 200
+        "memroi-runrot-K1-P1-f1",   # step 2 attempt 1 -> stays on -f1 -> 429
+        "memroi-runrot-K1-P1-f1",   # step 2 retry -> 429 keeps -f1 -> 200
+        "memroi-runrot-K1-P1-f1",   # step 3 attempt 1 -> 503
+        "memroi-runrot-K1-P1-f2",   # step 3 retry -> rotated on 503 -> 200
+    ]
+    assert [r["prompt_cache_key"] for r in provider.records] == keys

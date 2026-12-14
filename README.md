@@ -75,9 +75,11 @@ External memory systems (live only; each has a sidecar template in
 - `cognee` — Cognee Codex plugin with PostToolUse feeding and a delayed
   cognify barrier, pinned image (`configs/cognee.json`);
 - `claude_mem` — claude-mem 17.3.5 (npm `claude-mem`) through its own
-  Codex hooks, local worker and local Chroma (no MCP tools for the agent),
-  one install per scenario; the replay is paced to the observer's queue,
-  its retry with reasoning disabled goes out as built, auto-update is off
+  Codex hooks, local worker, local Chroma, and read-only stdio MCP search
+  tools (`search`, `timeline`, `get_observations`, `dumb_search`,
+  `get_tool_uses`) backed by `scripts/mcp-server.cjs`, one install per
+  scenario; the replay is paced to the observer's queue, its retry with
+  reasoning disabled goes out as built, auto-update is off
   (`configs/claude_mem.json`, [docs/CLAUDE_MEM.md](docs/CLAUDE_MEM.md)).
 - `memobase` — Memobase self-hosted (the developer's own docker stack:
   pinned `ghcr.io/memodb-io/memobase:0.0.42`, `pgvector/pgvector:pg17`,
@@ -96,22 +98,27 @@ External memory systems (live only; each has a sidecar template in
 - `honcho` — Honcho's Codex plugin (`@honcho-ai/codex-honcho`) against a
   self-hosted Honcho server (API, deriver, Postgres with pgvector, Redis)
   in Docker, pinned images; no Honcho cloud (`configs/honcho.json`). The
-  probe's memory read is the plugin's session-start snapshot: it is not
-  conditioned on the probe goal and does not use embeddings. No MCP server
-  is registered, embeddings are truncated to 1536 dimensions, and the proxy
+  plugin's `SessionStart` snapshot (`<honcho-memory>`) is injected at
+  probe start, and the agent gets Honcho's read-only API tools
+  (`honcho_search`, `honcho_get_peer_context`, `honcho_chat`) per probe.
+  Embeddings are truncated to 1536 dimensions, and the proxy
   hop waits the provider's 300 s. The deviations are declared in
   `HONCHO_DEVIATIONS` (`harness/honcho_backend.py`) and in the run manifest.
 - `letta` — Letta Code on its local backend: `letta dream` over the
   history at each probe checkpoint, the probe gets the dreamed agent's
   core memory as Letta Code compiles it (the `<available_skills>` list is not
-  injected), pinned image (`configs/letta.json`). The dream container also
+  injected) plus read-only MemFS tools over its committed git tree
+  (`memfs_list`, `memfs_grep`, `memfs_read`), pinned image (`configs/letta.json`). The dream container also
   mounts the vendor's `agent-trajectory` 0.5.0 Python package read-only (sha256
   pinned in `configs/letta.json`) on `PYTHONPATH`; whether the dream uses it is
   the dream's own choice.
 - `supermemory` — Supermemory Local (`supermemory-server` 0.0.9, pinned
   by version and sha256) with the official `codex-supermemory` plugin
   (1.2.1, pinned hook digests) talking to it over local REST v5: the
-  plugin's own Stop hook saves each turn, the stage window holds until
+  plugin's own Stop hook saves each turn, `SessionStart` and
+  `UserPromptSubmit` (`recall.js`) auto-inject profile + clipped previews,
+  and the agent gets read-only `search_memory` (`POST /ns/{containerTag}/search`,
+  unclipped hybrid results). The stage window holds until
   1800 s after the stage's last Stop and then reads the family's session
   document (a read that does not answer is retried for at most 120 s after
   the window's end, plus one read timeout; a document still processing then
@@ -122,8 +129,9 @@ External memory systems (live only; each has a sidecar template in
   run's model through the metering proxy, with `memory_reasoning_effort`;
   embeddings are the server's built-in local model. No cloud service is
   used.
-- `graphiti` — Graphiti (graphiti-core 0.32.0) set up as its MCP server
-  1.1.5 does, on FalkorDB, one episode per round
+- `graphiti` — Graphiti (graphiti-core 0.32.0) on FalkorDB, one episode
+  per round and read-only MCP search tools (`search_memory_facts`,
+  `search_nodes`, no pre-action auto-injection)
   (`pip install '.[graphiti]'`, `configs/graphiti.json`,
   [docs/GRAPHITI.md](docs/GRAPHITI.md)).
 - `langmem` — LangChain LangMem in-process (`pip install '.[langmem]'`,
@@ -542,9 +550,10 @@ answer, so the barrier ends at the latest 120 s plus one read timeout after the
 window's end.
 The probe's UserPromptSubmit has a 75 s
 harness timeout, above the plugin's own 60 s recall timeout. The recall
-block ends with a hint to call the plugin's `search_memory` MCP tool; the
-agent has no MCP tools, so that hint cannot be followed (the same rule
-as for every MCP-backed hint in this harness).
+block ends with a hint naming the plugin's `search_memory` tool, which
+the harness exposes as a read-only agent tool backed by Supermemory
+Local REST v5 (`POST /ns/{containerTag}/search`, `searchMode="hybrid"`,
+unclipped results, capped at 8 calls per probe).
 
 Each stage row and the arm totals count `documents_done` (status `done`
 in the end-of-window read), `documents_failed` (`failed`) and
@@ -689,9 +698,12 @@ operator code — no sandbox is promised. See
   (upgrades only, literal score kept) and auditable with
   `tools/judge_audit.py`; publish its agreement with a human next to
   any judged result.
-- Memory is recalled once per probe, with the probe goal as the query,
-  before the action loop starts; the agent does not query memory again
-  between actions.
+- Active auto-inject arms (`mem0_oss`, `ledgermind`, `reme`, `hindsight`,
+  `cognee`, `memobase`, `langmem`) recall once per probe before the action
+  loop (`memory_tools=None`); tool-backed arms (`claude_mem`, `graphiti`,
+  `letta`, `honcho`, `supermemory`) also expose their product's read-only
+  search/inspection tools during the probe (up to 8 extra calls per probe,
+  billed to the agent's budget without consuming task `max_actions`).
 - Plugins receive each message's real recorded time, except families
   declared on logical clocks in the run manifest (`timestamp_clock`),
   whose recorded times are implausible as conversation times and reach

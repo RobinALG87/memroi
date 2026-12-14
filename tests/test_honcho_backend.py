@@ -334,6 +334,28 @@ def test_dream_gate_fails_closed_without_recorded_clock(tmp_path):
     assert server.dreams == []
 
 
+def test_dream_gate_uses_rendered_clock_when_messages_have_no_timestamps(tmp_path):
+    server = ObservedFakeServer()
+    backend = _backend(tmp_path, server=server)
+    threshold = backend.config.dream_document_threshold
+    server.conclusions = {"user": threshold + 5, "assistant": 0}
+    segments = [
+        {
+            "round_id": "r1",
+            "messages": [
+                {"role": "user", "content": "remember alpha"},
+                {"role": "assistant", "content": "noted alpha"},
+            ],
+        }
+    ]
+    backend.ingest_rounds(segments)
+    assert backend._history_floor is None
+    assert backend._last_rendered_ts is not None
+    assert server.dreams == [
+        (backend.workspace, "user", "user", backend.session_name)
+    ]
+
+
 def test_dream_gate_fails_closed_without_schedule_endpoint(tmp_path):
     server = ObservedFakeServer()
     server.schedule_dream = None
@@ -371,9 +393,11 @@ def test_recall_reads_through_fork_and_strips_non_memory(tmp_path):
     assert ctx.text.startswith('<honcho-memory peer="user">')
     assert "- The user prefers pnpm" in ctx.text
     assert "Profile: Name: Stas" in ctx.text
-    assert "honcho.dev" not in ctx.text and "MCP" not in ctx.text
+    assert "Honcho memory tools are available via MCP" in ctx.text
+    assert "honcho.dev" not in ctx.text
     assert ctx.item_count == 3
     assert ctx.diagnostics["non_memory_lines_dropped"] == 2
+    assert ctx.diagnostics["probe_read_path"] == "plugin_hook_fork_recall_plus_honcho_tools"
     # The fork wrote nothing to the seed queue.
     assert (
         backend._queue_lines(backend._seed_home, backend._seed_session_id())
@@ -421,6 +445,52 @@ def test_stats_delta_counts_per_probe(tmp_path):
     assert delta["captures"] == 1
     assert delta["rounds_submitted"] == 1
     assert delta["mcp_tool_calls"] == 0
+
+
+def test_probe_tools_call_honcho_endpoints_and_settle_proxy(tmp_path):
+    hooks = FakePluginHooks()
+    server = ObservedFakeServer()
+    server.tool_calls = []
+    backend = _backend(tmp_path, hooks=hooks, server=server)
+    backend.ingest_rounds([segment("r1", BASE_TS)])
+    before = backend.stats()
+    tools = backend.probe_tools()
+    assert [d["function"]["name"] for d in tools.definitions] == [
+        "honcho_search",
+        "honcho_get_peer_context",
+        "honcho_chat",
+    ]
+    assert tools.max_calls == 8
+
+    search_text, err = tools.call("honcho_search", {"query": "pnpm", "limit": "5"})
+    assert err is False and "matched pnpm" in search_text
+
+    ctx_text, err = tools.call(
+        "honcho_get_peer_context", {"search_query": "package manager", "search_top_k": "4"}
+    )
+    assert err is False and "uses pnpm" in ctx_text
+
+    chat_text, err = tools.call(
+        "honcho_chat", {"query": "which package manager?", "reasoning_level": "medium"}
+    )
+    assert err is False and "Answer for which package manager?: pnpm" in chat_text
+
+    bad_text, err = tools.call("honcho_chat", {"query": "  "})
+    assert err is True and "non-empty" in bad_text
+
+    delta = backend.stats_delta(before)
+    assert delta["mcp_tool_calls"] == 4
+    assert delta["mcp_tool_errors"] == 1
+    # Embedding + LLM calls triggered inside probe_tools settled immediately.
+    assert delta["embedding_calls"] >= 2
+    assert delta["extraction_calls"] >= 1
+    assert delta["extraction_cost_usd"] == pytest.approx(0.0025)
+
+    server.fail_tool = True
+    with pytest.raises(MemoryBackendError, match="honcho_chat failed"):
+        tools.call("honcho_chat", {"query": "pnpm"})
+    tools.note_limit_hit()
+    assert backend.stats()["mcp_tool_limit_hits"] == 1
 
 
 # -- real plugin against the fake API ------------------------------------------------

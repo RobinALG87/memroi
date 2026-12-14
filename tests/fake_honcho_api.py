@@ -30,6 +30,15 @@ class FakeHonchoApi:
         self.queue: dict[str, dict[str, int]] = {}
         self.conclusions: dict[tuple[str, str], int] = {}
         self.dreams: list[dict[str, Any]] = []
+        self.search_results: list[dict[str, Any]] = [
+            {
+                "id": "m1",
+                "content": "Uses pnpm in all repos",
+                "peer_id": "user",
+                "created_at": _NOW,
+            }
+        ]
+        self.chat_reply: str = "User uses pnpm in all repositories."
         self.fail_messages = False
         self._lock = threading.Lock()
         api = self
@@ -124,6 +133,16 @@ class FakeHonchoApi:
                 "representation": self.representation,
                 "peer_card": self.peer_card,
             }
+        m = re.fullmatch(r"/v3/workspaces/([^/]+)/peers/([^/]+)/search", bare)
+        if m and method == "POST":
+            limit = int((body or {}).get("limit") or 10)
+            return 200, list(self.search_results[:limit])
+        m = re.fullmatch(r"/v3/workspaces/([^/]+)/peers/([^/]+)/representation", bare)
+        if m and method == "POST":
+            return 200, {"representation": self.representation}
+        m = re.fullmatch(r"/v3/workspaces/([^/]+)/peers/([^/]+)/chat", bare)
+        if m and method == "POST":
+            return 200, {"content": self.chat_reply}
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/queue/status", bare)
         if m:
             q = self.queue.get(m.group(1)) or {"pending": 0, "in_progress": 0}
@@ -231,3 +250,52 @@ class ObservedFakeServer(FakeServer):
 
     def explicit_conclusion_total(self, workspace: str) -> int | None:
         return self.explicit_total
+
+    def peer_search(
+        self, workspace: str, peer: str, query: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        if getattr(self, "fail_tool", False):
+            raise RuntimeError("honcho search HTTP 503")
+        if hasattr(self, "tool_calls"):
+            self.tool_calls.append(("search", workspace, peer, query, limit))
+        proxy = getattr(self, "proxy", None)
+        if proxy is not None and hasattr(proxy, "bump"):
+            proxy.bump(calls=1, cost=0.0)
+        return [
+            {
+                "content": f"matched {query}",
+                "peer_id": peer,
+                "created_at": _NOW,
+            }
+        ][:limit]
+
+    def peer_representation(
+        self, workspace: str, peer: str, search_query: str, *, search_top_k: int = 10
+    ) -> str:
+        if getattr(self, "fail_tool", False):
+            raise RuntimeError("honcho representation HTTP 503")
+        if hasattr(self, "tool_calls"):
+            self.tool_calls.append(
+                ("representation", workspace, peer, search_query, search_top_k)
+            )
+        proxy = getattr(self, "proxy", None)
+        if proxy is not None and hasattr(proxy, "bump"):
+            proxy.bump(calls=1, cost=0.0)
+        return f"- {search_query}: uses pnpm"
+
+    def peer_chat(
+        self,
+        workspace: str,
+        peer: str,
+        query: str,
+        *,
+        reasoning_level: str | None = None,
+    ) -> str:
+        if getattr(self, "fail_tool", False):
+            raise RuntimeError("honcho chat HTTP 503")
+        if hasattr(self, "tool_calls"):
+            self.tool_calls.append(("chat", workspace, peer, query, reasoning_level))
+        proxy = getattr(self, "proxy", None)
+        if proxy is not None and hasattr(proxy, "bump"):
+            proxy.bump(calls=1, cost=0.0025)
+        return f"Answer for {query}: pnpm"

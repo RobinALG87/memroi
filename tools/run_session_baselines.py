@@ -34,6 +34,7 @@ from harness.session_action_baselines import (  # noqa: E402
     action_catalog,
     DEFAULT_LANGUAGE,
     DEFAULT_MAX_ACTIONS,
+    DEFAULT_MEMORY_TOOL_MAX_CALLS,
     DEFAULT_TOP_K,
     DEFAULT_CONTEXT_BUDGET_TOKENS,
     FTS5Backend,
@@ -959,7 +960,12 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 **resolved_honcho.plugin_pins(),
                 "root": resolved_honcho.plugin_root,
             },
-            "probe_read_path": "plugin_hook_fork_recall_only",
+            "probe_read_path": "plugin_hook_fork_recall_plus_honcho_tools",
+            "agent_tools": {
+                "source": "local Honcho v3.8.0 API (codex-honcho SKILL.md read tools)",
+                "tools": ["honcho_search", "honcho_get_peer_context", "honcho_chat"],
+                "max_calls_per_probe": DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            },
             "part2_format": "full_round",
             "part2_asymmetry": HONCHO_PART2_ASYMMETRY,
             "topology": "one_server",
@@ -1054,7 +1060,12 @@ def load_config(path: str | Path) -> dict[str, Any]:
             },
             "plugin_config": dict(resolved_supermemory.plugin_config),
             "limits": resolved_supermemory.redacted_dict()["limits"],
-            "probe_read_path": "plugin_hook_fork_recall_only",
+            "probe_read_path": "plugin_hook_fork_recall_plus_supermemory_tools",
+            "agent_tools": {
+                "source": "Supermemory Local REST v5 (POST /ns/{containerTag}/search, matching plugin search_memory hint)",
+                "tools": ["search_memory"],
+                "max_calls_per_probe": DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            },
             "part2_format": "clean_split",
             "topology": "local_server",
             "metering": {
@@ -1074,13 +1085,13 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "Supermemory Local only (pinned supermemory-server by version + sha256, one process on 127.0.0.1 for the run, fresh data dir per run); the hosted API is never used",
                 "the server's OpenAI-compatible memory LLM slot (OPENAI_BASE_URL/OPENAI_MODEL) points at the run's metering proxy: run provider model, provider.json memory_reasoning_effort, every call metered and charged to the budget; tool_choice is normalized to auto for the provider (flagged per ledger row); no other provider key is passed to the server",
                 "embeddings = the server's built-in local model (developer default); weights cached outside the per-run data dir and shared across runs",
-                "official Codex plugin hooks run as a Codex host would (SessionStart, UserPromptSubmit recall, Stop flush); the MCP server the plugin also registers is not used because the benchmark agent has no MCP tools (same as every other arm)",
+                "official Codex plugin hooks run as a Codex host would (SessionStart, UserPromptSubmit recall, Stop flush), plus the read-only search_memory tool backed by Supermemory Local REST v5 (POST /ns/{containerTag}/search, capped at DEFAULT_MEMORY_TOOL_MAX_CALLS per probe)",
                 "plugin config = installer defaults (recallMode=direct, captureEveryNTurns=0) plus the plugin README's local REST settings (baseUrl=local server, apiVersion=v5, key in SUPERMEMORY_CODEX_API_KEY) and projectContainerTag=memroi_sm_{run_token}_{scenario_id} (the plugin's documented override) so each scenario family is its own container",
                 "Stop (flush.js) fires once per answered Codex turn (the plugin's own 25 s POST, no retry inside the plugin); the plugin moves its cursor only on an accepted POST, so a delta it did not save is resent by the next Stop; at the end of a stage one extra Stop of the same turn is sent only when the last Stop left its delta unsaved (it stands in for the user's next Stop); an empty delta after the plugin's <private> filter is normal; the installer registers Stop async — the stage barrier waits either way",
                 "seed turns fire no UserPromptSubmit: recall only reads and its output would be discarded",
                 "stage barrier = a fixed window, not a readiness wait: Supermemory 0.0.9 exposes no completion signal for its memory agent (no dreamingStatus in the v5 GET; status=done precedes the memory agent), so each stage is probed a fixed stage_deadline_s (1800 s) after its last Stop, whatever the status says (barrier_timeout_s caps the window); every poll first checks that the server process is alive (a dead process is a harness error at once), then reads the family's session document (GET /ns/{containerTag}/document/{session id}?include=memories); a read that fails with the server alive (timeout, connection error, 5xx, unreadable body) is counted in status_poll_failures and the next poll reads again, and inside the window such failures never fail the family; the end-of-window read must answer, so it is retried every poll for at most 120 s after the window's end (FINAL_READ_GRACE_S), and no answer within that time with the server alive is a harness error; a refused status (401/403), a document missing after a saved Stop (404) and any other answer outside 2xx and 5xx (a 4xx, or a redirect the client did not follow) are harness errors at once; the status of the first answered read at or after the window's end is the stage's product result: documents_done (done), documents_failed (failed) or documents_unfinished (any other status), and the probe reads whatever memory exists",
                 "UserPromptSubmit (recall.js) runs with a 75 s harness timeout, above the plugin's own 60 s self-hosted recall timeout, so its graceful 'recall unavailable' exit arrives first; the installer's hooks.json registration keeps its 60 s installer default",
-                "the recall block ends with a hint to call the plugin's search_memory MCP tool (formatRecall); the benchmark agent has no MCP tools, so that hint cannot be followed: the same general rule as for every MCP-backed hint in this harness",
+                "the recall block ends with a hint to call the plugin's search_memory tool (formatRecall); the harness exposes read-only search_memory over POST /ns/{containerTag}/search (searchMode='hybrid', unclipped results) so the agent can retrieve deeper history beyond the 300-char hook preview",
                 "one shared server per arm serves all families in parallel with SUPERMEMORY_INGEST_CONCURRENCY=12 (vendor default 2) and SUPERMEMORY_EMBEDDING_RAM_LIMIT=2gb (vendor default 1gb): the vendor defaults are sized for one user while 12 independent families share this server, and a server per family does not fit the machine's RAM; the server's own startup log names SUPERMEMORY_EMBEDDING_RAM_LIMIT as the setting to change; the ingest slot timeout (SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS, 45 min), the embedding pool and the embedding model stay at vendor defaults",
                 "probe = a fresh Codex session (unique session_id) in the family's shared fork home (home_fork reused across probes, not a per-probe copy; plugin state inside the home is keyed by session_id): SessionStart profile block + UserPromptSubmit recall block, both verbatim as the plugin emits them (two whole chunks, no benchmark injection cap); no Stop is ever fired from a probe",
                 "write goes only to the canonical family container (projectContainerTag); reads additionally consult the plugin's legacy user/project tags derived from the git-root cwd path (getAllReadTags) — hooks run with a unique per-family cwd and GIT_CEILING_DIRECTORIES ceiled at the run workdir, so git discovery finds no repository and those legacy tags resolve to empty containers; a dedicated Supermemory account/key is still recommended whenever the plugin is pointed at any non-local or shared server",
@@ -1119,6 +1130,11 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "image": resolved_letta.image_ref,
             "model_handle": resolved_letta.model_handle,
             "probe_read_path": LETTA_PROBE_READ_PATH,
+            "agent_tools": {
+                "source": "committed MemFS git tree (read-only)",
+                "tools": ["memfs_list", "memfs_grep", "memfs_read"],
+                "max_calls_per_probe": DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            },
             "ingest": (
                 "per probe checkpoint: one Codex rollout file of the family "
                 "history so far (shared renderer, real message times, clean "
@@ -2488,7 +2504,7 @@ def _update_honcho_manifest_families(
     block["continuous"] = {
         "mode": "family",
         "scope": "honcho-workspace:{scenario_id}",
-        "probe_read_path": "plugin_hook_fork_recall_only",
+        "probe_read_path": "plugin_hook_fork_recall_plus_honcho_tools",
         "part2_format": "full_round",
         "part2_asymmetry": HONCHO_PART2_ASYMMETRY,
         "expected_captures": int(expected_captures),
@@ -2572,7 +2588,7 @@ def _update_supermemory_manifest_families(
         "mode": "family",
         "scope": "supermemory-container:memroi_sm_{run_token}_{scenario_id}",
         "run_token": str(run_token),
-        "probe_read_path": "plugin_hook_fork_recall_only",
+        "probe_read_path": "plugin_hook_fork_recall_plus_supermemory_tools",
         "part2_format": "clean_split",
         "expected_captures": int(expected_captures),
         "families": [
@@ -3965,9 +3981,9 @@ def _update_honcho_manifest_server(config: Any, server_info: Mapping[str, Any]) 
         raise SessionActionError(
             "honcho server image digest disagrees with the template"
         )
-    block["probe_read_path"] = "plugin_hook_fork_recall_only"
+    block["probe_read_path"] = "plugin_hook_fork_recall_plus_honcho_tools"
     block["server"] = {
-        "probe_read_path": "plugin_hook_fork_recall_only",
+        "probe_read_path": "plugin_hook_fork_recall_plus_honcho_tools",
         "image_digest": image_digest,
         "workdir": str(server_info.get("workdir") or ""),
         "families": list(server_info.get("families") or []),
@@ -4251,7 +4267,9 @@ def _aggregate_honcho_stats(
         "tool_queued": total("tool_queued"),
         "tool_orphan_results": total("tool_orphan_results"),
         "tool_calls_without_result": total("tool_calls_without_result"),
-        "mcp_tool_calls": 0,
+        "mcp_tool_calls": total("mcp_tool_calls"),
+        "mcp_tool_errors": total("mcp_tool_errors"),
+        "mcp_tool_limit_hits": total("mcp_tool_limit_hits"),
         "metering_complete": all(
             bool(row.get("metering_complete")) for row in arm_memory_stats
         ),
@@ -4468,7 +4486,9 @@ def _aggregate_supermemory_stats(
         "embedding_tokens": total("embedding_tokens"),
         "embedding_cost_usd": 0.0,
         **_route_failure_metrics(arm_memory_stats),
-        "mcp_tool_calls": 0,
+        "mcp_tool_calls": total("mcp_tool_calls"),
+        "mcp_tool_errors": total("mcp_tool_errors"),
+        "mcp_tool_limit_hits": total("mcp_tool_limit_hits"),
         "metering_complete": metering_complete,
         "family_errors": family_errors,
         "caps": {
@@ -5709,6 +5729,24 @@ def _run_arm_parallel(
     )
 
 
+def _backend_probe_tools(
+    backend: Any,
+    probe_id: str,
+    tool_definitions_by_probe: dict[str, Any],
+    lock: threading.Lock,
+) -> Any | None:
+    """Return read-only memory tools for ``probe_id`` and record their definitions."""
+
+    probe_tools_fn = getattr(backend, "probe_tools", None)
+    probe_tools = probe_tools_fn() if callable(probe_tools_fn) else None
+    if probe_tools is not None:
+        with lock:
+            tool_definitions_by_probe[str(probe_id)] = [
+                dict(defn) for defn in probe_tools.definitions
+            ]
+    return probe_tools
+
+
 def _assemble_and_write_arm_bundle(
     config: Mapping[str, Any],
     arm: str,
@@ -5718,6 +5756,7 @@ def _assemble_and_write_arm_bundle(
     guard: BudgetGuard,
     generation_gate: GenerationGate | None,
     results: Mapping[int, tuple[dict[str, Any], list[dict[str, Any]], Any]],
+    tool_definitions_by_probe: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble per-job results into the arm bundle (job order).
 
@@ -5751,6 +5790,7 @@ def _assemble_and_write_arm_bundle(
         source_hashes=hashes,
         derived=derived,
         arm=arm,
+        tool_definitions_by_probe=tool_definitions_by_probe,
     )
     metrics = aggregate_metrics(
         arm=arm,
@@ -7297,7 +7337,12 @@ def _load_graphiti_overlay(
             "file_sha256": dict(sorted(resolved.mcp_file_sha256.items())),
         },
         "database": {"provider": "falkordb", "image": resolved.image_ref},
-        "probe_read_path": "search_memory_facts+search_nodes (mcp tool defaults)",
+        "probe_read_path": "read-only MCP tools (search_memory_facts, search_nodes)",
+        "agent_tools": {
+            "source": "in-process LiveGraphitiClient (MCP read tools)",
+            "tools": ["search_memory_facts", "search_nodes"],
+            "max_calls_per_probe": DEFAULT_MEMORY_TOOL_MAX_CALLS,
+        },
         "part2_format": "clean_split",
         "topology": "one_graph_per_family",
         "metering": {
@@ -7538,7 +7583,9 @@ def _aggregate_graphiti_stats(
         "embedding_tokens": total("embedding_tokens"),
         "embedding_cost_usd": 0.0,
         **_route_failure_metrics(arm_memory_stats, per_family=True),
-        "mcp_tool_calls": 0,
+        "mcp_tool_calls": total("mcp_tool_calls"),
+        "mcp_tool_errors": total("mcp_tool_errors"),
+        "mcp_tool_limit_hits": total("mcp_tool_limit_hits"),
         "metering_complete": all(
             bool(row.get("metering_complete")) for row in arm_memory_stats
         ),
@@ -7585,6 +7632,7 @@ def _run_graphiti_family_parallel(
     families = _scenario_families(jobs, part2_full_round=False)
     run_counter: dict[str, int] = {"episodes": 0}
     run_lock = threading.Lock()
+    tool_definitions_by_probe: dict[str, Any] = {}
     run_token = uuid.uuid4().hex[:8]
     limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
     meter_limiter = proxy_limiter if proxy_limiter is not None else limiter
@@ -7719,6 +7767,12 @@ def _run_graphiti_family_parallel(
                     continue
                 try:
                     memory = backend.recall(query)
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        run_lock,
+                    )
                 except (MemoryBackendError, ContextOverflow) as exc:
                     trace = (
                         _empty_overflow_trace(job, arm, exc)
@@ -7731,7 +7785,6 @@ def _run_graphiti_family_parallel(
                         stage_row(backend, before, job),
                     )
                     continue
-                row = stage_row(backend, before, job)
                 if dispatcher is not None:
                     dispatcher.emit(
                         "memory_recalled",
@@ -7764,6 +7817,7 @@ def _run_graphiti_family_parallel(
                         if judge_client is not None
                         else None,
                         live_capture=None,
+                        memory_tools=probe_tools,
                     )
                 except ProviderError as exc:
                     out[index] = (
@@ -7771,10 +7825,23 @@ def _run_graphiti_family_parallel(
                             _provider_error_trace(job, arm, exc), dispatcher
                         ),
                         list(provider.records[calls_start:]),
-                        row,
+                        stage_row(backend, before, job),
                     )
                     continue
-                out[index] = (result["trace"], list(result["calls"]), row)
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                out[index] = (
+                    result["trace"],
+                    list(result["calls"]),
+                    stage_row(backend, before, job),
+                )
         finally:
             backend.close()
         return out
@@ -7849,7 +7916,15 @@ def _run_graphiti_family_parallel(
         for stat, count in unattributed_end.items():
             continuous[f"{stat}_unattributed"] = count - unattributed_start[stat]
     return _assemble_and_write_arm_bundle(
-        config, arm, jobs, hashes, derived, guard, generation_gate, results
+        config,
+        arm,
+        jobs,
+        hashes,
+        derived,
+        guard,
+        generation_gate,
+        results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
     )
 
 
@@ -7901,8 +7976,12 @@ def _load_claude_mem_overlay(
             "file_sha256": dict(sorted(resolved.file_sha256.items())),
         },
         "integration": "codex hooks (plugin/hooks/codex-hooks.json)",
-        "probe_read_path": "SessionStart additionalContext of a fresh Codex session",
-        "agent_tools": None,
+        "probe_read_path": "SessionStart additionalContext + read-only MCP search tools",
+        "agent_tools": {
+            "source": "plugin/scripts/mcp-server.cjs (stdio MCP)",
+            "tools": list(resolved.mcp_tools),
+            "max_calls_per_probe": resolved.mcp_max_calls_per_probe,
+        },
         "pacing": {
             "gate": (
                 "queueDepth of /api/processing-status before each PostToolUse "
@@ -7952,9 +8031,14 @@ def _load_claude_mem_overlay(
             "(CLAUDE_MEM_TEAMBRAIN_URL is empty; a TeamBrain brief is cut with "
             "an ellipsis); no "
             "UserPromptSubmit for the probe (it would store the probe question)",
-            "active memory only: the plugin's MCP server (plugin/.mcp.json, "
-            "scripts/mcp-server.cjs) is not offered to the probe agent; like every "
-            "other arm, the agent sees only what claude-mem injects on its own",
+            "tool-backed search through claude-mem's own MCP server "
+            "(plugin/scripts/mcp-server.cjs, launched like the plugin's .mcp.json, "
+            "one per family): the probe agent gets the read-only search tools "
+            "(search, timeline, get_observations, dumb_search, get_tool_uses) "
+            "with the server's own names, descriptions and input schemas; write "
+            "tools (save_memory, work_state_write, import_review_cards, corpus "
+            "tools) are excluded so probes stay read-only; search turns do not "
+            "use the task's action budget and are capped per probe",
             "Chroma on (claude-mem default; CLAUDE_MEM_CHROMA_ENABLED=true): "
             "chroma-mcp runs locally through uvx with the worker's own pins and "
             "Chroma's default local ONNX embedding model; the stage barrier also "
@@ -8111,6 +8195,14 @@ def _aggregate_claude_mem_stats(
         ),
         **_route_failure_metrics(arm_memory_stats, per_family=True),
         "rejected_stream_calls": total("rejected_stream_calls"),
+        # Agent-side search: claude-mem's own read-only MCP tools (local SQLite
+        # and Chroma reads, no memory-LLM calls). The agent's extra turns are
+        # billed with the rest of the agent's calls.
+        "mcp_tool_calls": total("mcp_tool_calls"),
+        "mcp_tool_errors": total("mcp_tool_errors"),
+        "mcp_tool_limit_hits": total("mcp_tool_limit_hits"),
+        "mcp_tools": list(resolved.mcp_tools),
+        "mcp_max_calls_per_probe": resolved.mcp_max_calls_per_probe,
         "chroma_enabled": resolved.chroma_enabled,
         "chroma_waits": total("chroma_waits"),
         # Worker-side observer loss during the stages (growth is a
@@ -8185,6 +8277,7 @@ def _run_claude_mem_family_parallel(
     families = _scenario_families(jobs, part2_full_round=False)
     run_counter: dict[str, int] = {"events": 0}
     run_lock = threading.Lock()
+    tool_definitions_by_probe: dict[str, Any] = {}
     run_token = uuid.uuid4().hex[:8]
     limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
     meter_limiter = proxy_limiter if proxy_limiter is not None else limiter
@@ -8309,6 +8402,12 @@ def _run_claude_mem_family_parallel(
                     continue
                 try:
                     memory = backend.recall(query)
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        run_lock,
+                    )
                 except (MemoryBackendError, ContextOverflow) as exc:
                     trace = (
                         _empty_overflow_trace(job, arm, exc)
@@ -8353,6 +8452,7 @@ def _run_claude_mem_family_parallel(
                         if judge_client is not None
                         else None,
                         live_capture=None,
+                        memory_tools=probe_tools,
                     )
                 except ProviderError as exc:
                     out[index] = (
@@ -8449,6 +8549,7 @@ def _run_claude_mem_family_parallel(
         guard,
         generation_gate,
         results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
     )
 
 
@@ -9278,6 +9379,8 @@ def _run_honcho_family_parallel(
     families = _honcho_families(jobs)
     expected_captures = _honcho_expected_captures(config, families)
     run_token = uuid.uuid4().hex[:8]
+    tool_definitions_by_probe: dict[str, Any] = {}
+    honcho_tool_lock = threading.Lock()
 
     limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
     thread_state = threading.local()
@@ -9404,6 +9507,12 @@ def _run_honcho_family_parallel(
                     continue
                 try:
                     memory = _honcho_recall(backend, query, str(job["probe_id"]))
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        honcho_tool_lock,
+                    )
                 except MemoryBackendError as exc:
                     out[index] = (
                         _attach_hook_events(
@@ -9422,7 +9531,6 @@ def _run_honcho_family_parallel(
                         stage_row(backend, before, job),
                     )
                     continue
-                row = stage_row(backend, before, job)
                 if dispatcher is not None:
                     dispatcher.emit(
                         "memory_recalled",
@@ -9455,6 +9563,7 @@ def _run_honcho_family_parallel(
                         if judge_client is not None
                         else None,
                         live_capture=None,
+                        memory_tools=probe_tools,
                     )
                 except ProviderError as exc:
                     out[index] = (
@@ -9462,10 +9571,23 @@ def _run_honcho_family_parallel(
                             _provider_error_trace(job, arm, exc), dispatcher
                         ),
                         list(provider.records[calls_start:]),
-                        row,
+                        stage_row(backend, before, job),
                     )
                     continue
-                out[index] = (result["trace"], list(result["calls"]), row)
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                out[index] = (
+                    result["trace"],
+                    list(result["calls"]),
+                    stage_row(backend, before, job),
+                )
         finally:
             close = getattr(backend, "close", None)
             if callable(close):
@@ -9578,7 +9700,15 @@ def _run_honcho_family_parallel(
                 except Exception:
                     pass
     return _assemble_and_write_arm_bundle(
-        config, arm, jobs, hashes, derived, guard, generation_gate, results
+        config,
+        arm,
+        jobs,
+        hashes,
+        derived,
+        guard,
+        generation_gate,
+        results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
     )
 
 
@@ -10151,7 +10281,9 @@ def _aggregate_letta_stats(
         "embedding_tokens": 0,
         "embedding_cost_usd": 0.0,
         **_route_failure_metrics(arm_memory_stats),
-        "mcp_tool_calls": 0,
+        "mcp_tool_calls": total("mcp_tool_calls"),
+        "mcp_tool_errors": total("mcp_tool_errors"),
+        "mcp_tool_limit_hits": total("mcp_tool_limit_hits"),
         "metering_complete": all(
             bool(row.get("metering_complete")) for row in arm_memory_stats
         ),
@@ -10194,6 +10326,8 @@ def _run_letta_family_parallel(
     workers = _workers_of(config)
     families = _letta_families(jobs)
     run_token = uuid.uuid4().hex[:8]
+    run_lock = threading.Lock()
+    tool_definitions_by_probe: dict[str, Any] = {}
     limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
     thread_state = threading.local()
     created_providers: list[Any] = []
@@ -10292,6 +10426,12 @@ def _run_letta_family_parallel(
                     continue
                 try:
                     memory = _hindsight_recall(backend, query, str(job["probe_id"]))
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        run_lock,
+                    )
                 except MemoryBackendError as exc:
                     out[index] = (
                         _attach_hook_events(
@@ -10301,7 +10441,6 @@ def _run_letta_family_parallel(
                         stage_row(backend, before, job),
                     )
                     continue
-                row = stage_row(backend, before, job)
                 if dispatcher is not None:
                     dispatcher.emit(
                         "memory_recalled",
@@ -10334,6 +10473,7 @@ def _run_letta_family_parallel(
                         if judge_client is not None
                         else None,
                         live_capture=None,
+                        memory_tools=probe_tools,
                     )
                 except ProviderError as exc:
                     out[index] = (
@@ -10341,10 +10481,23 @@ def _run_letta_family_parallel(
                             _provider_error_trace(job, arm, exc), dispatcher
                         ),
                         list(provider.records[calls_start:]),
-                        row,
+                        stage_row(backend, before, job),
                     )
                     continue
-                out[index] = (result["trace"], list(result["calls"]), row)
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                out[index] = (
+                    result["trace"],
+                    list(result["calls"]),
+                    stage_row(backend, before, job),
+                )
         finally:
             close = getattr(backend, "close", None)
             if callable(close):
@@ -10420,7 +10573,15 @@ def _run_letta_family_parallel(
                 except Exception:
                     pass
     return _assemble_and_write_arm_bundle(
-        config, arm, jobs, hashes, derived, guard, generation_gate, results
+        config,
+        arm,
+        jobs,
+        hashes,
+        derived,
+        guard,
+        generation_gate,
+        results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
     )
 
 
@@ -10487,6 +10648,7 @@ def _run_supermemory_family_parallel(
     workdir = supermemory_work_root(config, arm)
     prepared: dict[str, Any] = {}
     family_backends: dict[str, Any] = {}
+    tool_definitions_by_probe: dict[str, Any] = {}
     server_holder: list[Any] = []
 
     def new_backend(scenario_id: str) -> Any:
@@ -10574,6 +10736,12 @@ def _run_supermemory_family_parallel(
                 try:
                     # Generic probe_id-aware recall call (shared helper).
                     memory = _hindsight_recall(backend, query, str(job["probe_id"]))
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        run_lock,
+                    )
                 except MemoryBackendError as exc:
                     out[index] = (
                         _attach_hook_events(
@@ -10592,7 +10760,6 @@ def _run_supermemory_family_parallel(
                         stage_row(backend, before, job),
                     )
                     continue
-                row = stage_row(backend, before, job)
                 if dispatcher is not None:
                     dispatcher.emit(
                         "memory_recalled",
@@ -10625,6 +10792,7 @@ def _run_supermemory_family_parallel(
                         if judge_client is not None
                         else None,
                         live_capture=None,
+                        memory_tools=probe_tools,
                     )
                 except ProviderError as exc:
                     out[index] = (
@@ -10632,10 +10800,23 @@ def _run_supermemory_family_parallel(
                             _provider_error_trace(job, arm, exc), dispatcher
                         ),
                         list(provider.records[calls_start:]),
-                        row,
+                        stage_row(backend, before, job),
                     )
                     continue
-                out[index] = (result["trace"], list(result["calls"]), row)
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                out[index] = (
+                    result["trace"],
+                    list(result["calls"]),
+                    stage_row(backend, before, job),
+                )
         finally:
             close = getattr(backend, "close", None)
             if callable(close):
@@ -10793,7 +10974,15 @@ def _run_supermemory_family_parallel(
                 except Exception:
                     pass
     return _assemble_and_write_arm_bundle(
-        config, arm, jobs, hashes, derived, guard, generation_gate, results
+        config,
+        arm,
+        jobs,
+        hashes,
+        derived,
+        guard,
+        generation_gate,
+        results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
     )
 
 
@@ -10884,12 +11073,19 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
             derived_calls += sum(
                 int(row["rounds_planned"]) for row in cognee_family_rows
             )
-        # claude-mem reserves one guard call per replayed stage.
+        # claude-mem reserves one guard call per replayed stage plus read-only MCP turns.
         if (
             "claude_mem" in config["arms"]
             and config.get("_claude_mem_config") is not None
         ):
             derived_calls += _claude_mem_planned_stages(jobs)
+            derived_calls += len(jobs) * int(
+                getattr(
+                    config["_claude_mem_config"],
+                    "mcp_max_calls_per_probe",
+                    DEFAULT_MEMORY_TOOL_MAX_CALLS,
+                )
+            )
         # Memobase inserts reserve one guard call per ChatBlob insert;
         # the server's extraction spend is settled through the
         # /memobase/ gateway route (registered by the server module).
@@ -10897,19 +11093,21 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
             derived_calls += _memobase_expected_inserts(
                 _scenario_families(jobs, part2_full_round=False)
             )
-        # Honcho captures reserve one guard call per planned segment
+        # Honcho captures reserve one guard call per planned segment plus tool turns
         # (route /honcho/, registered by the honcho server module).
         if "honcho" in config["arms"] and config.get("_honcho_config") is not None:
             honcho_family_rows = _honcho_families(jobs)
             derived_calls += sum(
                 int(row["rounds_planned"]) for row in honcho_family_rows
             )
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
         # Letta: every probe checkpoint runs one dream whose LLM calls
-        # each reserve one guard call at the model front.
+        # each reserve one guard call at the model front, plus read-only MemFS tool turns.
         if "letta" in config["arms"] and config.get("_letta_config") is not None:
             derived_calls += _letta_checkpoint_count(jobs) * int(
                 config["_letta_config"].limits.calls_per_dream_reserve
             )
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
         # LangMem manager generations draw on the guard through the
         # counting-only manager gate: reserve = expected manager invokes
         # * K (LANGMEM_CALLS_PER_INVOKE_RESERVE: trustcall's three attempts,
@@ -10920,9 +11118,9 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
                 _langmem_expected_calls(langmem_families)
                 * LANGMEM_CALLS_PER_INVOKE_RESERVE
             )
-        # Supermemory captures reserve one guard call per planned
-        # segment; the /supermemory/ gateway route is registered by the
-        # server module at arm start (same pattern as hindsight).
+        # Supermemory captures reserve one guard call per planned segment plus
+        # search_memory turns; the /supermemory/ gateway route is registered
+        # by the server module at arm start (same pattern as hindsight).
         if (
             "supermemory" in config["arms"]
             and config.get("_supermemory_config") is not None
@@ -10931,10 +11129,11 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
             derived_calls += sum(
                 int(row["rounds_planned"]) for row in supermemory_family_rows
             )
-        # Graphiti reserves one guard call per planned episode (one per
-        # segment record; dialogue-free records reserve nothing).
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
+        # Graphiti reserves one guard call per planned episode plus MCP search turns.
         if "graphiti" in config["arms"] and config.get("_graphiti_config") is not None:
             derived_calls += _graphiti_planned_episodes(jobs)
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
         # Semantic judge: at most one per-probe batch call per job.
         if config.get("judge_enabled"):
             derived_calls += len(jobs)

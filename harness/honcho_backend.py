@@ -71,12 +71,13 @@ reflection, then the probe):
    ``prompt`` with the probe query; nothing is written.
 
 Recall shaping: ``recall`` returns the ``<honcho-memory>`` block (at
-most five representation lines plus the peer card), a line pointing
-the agent at Honcho MCP tools, and a link to the Honcho web app. The
-harness keeps the whole block (the plugin's own 5-line limit; no
-harness item cap) with no benchmark injection cap; the MCP hint and the web link are dropped
-because no MCP server is registered in the harness (hook entrypoints
-only) and the web app is not reachable for a local server.
+most five representation lines plus the peer card) and the plugin's
+tool hint line; the unreachable ``app.honcho.dev`` web link is dropped.
+The harness keeps the whole block (the plugin's own 5-line limit; no
+harness item cap) with no benchmark injection cap, and exposes Honcho's
+official read-only tools (``honcho_search``, ``honcho_get_peer_context``,
+``honcho_chat``) via ``probe_tools()`` against the local Honcho server.
+Every tool call settles its LLM/embedding spend through the metering proxy.
 """
 
 from __future__ import annotations
@@ -108,6 +109,8 @@ from harness.config_env import ConfigEnvError, expand_config_env
 from harness.mem0_oss_backend import MemoryBackendError, split_rounds
 from harness.run_retention import KEEP_STORE_DEFAULT
 from harness.session_action_baselines import (
+    CallableMemoryTools,
+    DEFAULT_MEMORY_TOOL_MAX_CALLS,
     MemoryContext,
     SessionActionError,
     pack_complete_context,
@@ -156,16 +159,21 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "probe-fork is recall-only: a fresh plugin home and Codex session id fire "
     "SessionStart->recall and UserPromptSubmit->prompt with the probe query; "
     "the plugin's recall is the peer context (representation + peer card), "
-    "not conditioned on the query, as in real Codex life",
-    "recall shaping: the <honcho-memory> block is kept whole (the plugin renders "
-    "at most 5 lines; no harness item cap), no benchmark injection cap; the MCP tool hint and "
-    "the app.honcho.dev link are dropped (no MCP server is registered in the "
-    "harness, hook entrypoints only; the web app is cloud)",
-    "deriver batching stays at developer defaults (512-token work units, "
-    "30-minute max age on the wall clock); DERIVER_WORKERS scales with the "
-    "run's workers (1 worker per parallel family, matching 1 worker per user "
-    "in real usage) so parallel families do not serialize behind a single "
-    "worker; a stage tail can wait up to 30 minutes, so barrier_timeout_s=3600",
+    "plus Honcho's official read-only tools (honcho_search, "
+    "honcho_get_peer_context, honcho_chat) on the local Honcho API",
+    "recall shaping: the <honcho-memory> block and the plugin's MCP tool hint "
+    "are kept (no benchmark injection cap), while the unreachable "
+    "app.honcho.dev web link is dropped; probe-time honcho_search / "
+    "honcho_get_peer_context / honcho_chat calls run read-only against the "
+    "family workspace on the local server and settle through the metering proxy",
+    "deriver batching keeps 512-token work units; age-flushing max age is "
+    "set to 120 s (wall clock; vendor default 1800 s) so sub-512-token "
+    "stage tails flush without a 30-minute idle stall; DERIVER_WORKERS "
+    "scales with the run's workers (1 worker per parallel family, matching "
+    "1 worker per user in real usage) so parallel families do not serialize "
+    "behind a single worker; barrier_timeout_s=3600; when a scenario has "
+    "no recorded message timestamps, _dream_gate falls back to the "
+    "monotonic rendered rollout clock",
     "dreams: the developer's thresholds (50 new explicit conclusions, 8 hours "
     "between dreams) are applied on the recorded session clock at each "
     "barrier and scheduled through the developer's schedule_dream endpoint; "
@@ -1149,6 +1157,9 @@ class _Counters:
     recall_calls: int = 0
     recall_retries: int = 0
     recall_lines_dropped: int = 0
+    mcp_tool_calls: int = 0
+    mcp_tool_errors: int = 0
+    mcp_tool_limit_hits: int = 0
     flush_calls: int = 0
     messages_queued: int = 0
     dream_requests: int = 0
@@ -1206,6 +1217,9 @@ _STATS_INT_KEYS = (
     "recall_retries",
     "recall_lines_dropped",
     "search_calls",
+    "mcp_tool_calls",
+    "mcp_tool_errors",
+    "mcp_tool_limit_hits",
     "flush_calls",
     "messages_queued",
     "dream_requests",
@@ -1283,6 +1297,7 @@ class HonchoBackend:
             run_counter if run_counter is not None else {"rounds": 0}
         )
         self._run_lock = run_lock if run_lock is not None else threading.Lock()
+        self._tool_lock = threading.Lock()
         with self._run_lock:
             self._ensure_telescope_baseline_locked()
         self.guard = guard
@@ -1302,6 +1317,7 @@ class HonchoBackend:
         self._ts_tick = 0.0
         self._history_start: float | None = None
         self._history_floor: float | None = None
+        self._last_rendered_ts: float | None = None
         self._last_tool_ts: float | None = None
         # Dream gate state per observed peer, on the recorded clock.
         self._dream_baseline: dict[str, int] = {}
@@ -1647,6 +1663,8 @@ class HonchoBackend:
             )
             if rendered.real_time:
                 self._history_floor = rendered.last_ts
+            if rendered.last_ts is not None:
+                self._last_rendered_ts = float(rendered.last_ts)
             if len(rendered.records) > 1:
                 self._ts_tick += float(len(rendered.records) - 1)
             self._stats.dropped_intermediate_assistant += int(
@@ -1828,9 +1846,13 @@ class HonchoBackend:
                 "honcho: dream gate requires the server schedule_dream "
                 f"endpoint (scenario {self.scenario_id})"
             )
-        source_now = self._history_floor
+        source_now = (
+            self._history_floor
+            if self._history_floor is not None
+            else self._last_rendered_ts
+        )
         if source_now is None:
-            # Fail closed: without the recorded source clock the
+            # Fail closed: without any recorded or rendered rollout clock the
             # min-hours-between-dreams threshold cannot be evaluated;
             # scheduling anyway would bypass it silently.
             self._fail(
@@ -2338,11 +2360,24 @@ class HonchoBackend:
             separator="\n",
         )
         text = f"{open_tag}\n{body}\n{close_tag}" if body else ""
+        hint_lines = [
+            line.strip()
+            for line in injected.splitlines()
+            if "honcho memory tools" in line.casefold()
+            and "honcho.dev" not in line.casefold()
+        ]
+        if hint_lines:
+            candidate = f"{text}\n{hint_lines[0]}" if text else hint_lines[0]
+            if (
+                self.budget_tokens is None
+                or token_count(candidate) <= self.budget_tokens
+            ):
+                text = candidate
         omitted_total = int(omitted)
         diagnostics: dict[str, Any] = {
             "backend": self.name,
             "deviation": HONCHO_RENDER_DEVIATION,
-            "probe_read_path": "plugin_hook_fork_recall_only",
+            "probe_read_path": "plugin_hook_fork_recall_plus_honcho_tools",
             "context_limit": None,
             "returned_count": len(items_all),
             "selected_indices": selected,
@@ -2361,6 +2396,201 @@ class HonchoBackend:
             item_count=len(selected),
             omitted_count=omitted_total,
             diagnostics=diagnostics,
+        )
+
+    # -- read-only probe tools ---------------------------------------------------
+
+    def _run_honcho_tool(
+        self, tool_name: str, fn: Callable[[], str]
+    ) -> tuple[str, bool]:
+        self.prepare()
+        try:
+            text = fn()
+        except Exception as exc:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            raise MemoryBackendError(
+                f"honcho: {tool_name} failed for scenario {self.scenario_id}: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        finally:
+            if self._proxy_snapshot():
+                self._settle_proxy(stage_captures=0)
+        with self._tool_lock:
+            self._stats.mcp_tool_calls += 1
+        return text, False
+
+    def _tool_honcho_search(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "query must be a non-empty string", True
+        raw_limit = arguments.get("limit", 10)
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, (int, float)) or int(raw_limit) <= 0:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "limit must be a positive integer", True
+        limit = min(int(raw_limit), 50)
+
+        def _exec() -> str:
+            rows = self.server.peer_search(
+                self.workspace, PEER_NAME, query, limit=limit
+            )
+            if not rows:
+                return "No matching messages found in Honcho."
+            lines: list[str] = []
+            for row in rows:
+                stamp = row.get("created_at") or ""
+                peer_id = row.get("peer_id") or ""
+                content = str(row.get("content") or "").strip()
+                prefix = f"[{stamp}] " if stamp else ""
+                who = f"{peer_id}: " if peer_id else ""
+                if content:
+                    lines.append(f"{prefix}{who}{content}")
+            return "\n".join(lines) or "No matching messages found in Honcho."
+
+        return self._run_honcho_tool("honcho_search", _exec)
+
+    def _tool_honcho_get_peer_context(
+        self, arguments: Mapping[str, Any]
+    ) -> tuple[str, bool]:
+        query = str(arguments.get("search_query") or "").strip()
+        if not query:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "search_query must be a non-empty string", True
+        raw_top_k = arguments.get("search_top_k", 10)
+        if isinstance(raw_top_k, bool) or not isinstance(raw_top_k, (int, float)) or int(raw_top_k) <= 0:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "search_top_k must be a positive integer", True
+        top_k = min(int(raw_top_k), 50)
+
+        def _exec() -> str:
+            rep = self.server.peer_representation(
+                self.workspace, PEER_NAME, query, search_top_k=top_k
+            )
+            return rep.strip() or "No peer context conclusions found."
+
+        return self._run_honcho_tool("honcho_get_peer_context", _exec)
+
+    def _tool_honcho_chat(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "query must be a non-empty string", True
+        level = arguments.get("reasoning_level")
+        level_str = str(level).strip() if isinstance(level, str) and level.strip() else None
+        if level_str is not None and level_str not in {"minimal", "low", "medium", "high", "max"}:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return (
+                "reasoning_level must be one of minimal, low, medium, high, max",
+                True,
+            )
+
+        def _exec() -> str:
+            answer = self.server.peer_chat(
+                self.workspace, PEER_NAME, query, reasoning_level=level_str
+            )
+            return answer.strip() or "No answer found in Honcho memory."
+
+        return self._run_honcho_tool("honcho_chat", _exec)
+
+    def _note_tool_limit_hit(self) -> None:
+        with self._tool_lock:
+            self._stats.mcp_tool_limit_hits += 1
+
+    def probe_tools(self) -> CallableMemoryTools:
+        """Official Honcho read-only tools matching codex-honcho SKILL.md."""
+
+        self.prepare()
+        tools = [
+            {
+                "name": "honcho_search",
+                "description": (
+                    "Semantic lookup over past user/assistant messages in Honcho."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "The search query.",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Maximum number of messages to return (default 10).",
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "honcho_get_peer_context",
+                "description": (
+                    "Query Honcho's structured user representation (conclusions "
+                    "and facts) filtered by semantic search."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "search_query": {
+                            "type": "string",
+                            "description": "Semantic search query for relevant conclusions.",
+                        },
+                        "search_top_k": {
+                            "type": "integer",
+                            "description": "Number of semantically relevant conclusions to return (default 10).",
+                        },
+                    },
+                    "required": ["search_query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "honcho_chat",
+                "description": (
+                    "Ask Honcho's dialectic agent a natural-language question "
+                    "about the user's history, decisions, and exact values."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Natural-language question about the user's history.",
+                        },
+                        "reasoning_level": {
+                            "type": "string",
+                            "enum": ["minimal", "low", "medium", "high", "max"],
+                            "description": "Optional reasoning depth (default server 'low').",
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
+        return CallableMemoryTools(
+            tools,
+            handlers={
+                "honcho_search": self._tool_honcho_search,
+                "honcho_get_peer_context": self._tool_honcho_get_peer_context,
+                "honcho_chat": self._tool_honcho_chat,
+            },
+            max_calls=DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            on_limit_hit=self._note_tool_limit_hit,
         )
 
     # -- stats / close ------------------------------------------------------------
@@ -2425,7 +2655,9 @@ class HonchoBackend:
             "metering_complete": bool(s.metering_complete),
             "cap_exceeded": bool(s.cap_exceeded),
             "queue_drained_last": bool(s.queue_drained_last),
-            "mcp_tool_calls": 0,
+            "mcp_tool_calls": s.mcp_tool_calls,
+            "mcp_tool_errors": s.mcp_tool_errors,
+            "mcp_tool_limit_hits": s.mcp_tool_limit_hits,
             "workspace": self.workspace,
             "error": (
                 f"{type(self._error).__name__}: {self._error}"
@@ -2454,7 +2686,6 @@ class HonchoBackend:
         )
         row["embedding_cost_usd"] = 0.0
         row["rounds_submitted"] = row["captures"]
-        row["mcp_tool_calls"] = 0
         row["queue_drained_last"] = bool(after.get("queue_drained_last"))
         row["metering_complete"] = bool(after.get("metering_complete"))
         row["cap_exceeded"] = bool(after.get("cap_exceeded"))

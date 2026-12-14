@@ -718,7 +718,7 @@ def test_backend_dreams_cumulative_history_per_checkpoint(tmp_path: Path) -> Non
     backend.ingest_rounds([_segment("first ask", 1764000000.0)])
     memory = backend.recall("q", probe_id="p1")
     assert "first ask" in memory.text
-    assert memory.diagnostics["query_used"] is True
+    assert memory.diagnostics["probe_read_path"] == lb.LETTA_PROBE_READ_PATH
     assert memory.diagnostics["memfs_format"] == "memfs-v2"
     row = backend.stats_delta(before)
     assert row["extraction_calls"] == 3 and row["captures"] == 1 and row["dream_runs"] == 1
@@ -845,77 +845,62 @@ def _full_memfs_backend(tmp_path: Path) -> lb.LettaBackend:
     )
 
 
-def test_recall_finds_deferred_fact_by_query_and_keeps_core(tmp_path: Path) -> None:
-    """Regression for the R3 case: the fact lives only in a deferred
-    file (projects/hermes.md, 1800), never in the core projection."""
+def test_recall_injects_native_core_only_without_deferred_bodies(tmp_path: Path) -> None:
+    """Deferred files stay indexed only; the agent inspects them via probe_tools()."""
     backend = _full_memfs_backend(tmp_path)
     memory = backend.recall("which port did the hermes gateway use", probe_id="p1")
-    assert "1800" in memory.text and "HERMES_FACT_1800" in memory.text
-    assert '<memory-file path="projects/hermes.md">' in memory.text
-    assert "OTHER_FACT_ZEBRA" not in memory.text
-    assert "SKILL_FACT_CANARY" not in memory.text
-    # Core blocks are still delivered whole, ahead of the search hits.
-    assert "<persona>" in memory.text and "PERSONA_MARKER" in memory.text
-    assert "<human>" in memory.text and "plain user turn" in memory.text
-    assert "<memory>" in memory.text
-    assert memory.diagnostics["probe_read_path"] == lb.LETTA_PROBE_READ_PATH
-    assert memory.diagnostics["probe_deviation"] == lb.LETTA_PROBE_DEVIATION
-    assert memory.diagnostics["query_used"] is True
-    matches = memory.diagnostics["memfs_search_matches"]
-    assert [match["path"] for match in matches] == ["projects/hermes.md"]
-    assert matches[0]["distinct_terms"] == 3 and matches[0]["frequency"] >= 3
-
-
-def test_recall_finds_skill_file_by_query(tmp_path: Path) -> None:
-    backend = _full_memfs_backend(tmp_path)
-    memory = backend.recall("kubectl canary rollout promotion", probe_id="p1")
-    assert "SKILL_FACT_CANARY" in memory.text
-    assert '<memory-file path="skills/deploy/SKILL.md">' in memory.text
-    assert "HERMES_FACT_1800" not in memory.text
-    paths = [m["path"] for m in memory.diagnostics["memfs_search_matches"]]
-    assert paths == ["skills/deploy/SKILL.md"]
-
-
-def test_recall_without_matches_returns_core_projection_only(tmp_path: Path) -> None:
-    backend = _full_memfs_backend(tmp_path)
-    memory = backend.recall("quokka photon xylophone", probe_id="p1")
     for marker in ("HERMES_FACT_1800", "OTHER_FACT_ZEBRA", "SKILL_FACT_CANARY"):
         assert marker not in memory.text
-    assert memory.diagnostics["memfs_search_match_count"] == 0
-    assert memory.diagnostics["memfs_search_matches"] == []
-    assert "<persona>" in memory.text and "<human>" in memory.text
+    assert "<persona>" in memory.text and "PERSONA_MARKER" in memory.text
+    assert "<human>" in memory.text and "plain user turn" in memory.text
+    assert '<directory path="projects/" index="projects/MEMORY.md"' not in memory.text
+    assert memory.diagnostics["probe_read_path"] == lb.LETTA_PROBE_READ_PATH
+    assert memory.diagnostics["probe_deviation"] == lb.LETTA_PROBE_DEVIATION
     agent_id = memory.diagnostics["agent_id"]
     core = lb.render_core_memory(backend.memory_dir(agent_id))
     assert memory.text == core.text
-    assert backend.recall("", probe_id="p1").text == core.text
 
 
-def test_recall_is_deterministic(tmp_path: Path) -> None:
+def test_probe_tools_list_grep_and_read_committed_memfs(tmp_path: Path) -> None:
     backend = _full_memfs_backend(tmp_path)
-    query = "which port did the hermes gateway use"
-    first = backend.recall(query, probe_id="p1")
-    second = backend.recall(query, probe_id="p1")
-    assert first.text.encode("utf-8") == second.text.encode("utf-8")
-    assert first.chunks == second.chunks
-    assert (
-        first.diagnostics["memfs_search_matches"]
-        == second.diagnostics["memfs_search_matches"]
-    )
-    assert (
-        first.diagnostics["memfs_search_terms"]
-        == second.diagnostics["memfs_search_terms"]
-    )
+    backend.recall("q", probe_id="p1")
+    tools = backend.probe_tools()
+    assert [d["function"]["name"] for d in tools.definitions] == [
+        "memfs_list",
+        "memfs_grep",
+        "memfs_read",
+    ]
+    assert tools.max_calls == 8
 
+    listed, err = tools.call("memfs_list", {})
+    assert err is False
+    assert "projects/hermes.md" in listed
+    assert "skills/deploy/SKILL.md" in listed
 
-def test_recall_query_selects_different_deferred_bodies(tmp_path: Path) -> None:
-    backend = _full_memfs_backend(tmp_path)
-    hermes = backend.recall("hermes gateway port 1800", probe_id="p1")
-    zebra = backend.recall("zebra quilting indigo thread", probe_id="p2")
-    assert "HERMES_FACT_1800" in hermes.text and "OTHER_FACT_ZEBRA" not in hermes.text
-    assert "OTHER_FACT_ZEBRA" in zebra.text and "HERMES_FACT_1800" not in zebra.text
-    assert hermes.text != zebra.text
-    empty = backend.recall("quokka photon xylophone", probe_id="p3")
-    assert "HERMES_FACT_1800" not in empty.text and "OTHER_FACT_ZEBRA" not in empty.text
+    proj_listed, err = tools.call("memfs_list", {"path": "projects"})
+    assert err is False
+    assert "projects/hermes.md" in proj_listed
+    assert "skills/deploy/SKILL.md" not in proj_listed
+
+    grep_text, err = tools.call("memfs_grep", {"query": "1800"})
+    assert err is False
+    assert "projects/hermes.md:" in grep_text and "HERMES_FACT_1800" in grep_text
+
+    body, err = tools.call("memfs_read", {"path": "projects/hermes.md"})
+    assert err is False and "HERMES_FACT_1800" in body
+
+    skill_body, err = tools.call("memfs_read", {"path": "skills/deploy/SKILL.md"})
+    assert err is False and "SKILL_FACT_CANARY" in skill_body
+
+    for bad_path in ("../secret", "/etc/passwd", ".git/HEAD", "missing.md"):
+        msg, is_err = tools.call("memfs_read", {"path": bad_path})
+        assert is_err is True and msg
+
+    stats = backend.stats()
+    assert stats["mcp_tool_calls"] == 9
+    assert stats["mcp_tool_errors"] == 4
+    tools.note_limit_hit()
+    assert backend.stats()["mcp_tool_limit_hits"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -933,11 +918,10 @@ def test_shipped_scenario_loads_letta_block() -> None:
     assert config["letta_file_sha256"]
     block = config["letta"]
     assert block["probe_read_path"] == lb.LETTA_PROBE_READ_PATH
-    assert block["probe_read_path"] != "core_memory_projection"
+    assert block["probe_read_path"] == "core_memory_projection_plus_memfs_tools"
+    assert block["agent_tools"]["tools"] == ["memfs_list", "memfs_grep", "memfs_read"]
     assert block["deviations"][0] == lb.LETTA_DREAM_DEVIATION
     assert lb.LETTA_PROBE_DEVIATION in block["deviations"]
-    assert not any("only as its index" in item for item in block["deviations"])
-    assert not any("query is unused" in item for item in block["deviations"])
     assert any("Letta Cloud is never used" in item for item in block["deviations"])
     jobs = runner.build_jobs(config)[0]
     assert runner._letta_checkpoint_count(jobs) == len(jobs)
@@ -975,6 +959,10 @@ def test_runner_offline_full_run_with_fake_letta_server(tmp_path: Path) -> None:
     assert manifest["letta_file_sha256"] == config["letta_file_sha256"]
     assert manifest["letta"]["server"]["letta_version"] == "0.34.98"
     assert manifest["letta"]["server"]["reconcile"] == {"complete": True}
+    for contract in manifest["output_contracts_by_probe"].values():
+        names = [t["function"]["name"] for t in contract["tools"]]
+        assert names[-1] == "finish"
+        assert {"memfs_list", "memfs_grep", "memfs_read"} <= set(names)
     metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
     extraction = metrics["memory_extraction"]
     probes = [json.loads(line) for line in (bundle_dir / "probes.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]

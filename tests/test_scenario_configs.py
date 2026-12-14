@@ -470,7 +470,7 @@ def test_all_honcho_config_loads_with_corpus_paths() -> None:
     assert resolved is not None
     assert resolved.server_version == "3.8.0"
     assert resolved.embedding_dimensions == 1536
-    assert config["honcho"]["probe_read_path"] == "plugin_hook_fork_recall_only"
+    assert config["honcho"]["probe_read_path"] == "plugin_hook_fork_recall_plus_honcho_tools"
     assert config["honcho"]["topology"] == "one_server"
     assert config["honcho"]["plugin"]["version"] == "0.1.1"
     assert "honcho.dev" not in json.dumps(resolved.redacted_dict())

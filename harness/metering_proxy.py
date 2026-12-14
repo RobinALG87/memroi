@@ -548,6 +548,7 @@ class MeteringProxy:
         # GatewayProxy.register_route (None for a standalone proxy with
         # its own listener: no gateway, no cache-key injection).
         self._gateway_cache_key_base: str | None = None
+        self._gateway_cache_key_gen = 0
         self._gateway_container_base_url: str | None = None
         self._gateway_host_base_url: str | None = None
         self._lock = threading.Lock()
@@ -688,6 +689,13 @@ class MeteringProxy:
             return dict(self._counters)
 
     # -- internals ---------------------------------------------------------
+
+    def _gateway_cache_key_locked(self) -> str:
+        route_label = self._route_name or "route"
+        base = f"memroi-gw-{self._gateway_cache_key_base}-{route_label}"
+        if self._gateway_cache_key_gen > 0:
+            return f"{base}-f{self._gateway_cache_key_gen}"
+        return base
 
     def _record(self, row: dict[str, Any]) -> None:
         with self._lock:
@@ -1099,6 +1107,7 @@ class MeteringProxy:
         # Non-JSON bodies and standalone (non-gateway) proxies are
         # forwarded exactly as sent.
         prompt_cache_key_used: str | None = None
+        gateway_owned_cache_key = False
         if kind == "llm" and request_body_is_json_object:
             existing_cache_key = request_body.get("prompt_cache_key")
             if isinstance(existing_cache_key, str):
@@ -1108,8 +1117,8 @@ class MeteringProxy:
                 or existing_cache_key is None
                 or existing_cache_key is False
             ):
-                route_label = self._route_name or "route"
-                candidate = f"memroi-gw-{self._gateway_cache_key_base}-{route_label}"
+                with self._lock:
+                    candidate = self._gateway_cache_key_locked()
                 injected_raw = _inject_prompt_cache_key(raw, candidate)
                 if injected_raw is not None:
                     raw = injected_raw
@@ -1118,18 +1127,19 @@ class MeteringProxy:
                         "prompt_cache_key": candidate,
                     }
                     prompt_cache_key_used = _ledger_safe_cache_key(candidate)
+                    gateway_owned_cache_key = True
 
-        # Cache-cost hash chain (opt-in, LLM leg only): computed ONCE
-        # here, on the final body after every rewrite and the
-        # prompt_cache_key splice above, before the retry loop -- the
-        # same seq and chain therefore stamp the pending-retry rows,
-        # the unanswered row and the final row of this logical request.
-        # The canonical form strips prompt_cache_key and the sampling
-        # fields, so the splice itself never changes the chain.
-        # Requests refused earlier (auth/stream) never reach here and
-        # consume no seq. A chain failure must never break the proxied
-        # call: the request then simply carries no chain fields and the
-        # offline simulator marks that row incomplete.
+        # Cache-cost hash chain (opt-in, LLM leg only): compute the chain
+        # hashes ONCE here, on the final body after every rewrite and the
+        # prompt_cache_key splice above, before the retry loop. The seq is
+        # allocated only once an attempt is actually forwarded upstream, so
+        # requests refused earlier (auth/stream) or expiring in the limiter
+        # before any forward (deadline_before_forward) consume no seq and
+        # cannot leave gaps or zero-prompt chained rows. A chain failure
+        # must never break the proxied call: the request then simply carries
+        # no chain fields and the offline simulator marks that row
+        # incomplete.
+        computed_chain: dict[str, Any] | None = None
         cache_chain_fields: dict[str, Any] = {}
         if self._cache_chain and kind == "llm":
             try:
@@ -1141,11 +1151,6 @@ class MeteringProxy:
                 )
             except Exception:
                 computed_chain = None
-            if computed_chain is not None:
-                with self._lock:
-                    self._cache_chain_seq += 1
-                    chain_seq = self._cache_chain_seq
-                cache_chain_fields = {"cache_chain_seq": chain_seq, **computed_chain}
 
         # Real deadline for retrying routes: every attempt — the first
         # included — must finish within this route's own request
@@ -1172,6 +1177,7 @@ class MeteringProxy:
         # attempt's answer and must never mark the final row unanswered:
         # nothing was sent, nothing could have been charged.
         final_attempt_forwarded = False
+        any_forwarded = False
         while True:
             status, content_type, response_body, retry_after, forwarded = self._forward(
                 kind, raw, request_body, deadline=deadline
@@ -1188,6 +1194,12 @@ class MeteringProxy:
                     last_response_body,
                 )
                 break
+            any_forwarded = True
+            if computed_chain is not None and not cache_chain_fields:
+                with self._lock:
+                    self._cache_chain_seq += 1
+                    chain_seq = self._cache_chain_seq
+                cache_chain_fields = {"cache_chain_seq": chain_seq, **computed_chain}
             if pending_retry_row is not None:
                 # Only now is it certain another attempt really followed
                 # the absorbed answer, so only now is it ledgered/counted.
@@ -1201,6 +1213,9 @@ class MeteringProxy:
                 kind, status, retry_after, rate_retries, overload_retries, started
             )
             if delay is None:
+                if status in _OVERLOAD_STATUSES and gateway_owned_cache_key:
+                    with self._lock:
+                        self._gateway_cache_key_gen += 1
                 break
             pending_is_overload = status in _OVERLOAD_STATUSES
             pending_retry_row = {
@@ -1226,6 +1241,18 @@ class MeteringProxy:
                 pending_retry_row["prompt_cache_key"] = prompt_cache_key_used
             if cache_chain_fields:
                 pending_retry_row.update(cache_chain_fields)
+            if pending_is_overload and gateway_owned_cache_key:
+                with self._lock:
+                    self._gateway_cache_key_gen += 1
+                    new_candidate = self._gateway_cache_key_locked()
+                injected_retry = _inject_prompt_cache_key(raw, new_candidate)
+                if injected_retry is not None:
+                    raw = injected_retry
+                    request_body = {
+                        **request_body,
+                        "prompt_cache_key": new_candidate,
+                    }
+                    prompt_cache_key_used = _ledger_safe_cache_key(new_candidate)
             last_status, last_content_type, last_response_body = (
                 status,
                 content_type,
@@ -1266,6 +1293,8 @@ class MeteringProxy:
             row["prompt_cache_key"] = prompt_cache_key_used
         if cache_chain_fields:
             row.update(cache_chain_fields)
+        if kind == "llm" and not any_forwarded:
+            row["deadline_before_forward"] = True
         if kind == "llm" and status == 0 and final_attempt_forwarded:
             # Sent upstream, no answer: the provider may have charged
             # for this call while its usage is unrecorded. Only the

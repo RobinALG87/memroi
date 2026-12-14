@@ -294,6 +294,88 @@ class NoDatabaseWorker(FakeWorker):
         self.started = True
 
 
+MCP_TOOLS = [
+    {
+        "name": "search",
+        "description": "Smart search, step 1",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "limit": {"type": "number"}},
+            "required": ["query"],
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "timeline",
+        "description": "Step 2",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"anchor": {"type": "number"}, "query": {"type": "string"}},
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "get_observations",
+        "description": "Step 3",
+        "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {"ids": {"type": "array", "items": {"type": "number"}}},
+            "required": ["ids"],
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "dumb_search",
+        "description": "Dumb search",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "get_tool_uses",
+        "description": "Raw tool I/O",
+        "inputSchema": {"type": "object", "properties": {"ids": {"type": "array"}}},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "save_memory",
+        "description": "Save a note",
+        "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
+    },
+]
+
+
+class FakeMcp:
+    """Stands in for ``node scripts/mcp-server.cjs`` over stdio."""
+
+    def __init__(self, tools: list[dict[str, Any]] | None = None) -> None:
+        self.tools = json.loads(json.dumps(tools if tools is not None else MCP_TOOLS))
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.fail = False
+        self.closed = False
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return self.tools
+
+    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if self.fail:
+            raise RuntimeError("MCP server exited")
+        self.calls.append((name, dict(arguments)))
+        if name == "get_observations" and not arguments.get("ids"):
+            return {
+                "content": [{"type": "text", "text": "ids required"}],
+                "isError": True,
+            }
+        return {
+            "content": [
+                {"type": "text", "text": f"{name} result for {json.dumps(arguments)}"}
+            ]
+        }
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def _backend(
     tmp_path: Path,
     *,
@@ -304,6 +386,7 @@ def _backend(
     budget: int = 4096,
     effort: str | None = "minimal",
     run_counter: dict[str, int] | None = None,
+    mcp: FakeMcp | None = None,
     start_worker: bool = False,
 ) -> tuple[cm.ClaudeMemBackend, FakeWorker]:
     meter = meter if meter is not None else FakeMeter()
@@ -331,6 +414,7 @@ def _backend(
         sleep=clock.sleep,
         port=39001,
         run_counter=run_counter,
+        mcp_client_factory=(lambda _b: mcp) if mcp is not None else None,
     )
     return backend, worker
 
@@ -381,10 +465,17 @@ def test_shipped_config_resolves_run_model_and_pins() -> None:
         "hooks/codex-hooks.json",
     }
     assert resolved.plugin_root.endswith("claude-mem-17.3.5/package/plugin")
-    # Chroma on (the product default); no agent-side MCP tools.
+    # Chroma on (the product default) and default read-only MCP search tools.
     assert resolved.settings == {}
     assert resolved.chroma_enabled is True
-    assert not hasattr(resolved, "mcp_tools")
+    assert resolved.mcp_tools == (
+        "search",
+        "timeline",
+        "get_observations",
+        "dumb_search",
+        "get_tool_uses",
+    )
+    assert resolved.mcp_max_calls_per_probe == 8
     assert resolved.cache_dir.endswith("claude-mem-17.3.5/cache")
 
 
@@ -440,7 +531,11 @@ def test_redacted_dict_holds_references_never_secret_values(monkeypatch) -> None
             "max_output_tokens",
         ),
         (lambda raw: raw["llm"].pop("max_output_tokens"), "max_output_tokens"),
-        (lambda raw: raw.update(mcp={"tools": ["search"]}), "unknown top-level"),
+        (lambda raw: raw.update(mcp={"tools": []}), "mcp.tools"),
+        (lambda raw: raw.update(mcp={"tools": ["search", "search"]}), "mcp.tools"),
+        (lambda raw: raw.update(mcp={"tools": ["finish"]}), "finish"),
+        (lambda raw: raw.update(mcp={"max_calls_per_probe": 0}), "max_calls_per_probe"),
+        (lambda raw: raw.update(mcp={"extra": 1}), "unknown mcp"),
         (
             lambda raw: raw["package"]["file_sha256"].update(
                 {"scripts/mcp-server.cjs": "0" * 64}
@@ -1243,6 +1338,7 @@ def _offline_claude_mem_config(tmp_path: Path, workers: dict[str, FakeWorker]) -
     def factory(resolved, **common: Any) -> cm.ClaudeMemBackend:
         meter = FakeMeter()
         worker = FakeWorker(meter)
+        worker.mcp = FakeMcp()
         workers[common["scenario_id"]] = worker
         clock = _Clock()
         return cm.ClaudeMemBackend(
@@ -1257,6 +1353,7 @@ def _offline_claude_mem_config(tmp_path: Path, workers: dict[str, FakeWorker]) -
             clock=clock,
             sleep=clock.sleep,
             port=39002,
+            mcp_client_factory=lambda _b, mcp=worker.mcp: mcp,
             **common,
         )
 
@@ -1316,8 +1413,9 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
         "CLAUDE_MEM_OBSERVER_MAX_OUTPUT_TOKENS=16384",
     ):
         assert phrase in declared
-    # Active memory only: the probe agent is offered the task's own
-    # tools and nothing else, digest matching the provider calls.
+    # The manifest contract is the one the probe agent was offered:
+    # claude-mem's own read-only MCP tools before finish, digest matching
+    # the digest recorded on the provider calls of the run.
     call_rows = [
         json.loads(line)
         for line in (bundle_dir / "calls.jsonl")
@@ -1330,15 +1428,13 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
         for row in call_rows
         if row.get("output_contract_digest")
     }
-    tasks = {job["probe_id"]: job["task"] for job in jobs}
-    for probe_id, contract in manifest["output_contracts_by_probe"].items():
+    mcp_names = set(config["_claude_mem_config"].mcp_tools)
+    for contract in manifest["output_contracts_by_probe"].values():
         names = [t["function"]["name"] for t in contract["tools"]]
         assert names[-1] == "finish"
-        assert names == [
-            str(entry["action"]) for entry in sab.action_catalog(tasks[probe_id])
-        ]
+        assert mcp_names <= set(names)
         assert contract["schema_digest"] in recorded_digests
-    assert block["agent_tools"] is None
+    assert block["agent_tools"]["tools"] == list(config["_claude_mem_config"].mcp_tools)
 
     metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
     extraction = metrics["memory_extraction"]
@@ -1347,7 +1443,11 @@ def test_runner_offline_full_run_with_fake_worker(tmp_path) -> None:
     assert extraction["chroma_enabled"] is True
     assert extraction["backpressure_wait_s"] >= 0.0
     assert extraction["backlog_peak"] >= 0
-    assert "mcp_tool_calls" not in extraction
+    assert extraction["mcp_tools"] == list(config["_claude_mem_config"].mcp_tools)
+    assert extraction["mcp_tool_calls"] == sum(
+        len(w.mcp.calls) for w in workers.values()
+    )
+    assert all(w.mcp.closed for w in workers.values())
     observer_calls = sum(
         len(w.observations) + len(w.summaries) for w in workers.values()
     )
@@ -1410,3 +1510,24 @@ def test_claude_mem_route_forwards_reasoning_as_built(tmp_path) -> None:
     # route must not rewrite the requests, or its disabled-reasoning retry
     # would come back as "minimal".
     assert proxy._reasoning_effort is None
+
+
+def test_claude_mem_relative_work_root_resolves_to_absolute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    backend = cm.ClaudeMemBackend(
+        _resolved(),
+        scenario_id="S1",
+        budget_tokens=4096,
+        run_token="tok",
+        work_root=Path("rel-work"),
+        llm_base_url="http://127.0.0.1:9/claude-mem-S1/v1",
+        llm_api_key="route-client-key",
+    )
+    expected = (tmp_path / "rel-work" / "S1").resolve()
+    assert backend.family_dir == expected
+    assert backend.family_dir.is_absolute()
+    assert backend.home.is_absolute()
+    assert backend.data_dir.is_absolute()
+    assert backend.project_dir.is_absolute()

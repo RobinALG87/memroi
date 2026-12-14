@@ -1,10 +1,10 @@
-"""claude-mem Chroma and the active-memory-only probe (offline).
+"""claude-mem Chroma and MCP-backed probe checks (offline).
 
-memroi measures active memory only: the ``claude_mem`` probe agent gets
-no MCP tools, like every other arm. These tests check that the probe
-loop has no memory-tools seam, the Chroma index barrier on a real SQLite
-file and the one-time Chroma prefetch with a fake runner. No node, uvx
-or network.
+The ``claude_mem`` arm gives the probe agent claude-mem's read-only MCP
+search tools through the ``memory_tools`` seam while active arms pass
+``memory_tools=None``. These tests check the seam default, the Chroma
+index barrier on a real SQLite file and the one-time Chroma prefetch
+with a fake runner. No node, uvx or network.
 """
 
 from __future__ import annotations
@@ -42,16 +42,18 @@ from tests.test_claude_mem_backend import (  # noqa: E402
 # -- active memory only -----------------------------------------------------------
 
 
-def test_probe_loop_offers_no_memory_tools() -> None:
+def test_probe_loop_keeps_active_default_without_memory_tools() -> None:
     params = inspect.signature(sab.run_action_probe).parameters
-    assert "memory_tools" not in params
-    assert list(inspect.signature(sab.output_contract).parameters) == ["catalog"]
+    assert params["memory_tools"].default is None
+    contract_params = inspect.signature(sab.output_contract).parameters
+    assert list(contract_params) == ["catalog", "extra_tools"]
+    assert contract_params["extra_tools"].default is None
 
 
-def test_claude_mem_backend_has_no_agent_side_tools() -> None:
-    assert not hasattr(cm.ClaudeMemBackend, "probe_tools")
-    assert not hasattr(cm, "McpStdioClient")
-    assert "no MCP tools" in cm.CLAUDE_MEM_RENDER_DEVIATION
+def test_claude_mem_backend_exposes_read_only_mcp_tools() -> None:
+    assert hasattr(cm.ClaudeMemBackend, "probe_tools")
+    assert hasattr(cm, "McpStdioClient")
+    assert "read-only MCP search tools" in cm.CLAUDE_MEM_RENDER_DEVIATION
 
 
 def test_provider_passes_arrays_only_for_tools_that_declare_them() -> None:

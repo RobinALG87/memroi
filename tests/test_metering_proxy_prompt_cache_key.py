@@ -55,6 +55,8 @@ class RecordingUpstream(BaseHTTPRequestHandler):
     seen_raw: list[bytes] = []
     calls = 0
     limited_first = 0
+    overload_first = 0
+    overload_status = 500
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
@@ -67,6 +69,9 @@ class RecordingUpstream(BaseHTTPRequestHandler):
             body = b'{"error":{"message":"rate limited"}}'
             self.send_response(429)
             self.send_header("Retry-After", "0")
+        elif type(self).calls <= type(self).overload_first:
+            body = b'{"error":{"message":"backend_unavailable"}}'
+            self.send_response(int(type(self).overload_status))
         else:
             body = json.dumps(
                 {
@@ -88,6 +93,8 @@ def upstream():
     RecordingUpstream.seen_raw = []
     RecordingUpstream.calls = 0
     RecordingUpstream.limited_first = 0
+    RecordingUpstream.overload_first = 0
+    RecordingUpstream.overload_status = 500
     server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingUpstream)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -500,3 +507,50 @@ def test_cache_key_base_property_matches_stamped_keys(tmp_path, upstream):
         assert key == f"memroi-gw-{base}-{ROUTE}"
         with pytest.raises(AttributeError):
             gateway.cache_key_base = "0" * 12  # type: ignore[misc]
+
+
+def test_overload_5xx_rotates_gateway_cache_key_and_persists(tmp_path, upstream):
+    RecordingUpstream.overload_first = 2
+    RecordingUpstream.overload_status = 500
+    raw = json.dumps(_payload()).encode()
+    with _running_gateway(
+        tmp_path,
+        upstream,
+        retry_rate_limited=True,
+        sleep=lambda _s: None,
+    ) as (gateway, proxy):
+        base = gateway.cache_key_base
+        assert _post_gateway(gateway, ROUTE, raw) == 200
+        assert _post_gateway(gateway, ROUTE, raw) == 200
+        assert RecordingUpstream.calls == 4
+        sent_keys = [
+            _parsed(seen)["prompt_cache_key"] for seen in RecordingUpstream.seen_raw
+        ]
+        assert sent_keys == [
+            f"memroi-gw-{base}-{ROUTE}",
+            f"memroi-gw-{base}-{ROUTE}-f1",
+            f"memroi-gw-{base}-{ROUTE}-f2",
+            f"memroi-gw-{base}-{ROUTE}-f2",
+        ]
+        assert [row["prompt_cache_key"] for row in _rows(proxy)] == sent_keys
+
+
+def test_overload_5xx_does_not_overwrite_client_cache_key(tmp_path, upstream):
+    RecordingUpstream.overload_first = 1
+    RecordingUpstream.overload_status = 503
+    raw = json.dumps(_payload(prompt_cache_key="client-owned-key")).encode()
+    with _running_gateway(
+        tmp_path,
+        upstream,
+        retry_rate_limited=True,
+        sleep=lambda _s: None,
+    ) as (gateway, proxy):
+        assert _post_gateway(gateway, ROUTE, raw) == 200
+        assert RecordingUpstream.calls == 2
+        assert [
+            _parsed(seen)["prompt_cache_key"] for seen in RecordingUpstream.seen_raw
+        ] == ["client-owned-key", "client-owned-key"]
+        assert [row["prompt_cache_key"] for row in _rows(proxy)] == [
+            "client-owned-key",
+            "client-owned-key",
+        ]

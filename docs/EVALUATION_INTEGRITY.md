@@ -107,14 +107,24 @@ and salt later can confirm them with `heldout_commit.py verify`.
 
 ## 5. Known limits that code does not fix
 
-- Memory is recalled once per probe, with the probe goal as the query,
-  before the action loop; the agent does not query memory between
-  actions. The honcho arm is the exception: its probe read is the Codex
-  plugin's session-start snapshot (`recall.ts:34`), which the plugin does
-  not condition on the probe goal and which does not wait for or use
-  embeddings. The goal reaches the plugin's prompt hook, which injects
-  nothing (`injectPerPrompt` is off), so it does not change what the probe
-  reads.
+- Retrieval mode matches each product's native read surface. Seven active
+  arms (`mem0_oss`, `ledgermind`, `reme`, `hindsight`, `cognee`, `memobase`,
+  `langmem`) inject memory once per probe before the action loop (with the
+  probe goal as query; `memory_tools=None`). Five tool-backed arms expose
+  their own read-only agent tools (capped at
+  `DEFAULT_MEMORY_TOOL_MAX_CALLS = 8` per probe, extra turns not consuming
+  task `max_actions` and billed to agent/total cost, while any server-side
+  search LLM/embedding calls settle into `memory_cost_usd`): `graphiti` uses
+  MCP tools only (`search_memory_facts`, `search_nodes`); `claude_mem` pairs
+  `SessionStart` injection with its stdio MCP search tools (`search`,
+  `timeline`, `get_observations`, `dumb_search`, `get_tool_uses`); `letta`
+  pairs dreamed core memory with read-only MemFS inspection tools over its
+  committed git tree (`memfs_list`, `memfs_grep`, `memfs_read`); `honcho`
+  pairs its `SessionStart` `<honcho-memory>` snapshot (`recall.ts`,
+  unconditioned on query) with its read-only API tools (`honcho_search`,
+  `honcho_get_peer_context`, `honcho_chat`); and `supermemory` pairs its
+  `SessionStart` + `UserPromptSubmit` hooks with read-only `search_memory`
+  over local REST v5 (`POST /ns/{containerTag}/search`, unclipped results).
 - mem0 OSS `add()` takes no timestamp, so that arm stores messages at
   ingest time; every other arm sees each message's recorded time.
 - No second review and no held-out set have been published yet.

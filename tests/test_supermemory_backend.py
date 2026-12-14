@@ -162,6 +162,8 @@ class FakePlugin:
         # (document status, linked memory count) per status poll.
         self.status_script: list[tuple[str, int]] = []
         self.status_calls: list[dict[str, Any]] = []
+        self.search_calls: list[dict[str, Any]] = []
+        self.search_script: list[tuple[int, Any]] = []
         self.profile_unavailable = False
         self.not_active = False
         self.fail_session_start = False
@@ -332,6 +334,40 @@ class FakePlugin:
             "memories": [{"id": f"m{index}"} for index in range(memories)],
         }
 
+    def search_fetcher(self, url, *, headers, payload, timeout):
+        self.search_calls.append(
+            {
+                "url": url,
+                "headers": dict(headers),
+                "payload": dict(payload),
+                "timeout": timeout,
+            }
+        )
+        if self.search_script:
+            status, body = self.search_script.pop(0)
+            if status == "boom":
+                raise OSError("search connection reset")
+            return int(status), body
+        prefix = "/ns/"
+        tag = ""
+        if prefix in url and url.endswith("/search"):
+            import urllib.parse
+
+            encoded = url.split(prefix, 1)[1][: -len("/search")]
+            tag = urllib.parse.unquote(encoded)
+        facts = self.store.get(tag, [])
+        limit = int(payload.get("limit") or 10)
+        results = [
+            {
+                "id": f"mem-{i}",
+                "memory": fact,
+                "score": round(0.95 - 0.01 * i, 4),
+                "resultType": "memory",
+            }
+            for i, fact in enumerate(facts[:limit])
+        ]
+        return 200, {"results": results, "total": len(results)}
+
 
 class FakeClock:
     """Virtual time: sleeps advance it, so barrier deadlines cost nothing."""
@@ -383,6 +419,7 @@ def _backend(
         top_k=8,
         hook_runner=plugin.hook_runner,
         status_fetcher=plugin.status_fetcher,
+        search_fetcher=plugin.search_fetcher,
         run_token="tok12345",
         server=kwargs.pop("server", None) or plugin.server,
         sleep_fn=clock.sleep,
@@ -1326,6 +1363,7 @@ def _offline_config(tmp_path: Path, plugin: FakePlugin) -> dict[str, Any]:
             resolved_config,
             hook_runner=plugin.hook_runner,
             status_fetcher=plugin.status_fetcher,
+            search_fetcher=plugin.search_fetcher,
             sleep_fn=lambda _s: None,
             **kwargs,
         )
@@ -1396,6 +1434,13 @@ def test_runner_offline_full_run_with_real_backend_and_fake_plugin(
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
     block = manifest["supermemory"]
     assert block["render_deviation"] == smb.SUPERMEMORY_RENDER_DEVIATION
+    assert block["probe_read_path"] == "plugin_hook_fork_recall_plus_supermemory_tools"
+    assert block["agent_tools"]["tools"] == ["search_memory"]
+    assert block["continuous"]["probe_read_path"] == "plugin_hook_fork_recall_plus_supermemory_tools"
+    for contract in manifest["output_contracts_by_probe"].values():
+        names = [tool["function"]["name"] for tool in contract["tools"]]
+        assert names[-1] == "finish"
+        assert "search_memory" in names
     assert block["continuous"]["expected_captures"] == expected
     assert block["continuous"]["part2_format"] == "clean_split"
     for family in block["continuous"]["families"]:
@@ -1777,3 +1822,165 @@ def test_embedding_dimensions_above_hnsw_cap_rejected() -> None:
     raw["embedding"]["dimensions"] = 2048
     with pytest.raises(SessionActionError, match="pgvector HNSW cap"):
         smb.validate_supermemory_config(raw, run_model="m", run_base_url="https://x/v1")
+
+
+def test_probe_tools_search_memory_unclipped_and_metered(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    backend = _backend(tmp_path, plugin)
+    backend.ingest_rounds(_segments(2))
+
+    long_fact = "A" * 450 + " tail-marker-unclipped"
+    plugin.search_script = [
+        (
+            200,
+            {
+                "results": [
+                    {
+                        "id": "mem-long",
+                        "chunk": long_fact,
+                        "similarity": 0.91234,
+                        "title": "Design note",
+                        "metadata": {"filepath": "docs/spec.md"},
+                        "updatedAt": "2026-01-01T00:00:00Z",
+                        "resultType": "chunk",
+                    }
+                ]
+            },
+        ),
+        (200, {"results": []}),
+    ]
+    before = backend.stats()
+    plugin.server.proxy.bump(2)
+    tools = backend.probe_tools()
+    assert [d["function"]["name"] for d in tools.definitions] == ["search_memory"]
+
+    content, is_error = tools.call(
+        "search_memory",
+        {
+            "query": "design note",
+            "limit": "5",
+            "containerTag": backend.container_tag,
+        },
+    )
+    assert is_error is False
+    parsed = json.loads(content)
+    assert parsed["container_tag"] == backend.container_tag
+    assert parsed["count"] == 1
+    assert parsed["results"][0]["text"] == long_fact
+    assert parsed["results"][0]["title"] == "Design note"
+    assert parsed["results"][0]["filepath"] == "docs/spec.md"
+    assert parsed["results"][0]["score"] == 0.9123
+
+    assert len(plugin.search_calls) == 1
+    req = plugin.search_calls[0]
+    assert req["url"].endswith(f"/ns/{backend.container_tag}/search")
+    assert req["payload"] == {
+        "query": "design note",
+        "limit": 5,
+        "searchMode": "hybrid",
+    }
+
+    empty_out, empty_err = tools.call("search_memory", {"query": "absent"})
+    assert empty_err is False
+    assert "No matching memories" in empty_out
+
+    delta = backend.stats_delta(before)
+    assert delta["mcp_tool_calls"] == 2
+    assert delta["mcp_tool_errors"] == 0
+    assert delta["mcp_tool_limit_hits"] == 0
+    assert delta["extraction_calls"] == 2
+
+
+def test_probe_tools_search_memory_validation_errors_and_limit(tmp_path: Path) -> None:
+    plugin = FakePlugin()
+    backend = _backend(tmp_path, plugin)
+    tools = backend.probe_tools()
+
+    for bad_args in (
+        {"query": "   "},
+        {"query": "ok", "limit": 0},
+        {"query": "ok", "limit": True},
+        {"query": "ok", "containerTag": "wrong-container"},
+        {"query": "ok", "containerTag": 123},
+    ):
+        _msg, is_err = tools.call("search_memory", bad_args)
+        assert is_err is True
+    assert len(plugin.search_calls) == 0
+
+    plugin.search_script = [(500, {})]
+    with pytest.raises(MemoryBackendError, match="HTTP 500"):
+        tools.call("search_memory", {"query": "trigger 500"})
+
+    plugin.server.closed = True
+    with pytest.raises(MemoryBackendError, match="not running"):
+        tools.call("search_memory", {"query": "dead server"})
+    plugin.server.closed = False
+
+    tools.note_limit_hit()
+
+    stats = backend.stats()
+    assert stats["mcp_tool_errors"] == 7
+    assert stats["mcp_tool_limit_hits"] == 1
+
+
+def test_runner_supermemory_agent_invokes_search_memory_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plugin = FakePlugin()
+    config = _offline_config(tmp_path, plugin)
+
+    original_factory = runner.create_chat_provider
+
+    class _ToolUsingProvider:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+            self.records = inner.records
+
+        def act(self, messages, *, task_id=None, step=None, output_contract=None):
+            if step == 1 and len(messages) == 2:
+                record = {
+                    "task_id": task_id,
+                    "step": step,
+                    "prompt_tokens": 10,
+                    "completion_tokens": 5,
+                    "cached_tokens": 0,
+                    "cost_usd": 0.0001,
+                }
+                self.records.append(record)
+                return {
+                    "action": "search_memory",
+                    "summary": "search supermemory",
+                    "parameters": [
+                        {"name": "query", "value": "fact number 0"},
+                        {"name": "limit", "value": "3"},
+                    ],
+                }
+            return self._inner.act(
+                messages,
+                task_id=task_id,
+                step=step,
+                output_contract=output_contract,
+            )
+
+    monkeypatch.setattr(
+        runner,
+        "create_chat_provider",
+        lambda *a, **kw: _ToolUsingProvider(original_factory(*a, **kw)),
+    )
+    runner.run(config)
+
+    bundle_dir = Path(config["out_dir"]) / config["name"] / "supermemory"
+    assert sab.verify_action_bundle(bundle_dir)["ok"] is True
+    metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
+    extraction = metrics["memory_extraction"]
+    probes = [
+        json.loads(line)
+        for line in (bundle_dir / "probes.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip()
+    ]
+    assert extraction["mcp_tool_calls"] == len(probes)
+    assert extraction["mcp_tool_errors"] == 0
+    assert len(plugin.search_calls) == len(probes)
+    assert all(row["memory_tool_call_count"] == 1 for row in probes)

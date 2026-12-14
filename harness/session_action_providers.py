@@ -33,7 +33,8 @@ from .session_action_baselines import (
     reasoning_style,
 )
 
-_TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+_OVERLOAD_HTTP_CODES = frozenset({500, 502, 503, 504})
+_TRANSIENT_HTTP_CODES = frozenset({429, *_OVERLOAD_HTTP_CODES})
 # Transient HTTP (429/500/502/503/504) shares ONE counter across codes:
 # in a provider storm the codes correlate (same overload), and a single
 # budget bounds the worst case honestly. 7 retries = 8 attempts per
@@ -787,11 +788,27 @@ class OpenAICompatibleChatProvider:
         # this instance (agent and judge paths alike); diagnostic only,
         # mirroring ``no_response_retries`` above.
         self.transient_retries = 0
+        self._cache_key_gen: dict[str, int] = {}
+        self._cache_key_lock = threading.Lock()
+
+    def _format_cache_key(self, task_id: str, gen: int) -> str:
+        base = f"memroi-{self._cache_run_id}-{task_id}"
+        return f"{base}-f{gen}" if gen > 0 else base
 
     def _cache_key_for(self, task_id: str) -> str | None:
         if not self.prompt_cache_key:
             return None
-        return f"memroi-{self._cache_run_id}-{task_id}"
+        with self._cache_key_lock:
+            gen = self._cache_key_gen.get(task_id, 0)
+        return self._format_cache_key(task_id, gen)
+
+    def _rotate_cache_key(self, task_id: str) -> str | None:
+        if not self.prompt_cache_key:
+            return None
+        with self._cache_key_lock:
+            gen = self._cache_key_gen.get(task_id, 0) + 1
+            self._cache_key_gen[task_id] = gen
+        return self._format_cache_key(task_id, gen)
 
     def _payload(
         self,
@@ -1028,6 +1045,8 @@ class OpenAICompatibleChatProvider:
                     record["retry_attempt"] = transient_retries + 1
                     record["retry_delay_s"] = round(delay, 3)
                     self._fail(record, message)
+                    if exc.code in _OVERLOAD_HTTP_CODES and cache_key is not None:
+                        cache_key = self._rotate_cache_key(task_id)
                     self.sleep_fn(delay)
                     transient_retries += 1
                     self.transient_retries += 1
@@ -1035,6 +1054,8 @@ class OpenAICompatibleChatProvider:
                         messages, task_id, step, output_contract, cache_key
                     )
                     continue
+                if exc.code in _OVERLOAD_HTTP_CODES and cache_key is not None:
+                    self._rotate_cache_key(task_id)
                 self._fail(record, message)
                 raise ProviderError(
                     f"provider HTTP {exc.code}: {details[:400]}"

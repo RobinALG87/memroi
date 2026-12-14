@@ -313,9 +313,11 @@ class HonchoServer:
             # clock and schedules through the developer's endpoint.
             "DREAM_ENABLED=true",
             "DREAM_IDLE_TIMEOUT_MINUTES=1440",
-            # Batching stays at developer defaults; worker count scales with
-            # parallel families (1 per family, matching single-user usage).
+            # Keep 512-token work units; lower age-flush to 120s so sub-512-token
+            # stage tails flush without a 30-minute wall-clock stall; worker
+            # count scales with parallel families (1 per family).
             f"DERIVER_WORKERS={self.deriver_workers}",
+            "DERIVER_REPRESENTATION_BATCH_MAX_AGE_SECONDS=120",
         ]
         for prefix in _LLM_MODULE_PREFIXES:
             lines.append(f"{prefix}__MODEL={cfg.llm_model}")
@@ -580,15 +582,21 @@ class HonchoServer:
     # -- observational calls -----------------------------------------------------
 
     def _request_json(
-        self, method: str, path: str, *, body_obj: Any = None
+        self,
+        method: str,
+        path: str,
+        *,
+        body_obj: Any = None,
+        timeout: float | None = None,
     ) -> tuple[int, Any]:
         url = f"{self.base_url}{path}"
         data = json.dumps(body_obj).encode("utf-8") if body_obj is not None else None
         request = urllib.request.Request(url, data=data, method=method)
         if data is not None:
             request.add_header("Content-Type", "application/json")
+        eff_timeout = self._http_timeout_s if timeout is None else float(timeout)
         try:
-            with urllib.request.urlopen(request, timeout=self._http_timeout_s) as response:
+            with urllib.request.urlopen(request, timeout=eff_timeout) as response:
                 raw = response.read()
                 return int(response.status), json.loads(raw or b"null")
         except urllib.error.HTTPError as exc:
@@ -691,6 +699,80 @@ class HonchoServer:
         }
         status, _body = self._request_json("POST", path, body_obj=body_obj)
         return status in (200, 202, 204)
+
+    def _peer_post(
+        self,
+        workspace: str,
+        peer: str,
+        action: str,
+        body_obj: Mapping[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        if self._api_port is None:
+            raise RuntimeError("honcho server is not started")
+        ws_quoted = urllib.parse.quote(str(workspace), safe="")
+        peer_quoted = urllib.parse.quote(str(peer), safe="")
+        path = f"/v3/workspaces/{ws_quoted}/peers/{peer_quoted}/{action}"
+        status, body = self._request_json(
+            "POST", path, body_obj=dict(body_obj), timeout=timeout
+        )
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"honcho {action} HTTP {status}: {body!r:.200}")
+        return body
+
+    def peer_search(
+        self, workspace: str, peer: str, query: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Semantic search over a peer's stored messages (POST .../search)."""
+
+        body = self._peer_post(
+            workspace, peer, "search", {"query": str(query), "limit": int(limit)}
+        )
+        if not isinstance(body, list):
+            return []
+        return [dict(item) for item in body if isinstance(item, Mapping)]
+
+    def peer_representation(
+        self, workspace: str, peer: str, search_query: str, *, search_top_k: int = 10
+    ) -> str:
+        """Query-conditioned peer representation (POST .../representation)."""
+
+        body = self._peer_post(
+            workspace,
+            peer,
+            "representation",
+            {"search_query": str(search_query), "search_top_k": int(search_top_k)},
+        )
+        if isinstance(body, Mapping):
+            rep = body.get("representation")
+            return str(rep) if rep is not None else ""
+        return str(body or "")
+
+    def peer_chat(
+        self,
+        workspace: str,
+        peer: str,
+        query: str,
+        *,
+        reasoning_level: str | None = None,
+    ) -> str:
+        """Natural-language dialectic question against Honcho (POST .../chat)."""
+
+        payload: dict[str, Any] = {"query": str(query), "stream": False}
+        if reasoning_level:
+            payload["reasoning_level"] = str(reasoning_level)
+        body = self._peer_post(
+            workspace,
+            peer,
+            "chat",
+            payload,
+            timeout=max(self._http_timeout_s, 180.0),
+        )
+        if isinstance(body, Mapping):
+            content = body.get("content")
+            return str(content) if content is not None else ""
+        return str(body or "")
 
     def workspace_db_counts(self, workspace: str) -> dict[str, int]:
         """Counts only the server's own Postgres can show (one SELECT).

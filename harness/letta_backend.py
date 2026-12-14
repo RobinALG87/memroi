@@ -29,22 +29,17 @@ that checkpoint (shared renderer, real message times), and one dream
 run over it. Each dream creates a fresh agent, exactly as the product
 does, so a probe never sees memory written from later history.
 
-Probe read path. The probe receives the dreamed agent's core memory as
-Letta Code itself compiles it into the agent's system prompt (MemFS v2:
-every root Markdown file as ``<label><description>…</description>body
-</label>``, then ``<memory>`` with ``MEMORY.md`` and the deferred-memory
-directory index), read from the committed git HEAD like the product
-does. ``render_core_memory`` is a line-for-line port of the bundled
+Probe read path. The probe receives ONLY the dreamed agent's native core
+memory as Letta Code itself compiles it into the agent's system prompt
+(MemFS v2: every root Markdown file as ``<label><description>…</description>
+body</label>``, then ``<memory>`` with ``MEMORY.md`` and the deferred-memory
+directory index), read from the committed git HEAD like the product does.
+``render_core_memory`` is a line-for-line port of the bundled
 ``collectCommittedMemoryFiles`` / ``renderRootMemoryProjection``.
-On top of that projection the harness deterministically searches the
-whole committed MemFS (root files, deferred child directories such as
-``projects/`` and ``audio/``, and ``skills/**``) by the probe query —
-lexical terms only, no LLM — and appends the bodies of matched
-deferred/skill files, ranked by distinct matched terms, then
-frequency, then path. This compensates for the reactive file access a
-real Letta agent has through its tools: the benchmark probe agent has
-none, so deferred bodies are included by this harness-side search, not
-by the core projection (declared in ``LETTA_PROBE_DEVIATION``).
+To access deferred child directories (``projects/``, ``audio/``, ``skills/``)
+the probe agent gets read-only MemFS tools (``memfs_list``, ``memfs_grep``,
+``memfs_read``) reading the same committed git tree (declared in
+``LETTA_PROBE_DEVIATION``).
 
 Trajectory package. ``configs/letta.json`` pins the vendor's
 agent-trajectory 0.5.0 wheel by sha256 (``trajectory`` block; the
@@ -70,7 +65,6 @@ import re
 import subprocess
 import threading
 import time
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +74,8 @@ from harness.codex_transcript import first_segment_timestamp, render_codex_rollo
 from harness.config_env import ConfigEnvError, expand_config_env
 from harness.mem0_oss_backend import MemoryBackendError
 from harness.session_action_baselines import (
+    CallableMemoryTools,
+    DEFAULT_MEMORY_TOOL_MAX_CALLS,
     MemoryContext,
     SessionActionError,
     pack_complete_context,
@@ -100,18 +96,13 @@ LETTA_DREAM_DROPPED_FLAGS: tuple[str, ...] = ("--memfs",)
 LETTA_CORPUS_MOUNT = "/corpus"
 LETTA_STATE_MOUNT = "/root/.letta"
 LETTA_TRAJECTORY_MOUNT = "/opt/memroi/trajectory"
-LETTA_PROBE_READ_PATH = "core_projection_plus_harness_memfs_search"
+LETTA_PROBE_READ_PATH = "core_memory_projection_plus_memfs_tools"
 LETTA_PROBE_DEVIATION = (
-    "probe read path: the probe agent has no file tools, so the harness "
-    "deterministically searches the whole committed MemFS of the dreamed "
-    "agent (root files, deferred child directories such as projects/ and "
-    "audio/, and skills/**) by the probe query with lexical terms only "
-    "(no LLM) and injects the bodies of matched deferred/skill files on "
-    "top of the core-memory projection; deferred bodies are included by "
-    "this harness-side search, not by the core projection, compensating "
-    "for the reactive file access a real Letta agent gets from its file "
-    "tools. The core blocks come first; the existing pack budget then "
-    "keeps whole blocks in rank order."
+    "probe read path: the probe receives only the native core-memory "
+    "projection (root files, MEMORY.md, and deferred-memory directory "
+    "index; no harness-side lexical pre-injection); child-directory and "
+    "skill files are read on demand by the agent through read-only MemFS "
+    "tools (memfs_list, memfs_grep, memfs_read) over the committed git HEAD."
 )
 LETTA_DREAM_DEVIATION = (
     "letta dream on the local backend: the subcommand's own expansion "
@@ -888,147 +879,23 @@ def _render_root_projection(files: list[dict[str, str]]) -> list[str]:
     return blocks
 
 
-# ---------------------------------------------------------------------------
-# Harness-side MemFS search for the probe (declared deviation, see
-# LETTA_PROBE_DEVIATION): deterministic lexical search over every .md
-# blob at the same committed HEAD render_core_memory reads from.
-# ---------------------------------------------------------------------------
-
-_MEMFS_SEARCH_TOKEN_RE = re.compile(r"[^\W_]+(?:[-._][^\W_]+)*", re.UNICODE)
-# Only the obvious question/function words are dropped; anything else
-# (including 2-digit numbers) is kept by _search_tokens' length rule.
-_MEMFS_SEARCH_STOPWORDS = frozenset(
-    {
-        "the",
-        "and",
-        "for",
-        "with",
-        "this",
-        "that",
-        "from",
-        "into",
-        "about",
-        "what",
-        "when",
-        "where",
-        "which",
-        "who",
-        "whom",
-        "why",
-        "how",
-        "was",
-        "were",
-        "are",
-        "been",
-        "does",
-        "did",
-        "its",
-        "что",
-        "когда",
-        "где",
-        "какой",
-        "какая",
-        "какие",
-        "какого",
-        "какому",
-        "почему",
-        "кто",
-        "это",
-        "этот",
-        "для",
-        "из",
-    }
-)
+_MEMFS_READ_MAX_CHARS = 24_000
+_MEMFS_GREP_MAX_MATCHES = 50
+_MEMFS_GREP_MAX_CHARS = 12_000
 
 
-def _search_tokens(text: str) -> list[str]:
-    tokens: list[str] = []
-    for match in _MEMFS_SEARCH_TOKEN_RE.finditer(text.casefold()):
-        token = match.group(0).strip("-._")
-        if not token or token in _MEMFS_SEARCH_STOPWORDS:
-            continue
-        if len(token) >= 3 or token.isdigit():
-            tokens.append(token)
-    return tokens
+def _validate_memfs_path(raw: str, *, allow_empty: bool = False) -> str:
+    """Validate and normalize a relative MemFS path (reject traversal/absolute)."""
 
-
-def _memfs_search_terms(text: str) -> list[str]:
-    """Distinct search terms of ``text``, sorted (stable across runs)."""
-
-    return sorted(set(_search_tokens(text)))
-
-
-@dataclass(frozen=True)
-class _MemfsSearchHit:
-    path: str
-    distinct_terms: int
-    frequency: int
-    block: str
-
-
-def _search_memfs_blocks(
-    query: str,
-    memory_dir: Path,
-    revision: str,
-    *,
-    core_text: str,
-    git: GitRunner = _git_output,
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """Bodies of deferred/skill MemFS files matching ``query``.
-
-    Every ``.md`` blob at ``revision`` is scored against the query
-    terms: rank by the number of distinct matched terms, then by
-    total matched frequency, then by path — always the same order for
-    the same query and HEAD. Files whose body already appears whole
-    in the core projection are skipped (they are delivered there);
-    files with an empty body and files with no matched term are
-    skipped too, so a query with no matches yields no extra blocks.
-    Git failures propagate to the caller (fail closed, like the core
-    read).
-    """
-
-    terms = _memfs_search_terms(query or "")
-    if not terms:
-        return [], []
-    term_set = set(terms)
-    tree = git(memory_dir, ["ls-tree", "-rz", "--name-only", revision])
-    paths = sorted(path for path in tree.split("\x00") if path.endswith(".md"))
-    hits: list[_MemfsSearchHit] = []
-    for rel in paths:
-        raw = git(memory_dir, ["show", f"{revision}:{rel}"])
-        frontmatter, body = parse_frontmatter(raw)
-        body = body.strip()
-        if not body or body in core_text:
-            continue
-        counts = Counter(_search_tokens(raw))
-        distinct = sum(1 for term in term_set if counts.get(term))
-        if distinct == 0:
-            continue
-        frequency = sum(counts[term] for term in term_set if counts.get(term))
-        description = frontmatter.get("description")
-        lines = [f'<memory-file path="{_escape_xml_attribute(rel)}">']
-        if isinstance(description, str) and description.strip():
-            lines.append(f"<description>{description.strip()}</description>")
-        lines.append(body)
-        lines.append("</memory-file>")
-        hits.append(
-            _MemfsSearchHit(
-                path=rel,
-                distinct_terms=distinct,
-                frequency=frequency,
-                block="\n".join(lines),
-            )
-        )
-    hits.sort(key=lambda hit: (-hit.distinct_terms, -hit.frequency, hit.path))
-    matches = [
-        {
-            "path": hit.path,
-            "distinct_terms": hit.distinct_terms,
-            "frequency": hit.frequency,
-        }
-        for hit in hits
-    ]
-    return [hit.block for hit in hits], matches
+    text = str(raw or "").strip().replace("\\", "/")
+    if allow_empty and not text:
+        return ""
+    if not text or text.startswith("/"):
+        raise ValueError("path must be relative inside MemFS (no leading '/')")
+    parts = [part for part in text.split("/") if part]
+    if not parts or any(part in (".", "..", ".git") for part in parts):
+        raise ValueError(f"invalid MemFS path: {raw!r}")
+    return "/".join(parts)
 
 
 def parse_dream_result(stdout: str) -> dict[str, Any]:
@@ -1059,6 +926,9 @@ _STATS_INT_KEYS = (
     "dream_failures",
     "recall_calls",
     "search_calls",
+    "mcp_tool_calls",
+    "mcp_tool_errors",
+    "mcp_tool_limit_hits",
     "extraction_calls",
     "extraction_prompt_tokens",
     "extraction_completion_tokens",
@@ -1079,6 +949,9 @@ class _Stats:
     dream_runs: int = 0
     dream_failures: int = 0
     recall_calls: int = 0
+    mcp_tool_calls: int = 0
+    mcp_tool_errors: int = 0
+    mcp_tool_limit_hits: int = 0
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
     extraction_completion_tokens: int = 0
@@ -1129,6 +1002,8 @@ class LettaBackend:
         self._checkpoint = 0
         self._agent_id: str | None = None
         self._last_dream: dict[str, Any] = {}
+        self._last_memory_dir: Path | None = None
+        self._last_memfs_revision: str | None = None
         self._stats = _Stats()
         self._prepared = False
         self._closed = False
@@ -1316,14 +1191,13 @@ class LettaBackend:
         )
 
     def recall(self, query: str, *, probe_id: str | None = None) -> MemoryContext:
-        """Core memory plus harness-searched deferred/skill MemFS bodies.
+        """Native core memory projection (read from committed MemFS git HEAD).
 
-        The core projection comes first and whole (no benchmark cap
-        beyond the backend budget); matched deferred/skill bodies from
-        the deterministic MemFS search follow in rank order. No LLM
-        call happens here.
+        No harness-side search over deferred/skill files happens here;
+        the agent queries deferred MemFS files through ``probe_tools()``.
         """
 
+        del query
         self._stats.recall_calls += 1
         if self._agent_id is None:
             raise MemoryBackendError(
@@ -1347,15 +1221,9 @@ class LettaBackend:
                 f"revision at {memory_dir} (missing .git/HEAD); "
                 f"refusing to recall empty core memory for probe {probe_id or '?'}"
             )
-        try:
-            extra_blocks, search_matches = _search_memfs_blocks(
-                query, memory_dir, core.revision, core_text=core.text, git=self._git
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise MemoryBackendError(
-                f"letta: searching MemFS of {self._agent_id} failed: {exc}"
-            ) from exc
-        blocks = [*core.blocks, *extra_blocks]
+        self._last_memory_dir = memory_dir
+        self._last_memfs_revision = core.revision
+        blocks = list(core.blocks)
         packed, tokens, _truncated, omitted, selected = pack_complete_context(
             blocks, self.budget_tokens
         )
@@ -1370,13 +1238,9 @@ class LettaBackend:
             "memfs_format": core.fmt,
             "memory_files": core.file_count,
             "core_block_count": len(core.blocks),
-            "memfs_search_match_count": len(search_matches),
-            "memfs_search_matches": search_matches,
-            "memfs_search_terms": _memfs_search_terms(query or ""),
             "returned_count": len(blocks),
             "selected_indices": selected,
             "omitted_count": int(omitted),
-            "query_used": bool(str(query or "").strip()),
             "dream": dict(self._last_dream),
         }
         return MemoryContext(
@@ -1386,6 +1250,205 @@ class LettaBackend:
             item_count=len(selected),
             omitted_count=int(omitted),
             diagnostics=diagnostics,
+        )
+
+    def _committed_memfs(self) -> tuple[Path, str, list[str]]:
+        if self._agent_id is None:
+            raise MemoryBackendError(
+                f"letta: {self.scenario_id} has no dreamed agent for MemFS tools"
+            )
+        memory_dir = self._last_memory_dir or self.memory_dir(self._agent_id)
+        revision = self._last_memfs_revision
+        try:
+            if revision is None:
+                revision = self._git(
+                    memory_dir, ["rev-parse", "--verify", "--quiet", "HEAD"]
+                ).strip()
+            tree = self._git(memory_dir, ["ls-tree", "-rz", "--name-only", revision])
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise MemoryBackendError(
+                f"letta: listing committed MemFS failed for {self.scenario_id}: {exc}"
+            ) from exc
+        if not revision:
+            raise MemoryBackendError(
+                f"letta: agent {self._agent_id} has no committed MemFS revision"
+            )
+        paths = sorted(path for path in tree.split("\x00") if path)
+        return memory_dir, revision, paths
+
+    def _record_tool_stat(self, *, is_error: bool = False) -> None:
+        with self._lock:
+            self._stats.mcp_tool_calls += 1
+            if is_error:
+                self._stats.mcp_tool_errors += 1
+
+    def _tool_memfs_list(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        try:
+            prefix = _validate_memfs_path(
+                str(arguments.get("path") or ""), allow_empty=True
+            )
+        except ValueError as exc:
+            self._record_tool_stat(is_error=True)
+            return str(exc), True
+        _memory_dir, _revision, paths = self._committed_memfs()
+        if prefix:
+            matched = [p for p in paths if p == prefix or p.startswith(f"{prefix}/")]
+        else:
+            matched = paths
+        self._record_tool_stat()
+        if not matched:
+            return f"No MemFS files found under {prefix or '.'}.", False
+        return "\n".join(matched), False
+
+    def _tool_memfs_read(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        try:
+            clean = _validate_memfs_path(str(arguments.get("path") or ""))
+        except ValueError as exc:
+            self._record_tool_stat(is_error=True)
+            return str(exc), True
+        memory_dir, revision, paths = self._committed_memfs()
+        if clean not in set(paths):
+            self._record_tool_stat(is_error=True)
+            return f"MemFS file not found: {clean}", True
+        try:
+            content = self._git(memory_dir, ["show", f"{revision}:{clean}"])
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._record_tool_stat(is_error=True)
+            raise MemoryBackendError(
+                f"letta: reading MemFS file {clean} failed: {exc}"
+            ) from exc
+        self._record_tool_stat()
+        if len(content) > _MEMFS_READ_MAX_CHARS:
+            content = (
+                content[:_MEMFS_READ_MAX_CHARS]
+                + f"\n... [truncated {len(content) - _MEMFS_READ_MAX_CHARS} chars]"
+            )
+        return content, False
+
+    def _tool_memfs_grep(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            self._record_tool_stat(is_error=True)
+            return "query must be a non-empty string", True
+        try:
+            prefix = _validate_memfs_path(
+                str(arguments.get("path") or ""), allow_empty=True
+            )
+        except ValueError as exc:
+            self._record_tool_stat(is_error=True)
+            return str(exc), True
+        memory_dir, revision, paths = self._committed_memfs()
+        if prefix:
+            candidates = [p for p in paths if p == prefix or p.startswith(f"{prefix}/")]
+        else:
+            candidates = paths
+        needle = query.casefold()
+        matches: list[str] = []
+        total_chars = 0
+        try:
+            for rel in candidates:
+                content = self._git(memory_dir, ["show", f"{revision}:{rel}"])
+                for lineno, line in enumerate(content.splitlines(), 1):
+                    if needle in line.casefold():
+                        hit = f"{rel}:{lineno}: {line.strip()}"
+                        if (
+                            len(matches) >= _MEMFS_GREP_MAX_MATCHES
+                            or total_chars + len(hit) > _MEMFS_GREP_MAX_CHARS
+                        ):
+                            matches.append("... [more matches truncated]")
+                            self._record_tool_stat()
+                            return "\n".join(matches), False
+                        matches.append(hit)
+                        total_chars += len(hit) + 1
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._record_tool_stat(is_error=True)
+            raise MemoryBackendError(
+                f"letta: searching MemFS failed for {self.scenario_id}: {exc}"
+            ) from exc
+        self._record_tool_stat()
+        if not matches:
+            return f"No MemFS matches for {query!r}.", False
+        return "\n".join(matches), False
+
+    def _note_tool_limit_hit(self) -> None:
+        with self._lock:
+            self._stats.mcp_tool_limit_hits += 1
+
+    def probe_tools(self) -> CallableMemoryTools:
+        """Read-only MemFS inspection tools over the dreamed agent's git HEAD."""
+
+        if self._agent_id is None:
+            raise MemoryBackendError(
+                f"letta: {self.scenario_id} has no dreamed agent (ingest first)"
+            )
+        tools = [
+            {
+                "name": "memfs_list",
+                "description": (
+                    "List committed Markdown files in Letta's MemFS memory tree "
+                    "(including deferred subdirectories and skills/)."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Optional relative subdirectory prefix (e.g. 'projects' or 'skills').",
+                        }
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "memfs_grep",
+                "description": (
+                    "Case-insensitive fixed-string search over committed MemFS files "
+                    "to find matching file paths and lines."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Search term or literal phrase to match.",
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "Optional relative file or directory path to scope the search.",
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "memfs_read",
+                "description": (
+                    "Read the full contents of a committed file in Letta's MemFS tree "
+                    "(e.g. 'projects/hermes.md' or 'skills/deploy/SKILL.md')."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Relative path inside MemFS.",
+                        }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
+        return CallableMemoryTools(
+            tools,
+            handlers={
+                "memfs_list": self._tool_memfs_list,
+                "memfs_grep": self._tool_memfs_grep,
+                "memfs_read": self._tool_memfs_read,
+            },
+            max_calls=DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            on_limit_hit=self._note_tool_limit_hit,
         )
 
     def stats(self) -> dict[str, Any]:
@@ -1413,7 +1476,9 @@ class LettaBackend:
             "embedding_cost_usd": 0.0,
             "metering_complete": True,
             "cap_exceeded": bool(s.cap_exceeded),
-            "mcp_tool_calls": 0,
+            "mcp_tool_calls": s.mcp_tool_calls,
+            "mcp_tool_errors": s.mcp_tool_errors,
+            "mcp_tool_limit_hits": s.mcp_tool_limit_hits,
             "agent_id": self._agent_id,
             "error": (
                 f"{type(self._error).__name__}: {self._error}"
@@ -1433,7 +1498,6 @@ class LettaBackend:
         )
         row["embedding_cost_usd"] = 0.0
         row["rounds_submitted"] = row["captures"]
-        row["mcp_tool_calls"] = 0
         row["metering_complete"] = bool(after.get("metering_complete"))
         row["cap_exceeded"] = bool(after.get("cap_exceeded"))
         row["agent_id"] = after.get("agent_id")

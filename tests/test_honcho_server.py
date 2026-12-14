@@ -118,6 +118,7 @@ def test_env_lines_are_local_and_set_effort_on_every_llm_module(tmp_path):
     assert env["EMBEDDING_VECTOR_DIMENSIONS"] == "1536"
     assert env["DREAM_ENABLED"] == "true"
     assert env["DERIVER_WORKERS"] == "1"
+    assert env["DERIVER_REPRESENTATION_BATCH_MAX_AGE_SECONDS"] == "120"
     for prefix in hs._LLM_MODULE_PREFIXES:
         assert env[f"{prefix}__MODEL"] == "muse-ember-1.1"
         assert env[f"{prefix}__TRANSPORT"] == "openai"
@@ -471,6 +472,31 @@ def test_explicit_conclusion_total_counts_the_whole_workspace(tmp_path, monkeypa
         assert server.explicit_conclusion_total(workspace) == 5
         assert server.explicit_conclusion_count(workspace, "user", "user") == 3
         assert server.explicit_conclusion_total("memroi-hon-tok1-other") == 0
+    finally:
+        server._api_port = None
+        api.stop()
+
+
+def test_peer_read_endpoints_send_v3_payloads(tmp_path, monkeypatch):
+    api = FakeHonchoApi(representation="- Uses pnpm in all repos").start()
+    monkeypatch.setattr(hs, "_free_port", lambda: api.port)
+    server = _server(tmp_path)
+    server._api_port = api.port
+    workspace = "memroi-hon-tok1-K1"
+    try:
+        hits = server.peer_search(workspace, "user", "pnpm", limit=5)
+        assert hits and hits[0]["content"] == "Uses pnpm in all repos"
+        rep = server.peer_representation(workspace, "user", "package manager", search_top_k=4)
+        assert rep == "- Uses pnpm in all repos"
+        answer = server.peer_chat(workspace, "user", "which package manager?", reasoning_level="low")
+        assert answer == "User uses pnpm in all repositories."
+        posts = [(path, body) for method, path, body in api.requests if method == "POST"]
+        assert (f"/v3/workspaces/{workspace}/peers/user/search", {"query": "pnpm", "limit": 5}) in posts
+        assert (f"/v3/workspaces/{workspace}/peers/user/representation", {"search_query": "package manager", "search_top_k": 4}) in posts
+        assert (
+            f"/v3/workspaces/{workspace}/peers/user/chat",
+            {"query": "which package manager?", "stream": False, "reasoning_level": "low"},
+        ) in posts
     finally:
         server._api_port = None
         api.stop()

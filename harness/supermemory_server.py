@@ -54,10 +54,10 @@ _DEFAULT_RATES: dict[str, float] = {
     "output": 0.35,
 }
 
-# Finite upstream timeout for the memory proxy (same bound as the
-# hindsight/reme routes): a hung upstream fails a call instead of
-# stalling the stage barrier.
-SUPERMEMORY_PROXY_REQUEST_TIMEOUT_S = 180.0
+# Finite upstream timeout for the memory proxy (matching MeteringProxy's
+# 900 s default): gives the shared TPM limiter queue room to drain without
+# proxy-side deadline_before_forward drops while still bounding hung calls.
+SUPERMEMORY_PROXY_REQUEST_TIMEOUT_S = 900.0
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _KEY_LINE_RE = re.compile(r"(?:^|[\s│|])api key\s+([A-Za-z0-9_\-.:]+)")

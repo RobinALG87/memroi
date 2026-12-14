@@ -779,7 +779,11 @@ def simulate_memory_chains(
         encounter += 1
         if not isinstance(row, Mapping) or row.get("kind") != "llm":
             continue
-        if row.get("rejected_auth") or row.get("rejected_stream"):
+        if (
+            row.get("rejected_auth")
+            or row.get("rejected_stream")
+            or row.get("deadline_before_forward")
+        ):
             continue
         llm_rows += 1
         route, model = _scope(row)

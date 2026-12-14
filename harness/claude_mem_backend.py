@@ -70,9 +70,16 @@ Deviations, all forced by the benchmark (also listed in the manifest):
 - observer output cap 16384 (``llm.max_output_tokens``) instead of the product
   default 4096: a reply cut at the cap loses its unfinished tail, and the owner
   chose the ceiling that LedgerMind's memory route uses.
-- active memory only: the plugin's MCP server (``plugin/.mcp.json``,
-  ``scripts/mcp-server.cjs``) is not offered to the probe agent. Like
-  every other arm, the agent sees only what claude-mem injects itself.
+- tool-backed memory: the probe agent also gets claude-mem's own
+  read-only MCP search tools (``plugin/scripts/mcp-server.cjs``), started
+  like the plugin's ``.mcp.json``, one per family. Only read-only search
+  tools (checked against the server's own ``readOnlyHint: true``) are
+  offered, with the server's names, descriptions and input schemas; write
+  tools (``save_memory``, ``work_state_write``, etc.) are excluded so
+  probes stay read-only. Their calls do not use the task's action budget
+  and are capped per probe. The server's instructions and the plugin's
+  skills are not added to the prompt (the search workflow is in the tools'
+  own descriptions).
 - hooks take no timestamps: claude-mem stamps events with its own clock,
   so dates in the index are run-time dates, not the corpus' dates.
 - ``PreToolUse`` (``file-context``) is not fired during replay: it only
@@ -110,6 +117,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -130,8 +138,11 @@ from harness.codex_transcript import as_text, tool_call_parts, tool_result_id
 from harness.config_env import ConfigEnvError, expand_config_env
 from harness.mem0_oss_backend import MemoryBackendError, resolve_secret
 from harness.session_action_baselines import (
+    CallableMemoryTools,
+    DEFAULT_MEMORY_TOOL_MAX_CALLS,
     MemoryContext,
     SessionActionError,
+    coerce_tool_argument,
     token_count,
 )
 
@@ -144,10 +155,20 @@ CLAUDE_MEM_RENDER_DEVIATION = (
     "Stop with the assistant's final text at each turn end); claude-mem's "
     "observer LLM writes observations and summaries itself; hooks take no "
     "timestamps (claude-mem's own clock); probe = fresh session, SessionStart "
-    "additionalContext only (active memory; no MCP tools for the agent); "
+    "additionalContext only, plus claude-mem's own read-only MCP search tools; "
     "no benchmark injection cap (claude-mem's own 10,000-character budget for "
     "the hook output replaces an over-budget body with its notice)"
 )
+
+_DEFAULT_MCP_TOOLS: tuple[str, ...] = (
+    "search",
+    "timeline",
+    "get_observations",
+    "dumb_search",
+    "get_tool_uses",
+)
+_MCP_SERVER_SCRIPT = "scripts/mcp-server.cjs"
+_MCP_SERVER_SHA256 = "ed7d12f70af1bf5a1d5c5b5ae096902c7ae0fac8e86d8daa828ce41785fa9d56"
 
 # Plugin files the adapter runs or reads; sha256 pins live in the config.
 _PINNED_FILES = (
@@ -202,12 +223,15 @@ _PRODUCT_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TOP_KEYS = frozenset(
-    {"schema_version", "package", "runtime", "llm", "settings", "limits"}
+    {"schema_version", "package", "runtime", "llm", "settings", "limits", "mcp"}
 )
 _PACKAGE_KEYS = frozenset(
     {"name", "version", "license", "tarball_sha256", "root", "file_sha256"}
 )
 _RUNTIME_KEYS = frozenset({"node", "uvx", "cache_dir"})
+_MCP_KEYS = frozenset(
+    {"tools", "max_calls_per_probe", "start_timeout_s", "call_timeout_s"}
+)
 _LLM_KEYS = frozenset(
     {"model", "base_url", "max_output_tokens", "api_key_env", "api_key_token_file"}
 )
@@ -323,6 +347,10 @@ class ResolvedClaudeMemConfig:
     observer_backlog_timeout_s: float
     uvx: str = "uvx"
     cache_dir: str = ""
+    mcp_tools: tuple[str, ...] = _DEFAULT_MCP_TOOLS
+    mcp_max_calls_per_probe: int = DEFAULT_MEMORY_TOOL_MAX_CALLS
+    mcp_start_timeout_s: float = 30.0
+    mcp_call_timeout_s: float = 60.0
     hook_timeouts_s: dict[str, float] = field(default_factory=dict)
 
     @property
@@ -353,6 +381,12 @@ class ResolvedClaudeMemConfig:
             },
             "settings": dict(sorted(self.settings.items())),
             "chroma_enabled": self.chroma_enabled,
+            "mcp": {
+                "tools": list(self.mcp_tools),
+                "max_calls_per_probe": self.mcp_max_calls_per_probe,
+                "start_timeout_s": self.mcp_start_timeout_s,
+                "call_timeout_s": self.mcp_call_timeout_s,
+            },
             "limits": {
                 "max_hook_events_per_family": self.max_hook_events_per_family,
                 "max_hook_events_per_run": self.max_hook_events_per_run,
@@ -453,6 +487,38 @@ def validate_claude_mem_config(
     _check_keys(settings_raw, _ALLOWED_SETTINGS, "settings")
     settings = {str(k): str(v) for k, v in settings_raw.items()}
 
+    mcp_tools = _DEFAULT_MCP_TOOLS
+    mcp_max_calls = DEFAULT_MEMORY_TOOL_MAX_CALLS
+    mcp_start_timeout = 30.0
+    mcp_call_timeout = 60.0
+    if "mcp" in expanded:
+        mcp = _section(expanded, "mcp")
+        _check_keys(mcp, _MCP_KEYS, "mcp")
+        if "tools" in mcp:
+            tools_raw = mcp.get("tools")
+            if (
+                not isinstance(tools_raw, list)
+                or not tools_raw
+                or not all(isinstance(t, str) and t.strip() for t in tools_raw)
+                or len(set(tools_raw)) != len(tools_raw)
+            ):
+                raise _fail("mcp.tools must be a non-empty list of unique tool names")
+            if "finish" in tools_raw:
+                raise _fail("mcp.tools must not name the task's finish tool")
+            mcp_tools = tuple(t.strip() for t in tools_raw)
+        if "max_calls_per_probe" in mcp:
+            mcp_max_calls = _positive_int(
+                mcp["max_calls_per_probe"], "mcp.max_calls_per_probe"
+            )
+        if "start_timeout_s" in mcp:
+            mcp_start_timeout = _positive_float(
+                mcp["start_timeout_s"], "mcp.start_timeout_s"
+            )
+        if "call_timeout_s" in mcp:
+            mcp_call_timeout = _positive_float(
+                mcp["call_timeout_s"], "mcp.call_timeout_s"
+            )
+
     limits = _section(expanded, "limits")
     _check_keys(limits, _LIMIT_KEYS, "limits")
     missing = sorted(_LIMIT_KEYS - set(limits))
@@ -499,6 +565,10 @@ def validate_claude_mem_config(
         ),
         uvx=uvx,
         cache_dir=str(Path(cache_dir).expanduser()),
+        mcp_tools=mcp_tools,
+        mcp_max_calls_per_probe=mcp_max_calls,
+        mcp_start_timeout_s=mcp_start_timeout,
+        mcp_call_timeout_s=mcp_call_timeout,
     )
 
 
@@ -882,6 +952,155 @@ def _stray_pids(marker: str) -> list[int]:
 
 
 # ---------------------------------------------------------------------------
+# MCP search tools (the plugin's own stdio MCP server)
+# ---------------------------------------------------------------------------
+
+
+class McpStdioClient:
+    """Minimal JSON-RPC client for claude-mem's ``scripts/mcp-server.cjs``.
+
+    Same launch as the plugin's ``.mcp.json`` (``node`` running the
+    shipped server, cwd = the project), same environment as the worker,
+    so the server talks to this family's worker only.
+    """
+
+    PROTOCOL_VERSION = "2025-06-18"
+
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        cwd: Path,
+        stderr_path: Path,
+        start_timeout_s: float,
+        call_timeout_s: float,
+    ) -> None:
+        self._stderr = open(stderr_path, "ab")  # noqa: SIM115 - closed in close()
+        self._proc = subprocess.Popen(
+            list(argv),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            env=dict(env),
+            cwd=str(cwd),
+        )
+        self._lines: queue.Queue[bytes | None] = queue.Queue()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        self._next_id = 0
+        self._lock = threading.Lock()
+        self.call_timeout_s = call_timeout_s
+        init = self.request(
+            "initialize",
+            {
+                "protocolVersion": self.PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "memroi", "version": "1"},
+            },
+            timeout=start_timeout_s,
+        )
+        self.server_info = dict(init.get("serverInfo") or {})
+        self.instructions = str(init.get("instructions") or "")
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _read(self) -> None:
+        stream = self._proc.stdout
+        assert stream is not None
+        for line in stream:
+            self._lines.put(line)
+        self._lines.put(None)
+
+    def _send(self, message: Mapping[str, Any]) -> None:
+        stdin = self._proc.stdin
+        assert stdin is not None
+        stdin.write((json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8"))
+        stdin.flush()
+
+    def request(
+        self, method: str, params: Mapping[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._next_id += 1
+            ident = self._next_id
+            try:
+                self._send(
+                    {"jsonrpc": "2.0", "id": ident, "method": method, "params": params}
+                )
+            except OSError as exc:
+                raise RuntimeError(f"MCP server pipe closed: {exc}") from exc
+            deadline = time.monotonic() + (timeout or self.call_timeout_s)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"MCP {method} timed out")
+                try:
+                    line = self._lines.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise TimeoutError(f"MCP {method} timed out") from exc
+                if line is None:
+                    raise RuntimeError("MCP server exited")
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(message, Mapping) or message.get("id") != ident:
+                    continue
+                if "error" in message:
+                    raise RuntimeError(f"MCP {method} error: {message['error']}")
+                result = message.get("result")
+                return dict(result) if isinstance(result, Mapping) else {}
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {"cursor": cursor} if cursor else {}
+            result = self.request("tools/list", params)
+            tools.extend(
+                dict(t) for t in result.get("tools") or () if isinstance(t, Mapping)
+            )
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return tools
+
+    def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        return self.request("tools/call", {"name": name, "arguments": dict(arguments)})
+
+    def close(self) -> None:
+        try:
+            if self._proc.stdin:
+                self._proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self._proc.terminate()
+            self._proc.wait(timeout=5)
+        except Exception:
+            try:
+                self._proc.kill()
+            except OSError:
+                pass
+        try:
+            self._stderr.close()
+        except OSError:
+            pass
+
+
+_coerce_argument = coerce_tool_argument
+
+
+def _mcp_result_text(result: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    for item in result.get("content") or ():
+        if isinstance(item, Mapping) and item.get("type") == "text":
+            parts.append(str(item.get("text") or ""))
+        elif isinstance(item, Mapping):
+            parts.append(json.dumps(item, ensure_ascii=False))
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
 # Backend
 # ---------------------------------------------------------------------------
 
@@ -911,6 +1130,9 @@ class _Stats:
     observer_cached_tokens: int = 0
     observer_cost_usd: float = 0.0
     rejected_stream_calls: int = 0
+    mcp_tool_calls: int = 0
+    mcp_tool_errors: int = 0
+    mcp_tool_limit_hits: int = 0
     chroma_waits: int = 0
     discarded_observer_inputs: int = 0
     expired_observer_inputs: int = 0
@@ -946,6 +1168,9 @@ _ADDITIVE = (
     "observer_completion_tokens",
     "observer_cached_tokens",
     "rejected_stream_calls",
+    "mcp_tool_calls",
+    "mcp_tool_errors",
+    "mcp_tool_limit_hits",
     "chroma_waits",
     "discarded_observer_inputs",
     "expired_observer_inputs",
@@ -1029,6 +1254,7 @@ class ClaudeMemBackend:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         port: int | None = None,
+        mcp_client_factory: Callable[[ClaudeMemBackend], Any] | None = None,
     ) -> None:
         if budget_tokens is not None and budget_tokens <= 0:
             raise SessionActionError("claude_mem backend budget must be positive")
@@ -1037,7 +1263,7 @@ class ClaudeMemBackend:
         self.budget_tokens = None if budget_tokens is None else int(budget_tokens)
         self.run_token = str(run_token)
         safe = re.sub(r"[^A-Za-z0-9_-]+", "_", self.scenario_id)
-        self.family_dir = Path(work_root) / safe
+        self.family_dir = Path(work_root).expanduser().resolve() / safe
         self.home = self.family_dir / "home"
         self.data_dir = self.family_dir / "data"
         self.project_dir = self.family_dir / _PROJECT_DIR_NAME
@@ -1069,6 +1295,9 @@ class ClaudeMemBackend:
         self._closed = False
         self._worker_pid: int | None = None
         self.hook_records: list[dict[str, Any]] = []
+        self._mcp_client_factory = mcp_client_factory
+        self._mcp: Any | None = None
+        self._probe_tools: CallableMemoryTools | None = None
         self._uvx_path: str | None = None
 
     # -- environment --------------------------------------------------------
@@ -1257,6 +1486,12 @@ class ClaudeMemBackend:
             self._closed = True
             if not self._prepared:
                 return
+            mcp, self._mcp = self._mcp, None
+        if mcp is not None:
+            try:
+                mcp.close()
+            except Exception:
+                pass
         if self._worker_stopper is not None:
             self._worker_stopper(self)
             return
@@ -1963,6 +2198,109 @@ class ClaudeMemBackend:
             },
         )
 
+    # -- MCP search tools ---------------------------------------------------
+
+    def _start_mcp(self) -> Any:
+        if self._mcp_client_factory is not None:
+            return self._mcp_client_factory(self)
+        root = Path(self.config.plugin_root)
+        script = root / _MCP_SERVER_SCRIPT
+        if not script.is_file():
+            raise SessionActionError(
+                f"claude_mem: MCP server script missing: {script}"
+            )
+        expected_sha = (
+            self.config.file_sha256.get(_MCP_SERVER_SCRIPT) or _MCP_SERVER_SHA256
+        )
+        actual_sha = _sha256_file(script)
+        if actual_sha != expected_sha:
+            raise SessionActionError(
+                f"claude_mem: {_MCP_SERVER_SCRIPT} sha256 {actual_sha} "
+                f"does not match the pin {expected_sha}"
+            )
+        return McpStdioClient(
+            [self.config.node, str(script)],
+            env=self.env(),
+            cwd=self.project_dir,
+            stderr_path=self.data_dir / "memroi-mcp-server.stderr.log",
+            start_timeout_s=self.config.mcp_start_timeout_s,
+            call_timeout_s=self.config.mcp_call_timeout_s,
+        )
+
+    def probe_tools(self) -> CallableMemoryTools:
+        """The configured read-only search tools, as the server lists them.
+
+        One MCP server per family, started on first use and reused by
+        every probe (the tools only read). Every configured tool must be
+        advertised by the pinned server with ``readOnlyHint: true``.
+        """
+
+        self.prepare()
+        with self._lock:
+            if self._probe_tools is not None:
+                return self._probe_tools
+            try:
+                client = self._mcp or self._start_mcp()
+                self._mcp = client
+                listed = {str(t.get("name")): t for t in client.list_tools()}
+            except Exception as exc:
+                raise self._error(
+                    f"claude_mem: MCP server for {self.scenario_id} failed: "
+                    f"{type(exc).__name__}: {exc}",
+                    exc,
+                ) from exc
+            chosen: list[Mapping[str, Any]] = []
+            for name in self.config.mcp_tools:
+                tool = listed.get(name)
+                if tool is None:
+                    raise self._error(
+                        f"claude_mem: MCP server does not offer tool {name!r} "
+                        f"(offers {sorted(listed)})"
+                    )
+                annotations = tool.get("annotations")
+                if not (
+                    isinstance(annotations, Mapping)
+                    and annotations.get("readOnlyHint") is True
+                ):
+                    raise self._error(
+                        f"claude_mem: MCP tool {name!r} is not marked read-only"
+                    )
+                chosen.append(tool)
+            self._probe_tools = CallableMemoryTools(
+                chosen,
+                caller=self.call_mcp_tool,
+                max_calls=self.config.mcp_max_calls_per_probe,
+                on_limit_hit=self.note_mcp_limit_hit,
+            )
+            return self._probe_tools
+
+    def call_mcp_tool(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> tuple[str, bool]:
+        client = self._mcp
+        if client is None:
+            raise self._error(
+                f"claude_mem: MCP server for {self.scenario_id} is not running"
+            )
+        try:
+            result = client.call_tool(name, arguments)
+        except Exception as exc:
+            raise self._error(
+                f"claude_mem: MCP {name} failed for {self.scenario_id}: "
+                f"{type(exc).__name__}: {exc}",
+                exc,
+            ) from exc
+        is_error = bool(result.get("isError"))
+        with self._lock:
+            self._stats.mcp_tool_calls += 1
+            if is_error:
+                self._stats.mcp_tool_errors += 1
+        return _mcp_result_text(result), is_error
+
+    def note_mcp_limit_hit(self) -> None:
+        with self._lock:
+            self._stats.mcp_tool_limit_hits += 1
+
     # -- stats --------------------------------------------------------------
 
     def stats(self) -> dict[str, Any]:
@@ -2003,6 +2341,7 @@ __all__ = [
     "CLAUDE_MEM_VERSION",
     "ClaudeMemBackend",
     "HookEvent",
+    "McpStdioClient",
     "ReplayPlan",
     "ResolvedClaudeMemConfig",
     "parse_hook_timeouts",

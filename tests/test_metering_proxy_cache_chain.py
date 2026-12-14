@@ -291,3 +291,57 @@ def test_standalone_proxy_chain_without_gateway(tmp_path, upstream):
         assert "prompt_cache_key" not in row
     finally:
         proxy.stop()
+
+
+def test_deadline_before_forward_consumes_no_seq_and_simulates_cleanly(tmp_path, upstream):
+    from harness.cache_cost_sim import CacheParams, Rates, simulate_memory_chains
+
+    class _SlowLimiter:
+        def __init__(self, clock):
+            self.clock = clock
+            self.calls = 0
+
+        def acquire(self, _tokens):
+            self.calls += 1
+            if self.calls == 1:
+                self.clock[0] += 10.0  # push past request_timeout_s=5.0
+
+    clock = [100.0]
+    base = f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+    proxy = MeteringProxy(
+        upstream_llm_base_url=base,
+        upstream_embedding_base_url=base,
+        llm_api_key=REAL_KEY,
+        embedding_api_key=REAL_KEY,
+        rates={"input": 0.07, "cached_input": 0.002, "output": 0.35},
+        ledger_path=tmp_path / "limiter-ledger.jsonl",
+        client_api_key=DUMMY_KEY,
+        request_timeout_s=5.0,
+        limiter=_SlowLimiter(clock),
+        retry_rate_limited=True,
+        monotonic_clock=lambda: clock[0],
+        cache_chain=True,
+        cache_chain_block_tokens=4,
+    )
+    proxy.start()
+    try:
+        raw = json.dumps(_payload()).encode()
+        assert _post(f"{proxy.host_base_url}/chat/completions", raw) == 502
+        assert _post(f"{proxy.host_base_url}/chat/completions", raw) == 200
+        rows = _rows(proxy)
+        expired, ok = rows
+        assert expired["deadline_before_forward"] is True
+        assert not (set(expired) & CHAIN_FIELDS)
+        assert ok["cache_chain_seq"] == 1
+        sim = simulate_memory_chains(
+            rows,
+            params=CacheParams(block_tokens=4, min_prefix_tokens=4, report_offset_tokens=0),
+            rates=Rates(
+                input_per_million=0.07,
+                cached_input_per_million=0.002,
+                output_per_million=0.35,
+            ),
+        )
+        assert sim["complete"] is True, sim
+    finally:
+        proxy.stop()

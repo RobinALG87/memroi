@@ -10,12 +10,13 @@ the plugin's real hook entrypoints (``dist/hooks/session-start.js`` /
 ``dist/hooks/recall.js`` / ``dist/hooks/flush.js``) as subprocesses
 with Codex-shaped JSON on stdin and parses
 ``hookSpecificOutput.additionalContext`` back into the benchmark's
-``MemoryContext`` slot. Nothing in this module calls the Supermemory
-write or search API itself: memory is written only by the plugin's
-Stop hook (``flush.js``) and read only by the plugin's SessionStart
-(profile) and UserPromptSubmit (recall) hooks. The one direct HTTP
-call made here is the stage barrier's read-only document status
-lookup (``GET /ns/{containerTag}/document/{id}?include=memories``).
+``MemoryContext`` slot. Memory is written only by the plugin's Stop
+hook (``flush.js``); per-probe auto-injection runs the plugin's
+SessionStart (profile) and UserPromptSubmit (``recall.js``) hooks, while
+deeper probe-time retrieval is exposed via the agent-callable read-only
+``search_memory`` tool (``POST /ns/{containerTag}/search``). The stage
+barrier also uses the read-only document status lookup
+(``GET /v3/documents/{id}?namespace={containerTag}``).
 
 How the developer ships it (read from the plugin README "Configure
 local REST", the Supermemory Local docs and the 0.0.9 release,
@@ -94,11 +95,10 @@ local REST", the Supermemory Local docs and the 0.0.9 release,
 - read path: SessionStart injects the profile and UserPromptSubmit
   injects up to 5 fresh search results (``maxMemories``), each cut to
   300 characters by the plugin; both blocks reach the agent verbatim.
-  The recall block ends with an instruction that names the plugin's
-  ``search_memory`` tool (MCP; recall.js ``formatRecall``, lines
-  5400-5412). The benchmark agent has no MCP tools, so that hint cannot
-  be followed. Declared: a general rule of this harness for every
-  MCP-backed hint.
+  The recall block ends with an instruction naming the plugin's
+  ``search_memory`` tool (``formatRecall``, lines 5400-5412), which the
+  harness fulfills via ``SupermemoryBackend.probe_tools()`` over
+  ``POST /ns/{containerTag}/search`` (unclipped hybrid results).
 """
 
 from __future__ import annotations
@@ -131,6 +131,8 @@ from harness.mem0_oss_backend import MemoryBackendError, split_rounds
 from harness.run_retention import KEEP_STORE_DEFAULT
 from harness.session_action_providers import BudgetGuard
 from harness.session_action_baselines import (
+    CallableMemoryTools,
+    DEFAULT_MEMORY_TOOL_MAX_CALLS,
     MemoryContext,
     SessionActionError,
     pack_complete_context,
@@ -803,6 +805,7 @@ class _StatusPollError(Exception):
 
 HookRunner = Callable[..., Any]
 StatusFetcher = Callable[..., Any]
+SearchFetcher = Callable[..., Any]
 
 
 def _subprocess_hook_runner(
@@ -852,6 +855,38 @@ def _urllib_status_fetcher(
     return status, parsed if isinstance(parsed, dict) else None
 
 
+def _urllib_search_fetcher(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    payload: Mapping[str, Any],
+    timeout: float,
+) -> tuple[int, dict[str, Any] | None]:
+    """POST ``payload`` as JSON to ``url``; ``(http_status, json_body)``."""
+
+    body_bytes = json.dumps(dict(payload), ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url, data=body_bytes, headers=dict(headers), method="POST"
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+            status = int(response.status)
+    except urllib.error.HTTPError as exc:
+        raw_err = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        try:
+            parsed_err = json.loads(raw_err) if raw_err else {}
+        except json.JSONDecodeError:
+            parsed_err = {}
+        return int(exc.code), parsed_err if isinstance(parsed_err, dict) else {}
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
+        return status, None
+    return status, parsed if isinstance(parsed, dict) else None
+
+
 # ---------------------------------------------------------------------------
 # Backend
 # ---------------------------------------------------------------------------
@@ -872,6 +907,9 @@ class _Counters:
     hook_failures: int = 0
     recall_calls: int = 0
     recall_unavailable: int = 0
+    mcp_tool_calls: int = 0
+    mcp_tool_errors: int = 0
+    mcp_tool_limit_hits: int = 0
     barrier_polls: int = 0
     barrier_waits: int = 0
     barrier_wait_s: float = 0.0
@@ -904,6 +942,9 @@ _STATS_INT_KEYS = (
     "recall_calls",
     "search_calls",
     "recall_unavailable",
+    "mcp_tool_calls",
+    "mcp_tool_errors",
+    "mcp_tool_limit_hits",
     "barrier_polls",
     "barrier_waits",
     "documents_done",
@@ -959,6 +1000,7 @@ class SupermemoryBackend:
         top_k: int,
         hook_runner: HookRunner | None = None,
         status_fetcher: StatusFetcher | None = None,
+        search_fetcher: SearchFetcher | None = None,
         run_token: str | None = None,
         run_counter: dict[str, Any] | None = None,
         run_lock: threading.Lock | None = None,
@@ -983,11 +1025,13 @@ class SupermemoryBackend:
         self.top_k = int(top_k)
         self._hook_runner = hook_runner
         self._status_fetcher = status_fetcher or _urllib_status_fetcher
+        self._search_fetcher = search_fetcher or _urllib_search_fetcher
         self.run_token = run_token or uuid.uuid4().hex[:8]
         self._run_counter: dict[str, Any] = (
             run_counter if run_counter is not None else {"rounds": 0}
         )
         self._run_lock = run_lock if run_lock is not None else threading.Lock()
+        self._tool_lock = threading.Lock()
         if server is None:
             raise SessionActionError(
                 "supermemory backend requires the run's Supermemory Local server"
@@ -1914,7 +1958,7 @@ class SupermemoryBackend:
         diagnostics: dict[str, Any] = {
             "backend": self.name,
             "deviation": SUPERMEMORY_RENDER_DEVIATION,
-            "probe_read_path": "plugin_hook_fork_recall_only",
+            "probe_read_path": "plugin_hook_fork_recall_plus_supermemory_tools",
             "context_limit": "plugin: maxProfileItems per profile list + 5 recall results",
             "returned_count": delivered_count,
             "profile_items": count_memory_items(profile_block),
@@ -1937,6 +1981,216 @@ class SupermemoryBackend:
             item_count=delivered_count,
             omitted_count=int(omitted),
             diagnostics=diagnostics,
+        )
+
+    # -- read-only probe tools ---------------------------------------------------
+
+    def _search_url(self) -> str:
+        namespace = urllib.parse.quote(self.container_tag, safe="")
+        return f"{self.base_url}/ns/{namespace}/search"
+
+    @staticmethod
+    def _format_search_results(
+        container_tag: str, body: Mapping[str, Any]
+    ) -> str:
+        raw_results = body.get("results")
+        items = raw_results if isinstance(raw_results, list) else []
+        formatted: list[dict[str, Any]] = []
+        for entry in items:
+            if not isinstance(entry, Mapping):
+                continue
+            text = ""
+            for key in ("memory", "chunk", "content", "text", "context"):
+                candidate = entry.get(key)
+                if isinstance(candidate, str) and candidate.strip():
+                    text = candidate.strip()
+                    break
+            if not text:
+                continue
+            meta = entry.get("metadata")
+            meta_dict = meta if isinstance(meta, Mapping) else {}
+            system = entry.get("system")
+            system_dict = system if isinstance(system, Mapping) else {}
+            item_out: dict[str, Any] = {
+                "id": entry.get("id"),
+                "text": text,
+            }
+            title = entry.get("title") or meta_dict.get("title")
+            if isinstance(title, str) and title.strip():
+                item_out["title"] = title.strip()
+            filepath = next(
+                (
+                    str(cand).strip()
+                    for cand in (
+                        entry.get("filepath"),
+                        entry.get("filePath"),
+                        entry.get("path"),
+                        system_dict.get("filepath"),
+                        system_dict.get("filePath"),
+                        system_dict.get("path"),
+                        meta_dict.get("filepath"),
+                        meta_dict.get("filePath"),
+                        meta_dict.get("path"),
+                    )
+                    if isinstance(cand, str) and cand.strip()
+                ),
+                None,
+            )
+            if filepath:
+                item_out["filepath"] = filepath
+            score = (
+                entry.get("score")
+                if entry.get("score") is not None
+                else entry.get("similarity")
+            )
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                item_out["score"] = round(float(score), 4)
+            updated_at = entry.get("updatedAt") or system_dict.get("updatedAt")
+            if isinstance(updated_at, str) and updated_at.strip():
+                item_out["updated_at"] = updated_at.strip()
+            result_type = entry.get("resultType")
+            if isinstance(result_type, str) and result_type.strip():
+                item_out["result_type"] = result_type.strip()
+            formatted.append(item_out)
+        if not formatted:
+            return "No matching memories found in Supermemory."
+        return json.dumps(
+            {
+                "container_tag": container_tag,
+                "count": len(formatted),
+                "results": formatted,
+            },
+            ensure_ascii=False,
+        )
+
+    def _tool_search_memory(
+        self, arguments: Mapping[str, Any]
+    ) -> tuple[str, bool]:
+        raw_query = arguments.get("query")
+        query = raw_query.strip() if isinstance(raw_query, str) else ""
+        if not query:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "query must be a non-empty string", True
+        raw_limit = arguments.get("limit", 10)
+        if (
+            isinstance(raw_limit, bool)
+            or not isinstance(raw_limit, (int, float))
+            or int(raw_limit) <= 0
+        ):
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "limit must be a positive integer", True
+        limit = min(int(raw_limit), 25)
+        raw_tag = arguments.get("containerTag")
+        if raw_tag is not None:
+            if not isinstance(raw_tag, str) or (
+                raw_tag.strip() and raw_tag.strip() != self.container_tag
+            ):
+                with self._tool_lock:
+                    self._stats.mcp_tool_calls += 1
+                    self._stats.mcp_tool_errors += 1
+                return (
+                    f"containerTag must match this scenario container ({self.container_tag})",
+                    True,
+                )
+
+        self.prepare()
+        if self.server is None or not self.server.alive():
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            raise MemoryBackendError(
+                f"supermemory: search_memory server is not running for scenario {self.scenario_id}"
+            )
+        failed = False
+        try:
+            http_status, body = self._search_fetcher(
+                self._search_url(),
+                headers={
+                    "Authorization": f"Bearer {self._api_key}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "x-sm-source": "codex",
+                },
+                payload={
+                    "query": query,
+                    "limit": limit,
+                    "searchMode": "hybrid",
+                },
+                timeout=self.config.limits.user_prompt_hook_timeout_s,
+            )
+            code = int(http_status)
+            if not (200 <= code < 300) or not isinstance(body, Mapping):
+                raise MemoryBackendError(
+                    f"supermemory: search_memory returned HTTP {code} for scenario {self.scenario_id}"
+                )
+            text = self._format_search_results(self.container_tag, body)
+        except Exception as exc:
+            failed = True
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            message = (
+                str(exc)
+                if isinstance(exc, MemoryBackendError)
+                else f"supermemory: search_memory failed for scenario {self.scenario_id}: {type(exc).__name__}: {exc}"
+            )
+            self._record_fork_error(message)
+            self._settle_after_probes_quiet("search_memory")
+            if isinstance(exc, MemoryBackendError):
+                raise
+            raise MemoryBackendError(message) from exc
+        finally:
+            if not failed and self._proxy_snapshot():
+                self._settle_proxy(stage_captures=0)
+        with self._tool_lock:
+            self._stats.mcp_tool_calls += 1
+        return text, False
+
+    def _note_tool_limit_hit(self) -> None:
+        with self._tool_lock:
+            self._stats.mcp_tool_limit_hits += 1
+
+    def probe_tools(self) -> CallableMemoryTools:
+        """Read-only Supermemory search tool matching the plugin's search_memory hint."""
+
+        self.prepare()
+        tools = [
+            {
+                "name": "search_memory",
+                "description": (
+                    "Search Supermemory (learned memories and unclipped source "
+                    "chunks) for deeper history in this workspace container."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Natural-language search query.",
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Maximum number of results to return (1-25, default 10).",
+                        },
+                        "containerTag": {
+                            "type": "string",
+                            "description": f"Optional containerTag (must match {self.container_tag}).",
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            }
+        ]
+        return CallableMemoryTools(
+            tools,
+            handlers={"search_memory": self._tool_search_memory},
+            max_calls=DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            on_limit_hit=self._note_tool_limit_hit,
         )
 
     # -- stats / close -------------------------------------------------------------
@@ -1978,7 +2232,9 @@ class SupermemoryBackend:
             "embedding_cost_usd": 0.0,
             "metering_complete": bool(s.metering_complete),
             "cap_exceeded": bool(s.cap_exceeded),
-            "mcp_tool_calls": 0,
+            "mcp_tool_calls": s.mcp_tool_calls,
+            "mcp_tool_errors": s.mcp_tool_errors,
+            "mcp_tool_limit_hits": s.mcp_tool_limit_hits,
             "error": (
                 f"{type(self._error).__name__}: {self._error}"
                 if self._error is not None
@@ -2006,7 +2262,6 @@ class SupermemoryBackend:
             after.get("extraction_cost_usd") or 0.0
         ) - float(before.get("extraction_cost_usd") or 0.0)
         row["embedding_cost_usd"] = 0.0
-        row["mcp_tool_calls"] = 0
         row["metering_complete"] = bool(after.get("metering_complete"))
         row["cap_exceeded"] = bool(after.get("cap_exceeded"))
         row["error"] = after.get("error")

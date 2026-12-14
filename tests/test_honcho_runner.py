@@ -97,7 +97,16 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
     assert manifest["honcho_file_sha256"] == "a" * 64
     block = manifest["honcho"]
     assert block["render_deviation"] == hb.HONCHO_RENDER_DEVIATION
-    assert block["probe_read_path"] == "plugin_hook_fork_recall_only"
+    assert block["probe_read_path"] == "plugin_hook_fork_recall_plus_honcho_tools"
+    assert block["agent_tools"]["tools"] == [
+        "honcho_search",
+        "honcho_get_peer_context",
+        "honcho_chat",
+    ]
+    for contract in manifest["output_contracts_by_probe"].values():
+        names = [t["function"]["name"] for t in contract["tools"]]
+        assert names[-1] == "finish"
+        assert {"honcho_search", "honcho_get_peer_context", "honcho_chat"} <= set(names)
     assert block["continuous"]["expected_captures"] == expected
     assert block["continuous"]["scope"] == "honcho-workspace:{scenario_id}"
     assert block["metering"]["status"] == "metered_proxy"

@@ -32,32 +32,25 @@ from a pinned checkout wherever the server has code for it:
   the round (shared benchmark setting; the tool accepts it). The
   calls run synchronously, not in the server's background worker (see
   Deviations).
-- **Reads** run facts first, then nodes (the code's actual order, not
-  the ``docs/cursor_rules.md`` "search nodes ... search facts too"
-  workflow order): one ``search_memory_facts`` (``Graphiti.search`` ->
-  EDGE_HYBRID_SEARCH_RRF, tool default ``max_facts=10``) plus one
-  ``search_nodes`` (``Graphiti.search_`` with NODE_HYBRID_SEARCH_RRF,
-  tool default ``max_nodes=10``; no node-label/type filter is set --
-  the tool default). Rendering is per item in graphiti-core's key
-  layout, not ``search_results_to_context_string`` output: ``FACT``
-  lines (``fact``/``valid_at``/``invalid_at`` JSON), then ``ENTITY``
-  lines (``entity_name``/``summary``), under the FACTS/ENTITIES
-  preamble copied from core only -- no EPISODES/COMMUNITIES sections
-  and no core context-string section headers. Whole items are injected
-  in rank order with no benchmark injection cap (the tool defaults
-  max_facts=10 and max_nodes=10 are the only limits).
+- **Reads (MCP tools).** Graphiti has no automatic pre-prompt injection;
+  ``recall()`` returns an empty context and ``probe_tools()`` gives the
+  probe agent Graphiti's official read-only MCP search tools
+  (``search_memory_facts`` -> ``Graphiti.search`` EDGE_HYBRID_SEARCH_RRF,
+  default ``max_facts=10``; ``search_nodes`` -> ``Graphiti.search_``
+  NODE_HYBRID_SEARCH_RRF, default ``max_nodes=10``). Tool outputs render
+  ``FACT`` / ``ENTITY`` lines in Graphiti's own JSON/text layout. Every
+  embedding call made by a search settles through the family's metering
+  proxy.
 
 Deviations from a live MCP session, all forced by the benchmark:
 
-- There is no MCP transport and no agent deciding *what* to store:
-  the harness replays the recorded history, one episode per round,
-  ``source=message`` with ``user: ...`` / ``assistant: ...`` lines (the
-  speaker format graphiti-core's message extraction expects). Tool
-  calls and tool results are not conversation messages and are not
-  fed (no Graphiti integration feeds raw tool output; see
-  ``GRAPHITI_RENDER_DEVIATION``).
-- The probe reads once, with the task text as the query, like every
-  other arm.
+- Tool calls go in-process through ``LiveGraphitiClient`` instead of an
+  external MCP server process, and writes are replayed synchronously from
+  the recorded history rather than agent-chosen ``add_memory`` calls.
+- Tool calls and tool results during ingest are not conversation
+  messages and are not fed (see ``GRAPHITI_RENDER_DEVIATION``).
+- Probes are read-only and capped at 8 tool calls per probe (outside the
+  12 task actions).
 - Ingest is synchronous. The server answers ``add_memory`` once the
   episode is queued; its worker logs a failed episode and moves on.
   Here ``ingest_rounds`` awaits each ``add_episode`` before it returns
@@ -119,9 +112,10 @@ from typing import Any
 from harness.config_env import ConfigEnvError, expand_config_env
 from harness.mem0_oss_backend import MemoryBackendError, resolve_secret
 from harness.session_action_baselines import (
+    CallableMemoryTools,
+    DEFAULT_MEMORY_TOOL_MAX_CALLS,
     MemoryContext,
     SessionActionError,
-    pack_complete_context,
     token_count,
 )
 
@@ -133,8 +127,8 @@ GRAPHITI_RENDER_DEVIATION = (
     "'user: ...'/'assistant: ...' lines, real round time as "
     "reference_time); tool calls/results not fed (no Graphiti "
     "integration feeds raw tool output; the MCP server stores what the "
-    "agent chooses to write); no MCP transport; probe reads = "
-    "search_memory_facts + search_nodes with the MCP tool defaults"
+    "agent chooses to write); probe has no auto-injection and searches "
+    "via Graphiti's read-only MCP tools (search_memory_facts, search_nodes)"
 )
 
 # graphiti-core and the MCP server's files the adapter imports. Their
@@ -1193,6 +1187,9 @@ class _Stats:
     community_builds: int = 0
     communities: int = 0
     search_calls: int = 0
+    mcp_tool_calls: int = 0
+    mcp_tool_errors: int = 0
+    mcp_tool_limit_hits: int = 0
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
     extraction_completion_tokens: int = 0
@@ -1223,6 +1220,9 @@ _ADDITIVE = (
     "community_builds",
     "communities",
     "search_calls",
+    "mcp_tool_calls",
+    "mcp_tool_errors",
+    "mcp_tool_limit_hits",
     "extraction_calls",
     "extraction_prompt_tokens",
     "extraction_completion_tokens",
@@ -1493,54 +1493,170 @@ class GraphitiBackend:
                 )
         return {"episodes": written}
 
-    # -- recall -------------------------------------------------------------
+    # -- recall & MCP read tools --------------------------------------------
 
     def recall(self, query: str) -> MemoryContext:
+        """Graphiti has no passive pre-prompt auto-injection; agent searches via MCP."""
+
+        del query
         self.prepare()
-        cfg = self.config
-        before = self._meter_snapshot()
-        started = time.perf_counter()
-        try:
-            facts = list(self._client.search_facts(query, cfg.max_facts))
-            nodes = list(self._client.search_nodes(query, cfg.max_nodes))
-        except Exception as exc:
-            self._settle(before)
-            raise MemoryBackendError(
-                f"graphiti: search failed for {self.scenario_id}: "
-                f"{type(exc).__name__}: {exc}"
-            ) from exc
-        duration = (time.perf_counter() - started) * 1000.0
-        self._settle(before)
-        with self._lock:
-            self._stats.search_calls += 2
-            self._stats.search_duration_ms_max = max(
-                self._stats.search_duration_ms_max, duration
-            )
-        items = [_fact_item(f) for f in facts] + [_entity_item(n) for n in nodes]
-        text, tokens, truncated, omitted, selected = pack_complete_context(
-            items, self.budget_tokens, min_items=0, preamble=_CONTEXT_HEADER, separator="\n"
-        )
-        kept = [items[i] for i in selected]
         return MemoryContext(
-            text=text,
-            chunks=kept,
-            tokens=tokens,
-            item_count=len(kept),
-            omitted_count=omitted,
+            text="",
+            chunks=[],
+            tokens=0,
+            item_count=0,
+            omitted_count=0,
             diagnostics={
                 "backend": self.name,
                 "scenario_id": self.scenario_id,
                 "group_id": self.group_id,
                 "deviation": GRAPHITI_RENDER_DEVIATION,
-                "facts_returned": len(facts),
-                "nodes_returned": len(nodes),
-                "facts_kept": sum(1 for i in selected if i < len(facts)),
-                "nodes_kept": sum(1 for i in selected if i >= len(facts)),
-                "selected_indices": selected,
-                "omitted_count": omitted,
-                "truncated": truncated,
-                "header_tokens": token_count(_CONTEXT_HEADER),
+                "probe_read_path": "mcp_tools_only",
             },
+        )
+
+    def _run_tool_search(
+        self,
+        tool_name: str,
+        fn: Callable[[], list[dict[str, Any]]],
+        formatter: Callable[[Mapping[str, Any]], str],
+        empty_message: str,
+    ) -> tuple[str, bool]:
+        self.prepare()
+        before = self._meter_snapshot()
+        started = time.perf_counter()
+        try:
+            rows = list(fn())
+        except Exception as exc:
+            self._settle(before)
+            with self._lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            raise MemoryBackendError(
+                f"graphiti: {tool_name} failed for {self.scenario_id}: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        duration = (time.perf_counter() - started) * 1000.0
+        self._settle(before)
+        with self._lock:
+            self._stats.search_calls += 1
+            self._stats.mcp_tool_calls += 1
+            self._stats.search_duration_ms_max = max(
+                self._stats.search_duration_ms_max, duration
+            )
+        if not rows:
+            return empty_message, False
+        lines = [formatter(row) for row in rows]
+        return f"{_CONTEXT_HEADER}\n" + "\n".join(lines), False
+
+    def _tool_search_facts(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            with self._lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "query must be a non-empty string", True
+        raw_limit = arguments.get("max_facts", self.config.max_facts)
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, (int, float)) or int(raw_limit) <= 0:
+            with self._lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "max_facts must be a positive integer", True
+        limit = min(int(raw_limit), 100)
+        return self._run_tool_search(
+            "search_memory_facts",
+            lambda: self._client.search_facts(query, limit),
+            _fact_item,
+            "No relevant facts found.",
+        )
+
+    def _tool_search_nodes(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            with self._lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "query must be a non-empty string", True
+        raw_limit = arguments.get("max_nodes", self.config.max_nodes)
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, (int, float)) or int(raw_limit) <= 0:
+            with self._lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "max_nodes must be a positive integer", True
+        limit = min(int(raw_limit), 100)
+        return self._run_tool_search(
+            "search_nodes",
+            lambda: self._client.search_nodes(query, limit),
+            _entity_item,
+            "No relevant nodes found.",
+        )
+
+    def _note_tool_limit_hit(self) -> None:
+        with self._lock:
+            self._stats.mcp_tool_limit_hits += 1
+
+    def probe_tools(self) -> CallableMemoryTools:
+        """Read-only Graphiti MCP search tools for the probe agent."""
+
+        self.prepare()
+        tools = [
+            {
+                "name": "search_memory_facts",
+                "description": (
+                    "Search the graph memory for relevant facts (entity edges) "
+                    "matching the query."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "The semantic/keyword search query.",
+                        },
+                        "max_facts": {
+                            "type": "integer",
+                            "description": (
+                                f"Maximum number of facts to return (default {self.config.max_facts})."
+                            ),
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "search_nodes",
+                "description": (
+                    "Search the graph memory for relevant entities (nodes) "
+                    "and their summaries matching the query."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "The semantic/keyword search query.",
+                        },
+                        "max_nodes": {
+                            "type": "integer",
+                            "description": (
+                                f"Maximum number of nodes to return (default {self.config.max_nodes})."
+                            ),
+                        },
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
+        return CallableMemoryTools(
+            tools,
+            handlers={
+                "search_memory_facts": self._tool_search_facts,
+                "search_nodes": self._tool_search_nodes,
+            },
+            max_calls=DEFAULT_MEMORY_TOOL_MAX_CALLS,
+            on_limit_hit=self._note_tool_limit_hit,
         )
 
     # -- stats --------------------------------------------------------------

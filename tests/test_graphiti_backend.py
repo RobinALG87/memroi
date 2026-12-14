@@ -450,41 +450,63 @@ def test_communities_built_after_stage_only_when_enabled() -> None:
 # -- recall -----------------------------------------------------------------------
 
 
-def test_recall_renders_facts_then_entities_in_core_layout() -> None:
+def test_recall_returns_empty_because_graphiti_uses_mcp_tools() -> None:
     client = FakeClient()
     backend = _backend(client)
     backend.ingest_rounds([_record(1)])
     memory = backend.recall("fix the bug")
-    assert client.queries == ["fix the bug"]
-    assert memory.text.startswith("FACTS and ENTITIES represent relevant context")
-    assert memory.item_count == 2
-    assert memory.chunks[0].startswith("FACT ")
-    assert '"invalid_at": "Present"' in memory.chunks[0]
-    assert memory.chunks[1].startswith("ENTITY ")
-    assert memory.diagnostics["facts_kept"] == 1
-    assert memory.diagnostics["nodes_kept"] == 1
-    assert memory.tokens <= 4096
+    assert client.queries == []
+    assert memory.text == ""
+    assert memory.chunks == []
+    assert memory.item_count == 0
+    assert memory.tokens == 0
+    assert memory.diagnostics["probe_read_path"] == "mcp_tools_only"
 
 
-def test_recall_packs_whole_items_into_budget() -> None:
-    client = FakeClient()
-    client.facts = [
-        {"fact": "x " * 200, "valid_at": "2026-01-01", "invalid_at": None}
-        for _ in range(10)
+def test_probe_tools_search_facts_and_nodes_and_settle_metering() -> None:
+    meter = FakeMeter()
+    client = FakeClient(meter)
+    backend = _backend(client, meter=meter)
+    backend.ingest_rounds([_record(1)])
+    tools = backend.probe_tools()
+    assert [d["function"]["name"] for d in tools.definitions] == [
+        "search_memory_facts",
+        "search_nodes",
     ]
-    backend = _backend(client, budget=600)
-    memory = backend.recall("q")
-    assert memory.tokens <= 600
-    assert memory.omitted_count > 0
-    assert all(chunk in memory.text for chunk in memory.chunks)
+    assert tools.max_calls == 8
+
+    facts_text, facts_err = tools.call(
+        "search_memory_facts", {"query": "fix the bug", "max_facts": "5"}
+    )
+    assert facts_err is False
+    assert "FACTS and ENTITIES" in facts_text
+    assert "FACT " in facts_text
+    assert '"invalid_at": "Present"' in facts_text
+
+    nodes_text, nodes_err = tools.call("search_nodes", {"query": "worker"})
+    assert nodes_err is False
+    assert "ENTITY " in nodes_text
+    assert client.queries == ["fix the bug"]
+    assert backend.stats()["embedding_calls"] == meter.snapshot()["embedding_calls"]
+
+    empty_text, empty_err = tools.call("search_memory_facts", {"query": "   "})
+    assert empty_err is True and "non-empty" in empty_text
+
+    stats = backend.stats()
+    assert stats["search_calls"] == 2
+    assert stats["mcp_tool_calls"] == 3
+    assert stats["mcp_tool_errors"] == 1
+    tools.note_limit_hit()
+    assert backend.stats()["mcp_tool_limit_hits"] == 1
 
 
-def test_recall_failure_is_memory_backend_error() -> None:
+def test_probe_tool_failure_is_memory_backend_error() -> None:
     client = FakeClient()
-    client.fail_search = True
     backend = _backend(client)
-    with pytest.raises(MemoryBackendError, match="search failed"):
-        backend.recall("q")
+    tools = backend.probe_tools()
+    client.fail_search = True
+    with pytest.raises(MemoryBackendError, match="search_memory_facts failed"):
+        tools.call("search_memory_facts", {"query": "q"})
 
 
 def test_stats_delta_is_additive() -> None:
@@ -492,9 +514,13 @@ def test_stats_delta_is_additive() -> None:
     before = backend.stats()
     backend.ingest_rounds([_record(1)])
     backend.recall("q")
+    tools = backend.probe_tools()
+    tools.call("search_memory_facts", {"query": "q"})
+    tools.call("search_nodes", {"query": "q"})
     delta = backend.stats_delta(before)
     assert delta["episodes"] == 1
     assert delta["search_calls"] == 2
+    assert delta["mcp_tool_calls"] == 2
 
 
 # -- start check: embedding width ------------------------------------------------------
@@ -1220,6 +1246,11 @@ def test_runner_offline_full_run_with_fake_graphiti_client(tmp_path) -> None:
     assert block["graphiti_core"] == "0.32.0"
     assert block["mcp_server"]["version"] == "1.1.5"
     assert block["continuous"]["episodes_planned"] == planned
+    assert block["agent_tools"]["tools"] == ["search_memory_facts", "search_nodes"]
+    for contract in manifest["output_contracts_by_probe"].values():
+        names = [t["function"]["name"] for t in contract["tools"]]
+        assert names[-1] == "finish"
+        assert {"search_memory_facts", "search_nodes"} <= set(names)
 
     metrics = json.loads((bundle_dir / "metrics.json").read_text(encoding="utf-8"))
     extraction = metrics["memory_extraction"]
@@ -1408,11 +1439,11 @@ def test_runner_counts_the_start_probe_in_the_first_stage(
     for scenario_id, rows in rows_by_family.items():
         client = clients[scenario_id]
         assert client.width_probes == 1
-        # FakeMeter charges one embedding per add_episode, one per recall
-        # (search_facts, once per stage) and one per width probe.
+        # FakeMeter charges one embedding per add_episode and one per width probe
+        # (mock provider calls no MCP search tools in this offline fixture).
         first, rest = rows[0], rows[1:]
-        assert first["embedding_calls"] == 1 + first["episodes"] + 1
-        assert all(row["embedding_calls"] == row["episodes"] + 1 for row in rest)
+        assert first["embedding_calls"] == 1 + first["episodes"]
+        assert all(row["embedding_calls"] == row["episodes"] for row in rest)
         family_meter = client.meter.snapshot()
         row_calls = sum(row["embedding_calls"] for row in rows)
         row_tokens = sum(row["embedding_tokens"] for row in rows)
