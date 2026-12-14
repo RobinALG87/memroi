@@ -3330,6 +3330,7 @@ def _make_honcho_server(
     if workdir is None:
         workdir = honcho_work_root(config, "honcho")
     resolved = config["_honcho_config"]
+    deriver_workers = _workers_of(config)
     if factory is not None:
         kwargs: dict[str, Any] = {
             "workdir": workdir,
@@ -3337,6 +3338,7 @@ def _make_honcho_server(
             "limiter": limiter,
             "gateway": gateway,
             "cache_chain_block_tokens": _cache_chain_block_tokens(config),
+            "deriver_workers": deriver_workers,
         }
         try:
             parameters = list(inspect.signature(factory).parameters.values())
@@ -3366,6 +3368,7 @@ def _make_honcho_server(
         # set on every Honcho LLM module as its thinking_effort.
         memory_reasoning_effort=config.get("memory_reasoning_effort"),
         cache_chain_block_tokens=_cache_chain_block_tokens(config),
+        deriver_workers=deriver_workers,
     )
 
 

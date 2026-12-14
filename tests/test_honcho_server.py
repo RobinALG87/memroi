@@ -85,6 +85,7 @@ def _server(
     embed_url="http://127.0.0.1:9/v1",
     effort="minimal",
     timeout_s=300.0,
+    deriver_workers=1,
 ):
     # timeout_s is the run provider's timeout_s (the proxy hop); resolved_shipped
     # has none of its own.
@@ -102,6 +103,7 @@ def _server(
         sleep_fn=lambda _s: None,
         http_timeout_s=5.0,
         memory_reasoning_effort=effort,
+        deriver_workers=deriver_workers,
     )
 
 
@@ -115,6 +117,7 @@ def test_env_lines_are_local_and_set_effort_on_every_llm_module(tmp_path):
     assert env["LLM_OPENAI_BASE_URL"] == "http://host.docker.internal:5555/v1"
     assert env["EMBEDDING_VECTOR_DIMENSIONS"] == "1536"
     assert env["DREAM_ENABLED"] == "true"
+    assert env["DERIVER_WORKERS"] == "1"
     for prefix in hs._LLM_MODULE_PREFIXES:
         assert env[f"{prefix}__MODEL"] == "muse-ember-1.1"
         assert env[f"{prefix}__TRANSPORT"] == "openai"
@@ -124,6 +127,20 @@ def test_env_lines_are_local_and_set_effort_on_every_llm_module(tmp_path):
     assert "honcho.dev" not in joined
     assert "llm-test-key" not in joined
     assert not any(key.startswith(("SENTRY", "TELEMETRY", "METRICS")) for key in env)
+
+
+def test_deriver_workers_emitted_and_validated(tmp_path):
+    server = _server(tmp_path, deriver_workers=12)
+    env = dict(
+        line.split("=", 1)
+        for line in server.server_env_lines(
+            route_base="http://host.docker.internal:5555/v1", client_key="dummy"
+        )
+    )
+    assert env["DERIVER_WORKERS"] == "12"
+    for bad in (0, -1, True, 513, "12"):
+        with pytest.raises(SessionActionError, match="deriver_workers"):
+            _server(tmp_path, deriver_workers=bad)
 
 
 def test_rejects_unknown_reasoning_effort(tmp_path):

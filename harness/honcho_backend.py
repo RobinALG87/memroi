@@ -162,8 +162,10 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "the app.honcho.dev link are dropped (no MCP server is registered in the "
     "harness, hook entrypoints only; the web app is cloud)",
     "deriver batching stays at developer defaults (512-token work units, "
-    "30-minute max age on the wall clock, one worker): a stage tail can wait "
-    "up to 30 minutes, so barrier_timeout_s=3600",
+    "30-minute max age on the wall clock); DERIVER_WORKERS scales with the "
+    "run's workers (1 worker per parallel family, matching 1 worker per user "
+    "in real usage) so parallel families do not serialize behind a single "
+    "worker; a stage tail can wait up to 30 minutes, so barrier_timeout_s=3600",
     "dreams: the developer's thresholds (50 new explicit conclusions, 8 hours "
     "between dreams) are applied on the recorded session clock at each "
     "barrier and scheduled through the developer's schedule_dream endpoint; "

@@ -170,3 +170,12 @@ def test_runner_reports_provider_4xx_per_arm_and_fails_only_covering_families(tm
     assert extraction["llm_4xx_silent"] == 1
     assert extraction["embedding_4xx"] == 2
     assert extraction["deriver_failed_items"] == 0
+
+
+def test_make_honcho_server_forwards_workers_as_deriver_workers(tmp_path):
+    hooks = FakePluginHooks()
+    config = _offline_honcho_config(tmp_path, hooks)
+    config.pop("_honcho_server_factory", None)
+    config["workers"] = 12
+    server = runner._make_honcho_server(config, run_token="tok12", workdir=tmp_path / "srv")
+    assert server.deriver_workers == 12

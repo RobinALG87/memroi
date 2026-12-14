@@ -589,12 +589,19 @@ def _steps_by_id(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def discover_bundles(out_dir: Path) -> list[Path]:
-    """Bundle dirs (dirs holding manifest.json) under out_dir, sorted."""
+    """Bundle dirs under out_dir, sorted.
+
+    The runner always writes bundles at exactly
+    ``<out_dir>/<run>/<arm>/manifest.json``, so discovery is scoped to
+    that depth.  A recursive search would also match arm-internal
+    manifests (e.g. Letta's per-conversation manifests under
+    ``letta_work/families/…/conversations/``), which are not bundles.
+    """
 
     out_dir = Path(out_dir)
     if not out_dir.is_dir():
         return []
-    found = {path.parent for path in out_dir.rglob("manifest.json")}
+    found = {path.parent for path in out_dir.glob("*/*/manifest.json")}
     return sorted(found, key=lambda p: str(p))
 
 
@@ -970,13 +977,14 @@ def ledgermind_service_endpoints() -> list[tuple[str, str, int]]:
 
 
 def _out_dir_covered(step: dict[str, Any] | None) -> bool:
-    """An existing out_dir is covered by a complete state record, or by
-    a G7-only failure (whose bundles G1-G6 already passed and which
-    --resume may retry at the digest stage only)."""
+    """An existing out_dir is covered by a complete state record, by a
+    skipped-by-owner record (status ``skipped`` never launches the
+    runner), or by a G7-only failure (whose bundles G1-G6 already
+    passed and which --resume may retry at the digest stage only)."""
 
     if not step:
         return False
-    if step.get("status") == "complete":
+    if step.get("status") in ("complete", "skipped"):
         return True
     return step.get("status") == "failed" and step.get("stage_failed") == "G7"
 
@@ -1154,6 +1162,23 @@ def run_chain(
     """Run/continue the chain.  Returns the process exit code."""
 
     by_id = _steps_by_id(state)
+    if resume:
+        # On resume the step order recorded in state.json governs
+        # (an operator may defer a step to the end of the queue by
+        # moving its record last); fresh runs use the plan order.
+        # Steps missing from state (should not happen after resume
+        # validation) keep their plan position at the end.
+        recorded = [
+            s.get("id")
+            for s in state.get("steps") or []
+            if isinstance(s, dict) and isinstance(s.get("id"), str)
+        ]
+        by_plan = {plan.step_id: plan for plan in plans}
+        ordered = [by_plan[sid] for sid in recorded if sid in by_plan]
+        ordered += [
+            plan for plan in plans if plan.step_id not in {p.step_id for p in ordered}
+        ]
+        plans = ordered
     runs_root = plans[0].out_dir.parent if plans else ROOT
     resume_hint = (
         f"resume: python3 {ROOT / 'tools' / 'run_cycle.py'} --resume "
@@ -1171,6 +1196,18 @@ def run_chain(
     for plan in plans:
         step = by_id[plan.step_id]
         try:
+            if step.get("status") == "skipped":
+                # Owner-decision skip recorded in state (e.g. an arm
+                # structurally unable to finish within the barrier in
+                # this cycle): never launched, never a gate failure,
+                # reported as skipped — not complete.
+                reason = step.get("skip_reason") or "owner decision"
+                print(
+                    f"STEP {plan.step_id} SKIP (skipped-by-owner: {reason})",
+                    flush=True,
+                )
+                continue
+
             if resume and step.get("status") == "complete":
                 error = verify_completed_step(plan, step)
                 if error is not None:
@@ -1305,7 +1342,13 @@ def run_chain(
                 flush=True,
             )
             return 130
-    print(f"CYCLE {label} DONE: all {len(plans)} invocations complete", flush=True)
+    complete_n = sum(1 for s in by_id.values() if s.get("status") == "complete")
+    skipped_n = sum(1 for s in by_id.values() if s.get("status") == "skipped")
+    print(
+        f"CYCLE {label} DONE: {complete_n} invocations complete, "
+        f"{skipped_n} skipped-by-owner (of {len(plans)})",
+        flush=True,
+    )
     return 0
 
 
@@ -1362,7 +1405,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "interrupted and exits 130.  --resume skips verified "
             "complete steps, retries only the digest stage of a "
             "G7-only failure, and refuses failed/interrupted steps "
-            "(use a new --cycle-label; out_dir is never overwritten)."
+            "(use a new --cycle-label; out_dir is never overwritten).  "
+            "A step recorded in state as skipped (status='skipped', "
+            "skipped-by-owner with a skip_reason) is never launched "
+            "and is reported as skipped, not complete."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -163,6 +163,7 @@ class HonchoServer:
         gateway: GatewayProxy | None = None,
         memory_reasoning_effort: str | None = None,
         cache_chain_block_tokens: int | None = None,
+        deriver_workers: int = 1,
     ) -> None:
         if memory_reasoning_effort is not None and (
             str(memory_reasoning_effort) not in _THINKING_EFFORTS
@@ -172,7 +173,13 @@ class HonchoServer:
                 f"{memory_reasoning_effort!r} is not a Honcho thinking_effort "
                 f"({sorted(_THINKING_EFFORTS)})"
             )
+        if isinstance(deriver_workers, bool) or not isinstance(deriver_workers, int) or not (1 <= deriver_workers <= 512):
+            raise SessionActionError(
+                f"honcho server: deriver_workers must be an integer in 1..512, "
+                f"got {deriver_workers!r}"
+            )
         self.config = resolved
+        self.deriver_workers = deriver_workers
         self._cache_chain_block_tokens = cache_chain_block_tokens
         self.workdir = Path(workdir).expanduser().resolve()
         self.run_token = str(run_token)
@@ -306,6 +313,9 @@ class HonchoServer:
             # clock and schedules through the developer's endpoint.
             "DREAM_ENABLED=true",
             "DREAM_IDLE_TIMEOUT_MINUTES=1440",
+            # Batching stays at developer defaults; worker count scales with
+            # parallel families (1 per family, matching single-user usage).
+            f"DERIVER_WORKERS={self.deriver_workers}",
         ]
         for prefix in _LLM_MODULE_PREFIXES:
             lines.append(f"{prefix}__MODEL={cfg.llm_model}")

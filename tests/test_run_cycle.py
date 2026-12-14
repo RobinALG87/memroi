@@ -390,6 +390,30 @@ def test_discover_bundles_counts(tmp_path, env_root, fake_process):
     assert len(cycle.discover_bundles(mem0_plan.out_dir)) == 1
     assert cycle.evaluate_existing_bundles(mem0_plan, {"bundles": []}) is None
 
+    # Arm-internal manifests deeper than <out>/<run>/<arm>/ are not
+    # bundles (Letta stores per-conversation manifests under
+    # letta_work/families/…/conversations/; a recursive search would
+    # count them and fail G2 on a healthy letta run).
+    letta_plan = plans["letta"]
+    make_bundle(letta_plan.out_dir / "all-live-letta" / "letta", "letta")
+    internal = (
+        letta_plan.out_dir
+        / "all-live-letta"
+        / "letta_work"
+        / "families"
+        / "memroi-lt-x-E1"
+        / "letta-home"
+        / "lc-local-backend"
+        / "conversations"
+        / "conv-1"
+    )
+    internal.mkdir(parents=True)
+    (internal / "manifest.json").write_text('{"internal": true}\n', encoding="utf-8")
+    assert cycle.discover_bundles(letta_plan.out_dir) == [
+        letta_plan.out_dir / "all-live-letta" / "letta"
+    ]
+    assert cycle.evaluate_existing_bundles(letta_plan, {"bundles": []}) is None
+
 
 def test_gates_g4_g5_g6_each_fail_independently(tmp_path):
     valid = _metrics("mem0_oss")
@@ -817,6 +841,64 @@ def test_resume_skips_complete_and_retries_only_digest_of_g7(
     assert not any("all-live-baselines" in b for b in publish_bundles)
     final = cycle.load_state(work_dir / "state.json")
     assert {s["status"] for s in final["steps"]} == {"complete"}
+
+
+def test_resume_skips_owner_skipped_step_without_launching(
+    tmp_path, env_root, fake_process, capsys
+):
+    # A step recorded status="skipped" (skipped-by-owner) is never
+    # launched on resume, is not a failure, and stays "skipped" (not
+    # complete) in the final state/report.
+    assert cycle._out_dir_covered({"status": "skipped"}) is True
+    plans = _plans(tmp_path, env_root)
+    state = cycle.new_state("test-cycle", plans)
+    steps = {s["id"]: s for s in state["steps"]}
+    steps["honcho"]["status"] = "skipped"
+    steps["honcho"]["skip_reason"] = "owner decision: structural test"
+    steps["honcho"]["attempts"] = 4
+    work_dir = tmp_path / "runs" / "_cycle-test-cycle-state"
+    cycle.save_state(work_dir / "state.json", state)
+
+    rc = cycle.main(_argv_main(tmp_path, env_root, "--resume"))
+    assert rc == 0
+    runner_configs = [
+        Path(c["argv"][c["argv"].index("--config") + 1]).name
+        for c in fake_process.runner_calls()
+    ]
+    assert "honcho.json" not in runner_configs
+    assert len(runner_configs) == 12
+    out = capsys.readouterr().out
+    assert "STEP honcho SKIP (skipped-by-owner" in out
+    assert "1 skipped-by-owner" in out
+    final = cycle.load_state(work_dir / "state.json")
+    honcho = next(s for s in final["steps"] if s["id"] == "honcho")
+    assert honcho["status"] == "skipped"
+    assert honcho["skip_reason"] == "owner decision: structural test"
+    others = [s for s in final["steps"] if s["id"] != "honcho"]
+    assert {s["status"] for s in others} == {"complete"}
+
+
+def test_resume_follows_state_step_order(tmp_path, env_root, fake_process):
+    # On --resume the order recorded in state.json governs: a step
+    # moved last by the operator (deferred to the end of the queue)
+    # runs last, not in built-in plan position.
+    plans = _plans(tmp_path, env_root)
+    state = cycle.new_state("test-cycle", plans)
+    honcho = next(s for s in state["steps"] if s["id"] == "honcho")
+    state["steps"].remove(honcho)
+    state["steps"].append(honcho)
+    work_dir = tmp_path / "runs" / "_cycle-test-cycle-state"
+    cycle.save_state(work_dir / "state.json", state)
+
+    rc = cycle.main(_argv_main(tmp_path, env_root, "--resume"))
+    assert rc == 0
+    runner_configs = [
+        Path(c["argv"][c["argv"].index("--config") + 1]).name
+        for c in fake_process.runner_calls()
+    ]
+    assert runner_configs[-1] == "honcho.json"
+    assert runner_configs[-2] == "langmem.json"
+    assert len(runner_configs) == 13
 
 
 @pytest.mark.parametrize(
