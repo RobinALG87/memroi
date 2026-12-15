@@ -905,9 +905,9 @@ class _Counters:
     hook_calls: int = 0
     hook_failures: int = 0
     recall_calls: int = 0
-    extraction_calls: int = 0
-    extraction_prompt_tokens: int = 0
-    extraction_completion_tokens: int = 0
+    provider_telemetry_events: int = 0
+    provider_telemetry_prompt_tokens: int = 0
+    provider_telemetry_completion_tokens: int = 0
     # extraction_cost_usd = decision telemetry money + muse gateway settled
     # money booked by THIS backend (full memory-formation cost).
     extraction_cost_usd: float = 0.0
@@ -1907,9 +1907,9 @@ class LedgerMindBackend:
             elif money > 0:
                 ignored_events += 1
                 ignored_cost += money
-        self._stats.extraction_calls += calls
-        self._stats.extraction_prompt_tokens += prompt_tokens
-        self._stats.extraction_completion_tokens += completion_tokens
+        self._stats.provider_telemetry_events += calls
+        self._stats.provider_telemetry_prompt_tokens += prompt_tokens
+        self._stats.provider_telemetry_completion_tokens += completion_tokens
         self._stats.decision_calls += decision_calls
         self._stats.decision_cost_usd += decision_cost
         self._stats.extraction_cost_usd += decision_cost
@@ -2044,9 +2044,9 @@ class LedgerMindBackend:
             "hook_records_count": len(self.hook_records),
             "recall_calls": s.recall_calls,
             "search_calls": s.recall_calls,
-            "extraction_calls": s.extraction_calls,
-            "extraction_prompt_tokens": s.extraction_prompt_tokens,
-            "extraction_completion_tokens": s.extraction_completion_tokens,
+            "provider_telemetry_events": s.provider_telemetry_events,
+            "provider_telemetry_prompt_tokens": s.provider_telemetry_prompt_tokens,
+            "provider_telemetry_completion_tokens": s.provider_telemetry_completion_tokens,
             "extraction_cost_usd": s.extraction_cost_usd,
             "decision_calls": s.decision_calls,
             "decision_cost_usd": s.decision_cost_usd,

@@ -1094,7 +1094,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "plugin config = installer defaults (recallMode=direct, captureEveryNTurns=0) plus the plugin README's local REST settings (baseUrl=local server, apiVersion=v5, key in SUPERMEMORY_CODEX_API_KEY) and projectContainerTag=memroi_sm_{run_token}_{scenario_id} (the plugin's documented override) so each scenario family is its own container",
                 "Stop (flush.js) fires once per answered Codex turn (the plugin's own 25 s POST, no retry inside the plugin); the plugin moves its cursor only on an accepted POST, so a delta it did not save is resent by the next Stop; at the end of a stage one extra Stop of the same turn is sent only when the last Stop left its delta unsaved (it stands in for the user's next Stop); an empty delta after the plugin's <private> filter is normal; the installer registers Stop async — the stage barrier waits either way",
                 "seed turns fire no UserPromptSubmit: recall only reads and its output would be discarded",
-                "stage barrier = a fixed window, not a readiness wait: Supermemory 0.0.9 exposes no completion signal for its memory agent (no dreamingStatus in the v5 GET; status=done precedes the memory agent), so each stage is probed a fixed stage_deadline_s (1800 s) after its last Stop, whatever the status says (barrier_timeout_s caps the window); every poll first checks that the server process is alive (a dead process is a harness error at once), then reads the family's session document (GET /ns/{containerTag}/document/{session id}?include=memories); a read that fails with the server alive (timeout, connection error, 5xx, unreadable body) is counted in status_poll_failures and the next poll reads again, and inside the window such failures never fail the family; the end-of-window read must answer, so it is retried every poll for at most 120 s after the window's end (FINAL_READ_GRACE_S), and no answer within that time with the server alive is a harness error; a refused status (401/403), a document missing after a saved Stop (404) and any other answer outside 2xx and 5xx (a 4xx, or a redirect the client did not follow) are harness errors at once; the status of the first answered read at or after the window's end is the stage's product result: documents_done (done), documents_failed (failed) or documents_unfinished (any other status), and the probe reads whatever memory exists",
+                "stage barrier: every poll first checks that the server process is alive (a dead process is a harness error at once), then reads the family's session document with GET /v3/documents/{id}?namespace={containerTag} (top-level status and, on 0.0.9, dreamingStatus). When dreamingStatus is reported the barrier exits early once status=done and dreamingStatus=done hold steady for max(settle_s, poll_interval_s), or at once on status=failed; when dreamingStatus is absent (legacy v5 shape) the window is held to min(last Stop + stage_deadline_s (1800 s), barrier start + barrier_timeout_s). Supermemory 0.0.9 can report dreamingStatus as done before its queued memory-agent revisions finish (in the 2026-12-14/15 runs the memory agent timed out repeatedly under 12 parallel families and document chunks/memories lagged behind later turns), so the probe reads whatever processed memory exists at probe time; a read that fails with the server alive (timeout, connection error, 5xx, unreadable body) is counted in status_poll_failures and the next poll reads again; a refused status (401/403), a document missing after a saved Stop (404) and any other answer outside 2xx and 5xx (a 4xx, or a redirect the client did not follow) are harness errors at once; the end-of-window read must answer, retried every poll for at most 120 s after the window's end (FINAL_READ_GRACE_S), and no answer within that time with the server alive is a harness error; the status of the first answered read at or after the window's end is the stage's product result: documents_done (done), documents_failed (failed) or documents_unfinished (any other status)",
                 "UserPromptSubmit (recall.js) runs with a 75 s harness timeout, above the plugin's own 60 s self-hosted recall timeout, so its graceful 'recall unavailable' exit arrives first; the installer's hooks.json registration keeps its 60 s installer default",
                 "the recall block ends with a hint to call the plugin's search_memory tool (formatRecall); the harness exposes read-only search_memory over POST /ns/{containerTag}/search (searchMode='hybrid', unclipped results) so the agent can retrieve deeper history beyond the 300-char hook preview",
                 "one shared server per arm serves all families in parallel with SUPERMEMORY_INGEST_CONCURRENCY=12 (vendor default 2) and SUPERMEMORY_EMBEDDING_RAM_LIMIT=2gb (vendor default 1gb): the vendor defaults are sized for one user while 12 independent families share this server, and a server per family does not fit the machine's RAM; the server's own startup log names SUPERMEMORY_EMBEDDING_RAM_LIMIT as the setting to change; the ingest slot timeout (SUPERMEMORY_INGEST_SLOT_TIMEOUT_MS, 45 min), the embedding pool and the embedding model stay at vendor defaults",
@@ -3735,9 +3735,12 @@ def _aggregate_ledgermind_stats(
         "hook_failures": total("hook_failures"),
         "recall_calls": total("recall_calls"),
         "search_calls": total("search_calls"),
-        "extraction_calls": total("extraction_calls"),
-        "extraction_prompt_tokens": total("extraction_prompt_tokens"),
-        "extraction_completion_tokens": total("extraction_completion_tokens"),
+        "provider_telemetry_events": total("provider_telemetry_events"),
+        "provider_telemetry_prompt_tokens": total("provider_telemetry_prompt_tokens"),
+        "provider_telemetry_completion_tokens": total(
+            "provider_telemetry_completion_tokens"
+        ),
+        "extraction_llm_calls": total("core_gateway_calls") + total("decision_calls"),
         "extraction_cost_usd": extraction_cost,
         "decision_calls": total("decision_calls"),
         "decision_cost_usd": total_cost("decision_cost_usd"),
@@ -8968,7 +8971,7 @@ def _update_memobase_manifest_families(
                 )
                 passed += counts.timestamps_passed
                 missing += counts.timestamps_missing
-    block["timestamps_passed"] = missing == 0
+    block["all_timestamps_present"] = missing == 0
     block["timestamp_counts"] = {"passed": passed, "missing": missing}
     block["server"] = dict(server_info)
     block["continuous"] = {

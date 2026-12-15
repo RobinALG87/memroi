@@ -1251,7 +1251,7 @@ def test_runner_family_path_ingests_once_and_probes_only_read(tmp_path):
     assert manifest["memobase_version"] == "0.0.42"
     continuous = manifest["memobase"]["continuous"]
     assert continuous["expected_inserts"] == expected
-    assert manifest["memobase"]["timestamps_passed"] is True
+    assert manifest["memobase"]["all_timestamps_present"] is True
     assert manifest["memobase"]["timestamp_counts"]["missing"] == 0
     assert manifest["memobase"]["timestamp_counts"]["passed"] > 0
     assert manifest["memobase"]["server"]["api_version"] == "0.0.42"

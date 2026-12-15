@@ -236,9 +236,12 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "(crud/document.py:284, crud/collection.py:312-350), not the recorded "
     "session time; messages keep the recorded row time (the plugin's createdAt). "
     "Recent-first ordering of conclusions follows the replay's insertion order",
-    "mcp_tool_calls = 0 and embedding_cost_usd = 0.0 are constants by design, "
-    "not measurements: no MCP server is registered (the benchmark's rule is "
-    "injection only) and the local embedding infrastructure is not tariffed",
+    "embedding_cost_usd = 0.0 is a constant by design, not a measurement: "
+    "the local embedding infrastructure is not tariffed; mcp_tool_calls, "
+    "mcp_tool_errors and mcp_tool_limit_hits are measured per probe from the "
+    "read-only Honcho API tool turns (honcho_search, honcho_get_peer_context, "
+    "honcho_chat, capped at 8 calls per probe); these are harness wrappers "
+    "over the local Honcho HTTP API, not a registered MCP server",
     "plugin.commit (2b0444cc, configs/honcho.json) is the developer's stated "
     "commit and is not confirmed by the artifact; the run verifies the entrypoint "
     "and package.json sha256 pins only",

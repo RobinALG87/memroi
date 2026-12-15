@@ -931,7 +931,11 @@ def test_offline_mini_audit_integration(tmp_path: Path) -> None:
     legacy = _offline_in_memory(runner.load_config(MINI_CONFIG))
     legacy["out_dir"] = str(legacy_dir)
     legacy_summary = runner.run(legacy)
-    passed = {a["arm"]: a["probes_passed"] for a in legacy_summary["arms"]}
+    assert all(item["verification"]["ok"] for item in legacy_summary["arms"])
+    legacy_metrics = {
+        arm: _read_bundle(legacy_dir, legacy["name"], arm)["metrics"]
+        for arm in runner.LEGACY_ARMS
+    }
 
     total_records = 0
     for arm in runner.LEGACY_ARMS:
@@ -945,7 +949,12 @@ def test_offline_mini_audit_integration(tmp_path: Path) -> None:
         assert all(
             h["script_sha256"] == sab.digest_file(AUDIT_SCRIPT) for h in audit_entries
         )
-        assert bundle["metrics"]["probes_passed"] == passed[arm]
+        assert (
+            bundle["metrics"]["probes_passed"] == legacy_metrics[arm]["probes_passed"]
+        )
+        assert (
+            bundle["metrics"]["fields_correct"] == legacy_metrics[arm]["fields_correct"]
+        )
         assert bundle["metrics"]["hook_events"]["errors"] == 0
         assert_replay_probe_ids = {r["probe_id"] for r in bundle["probes"]}
         assert_replay_probe_ids == {"P1", "P2", "P3"}

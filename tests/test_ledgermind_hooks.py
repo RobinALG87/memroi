@@ -1502,9 +1502,12 @@ def test_parallel_telemetry_counted_exactly_once(tmp_path, monkeypatch):
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda backend: backend.ingest(messages), backends))
         stats_rows = [backend.stats() for backend in backends]
-        assert sum(row["extraction_calls"] for row in stats_rows) == 8
-        assert sum(row["extraction_prompt_tokens"] for row in stats_rows) == 80
-        assert sum(row["extraction_completion_tokens"] for row in stats_rows) == 40
+        assert sum(row["provider_telemetry_events"] for row in stats_rows) == 8
+        assert sum(row["provider_telemetry_prompt_tokens"] for row in stats_rows) == 80
+        assert (
+            sum(row["provider_telemetry_completion_tokens"] for row in stats_rows)
+            == 40
+        )
         assert sum(row["extraction_cost_usd"] for row in stats_rows) == pytest.approx(
             2.0
         )
@@ -1513,7 +1516,7 @@ def test_parallel_telemetry_counted_exactly_once(tmp_path, monkeypatch):
         aggregated = runner._aggregate_ledgermind_stats(
             {"_ledgermind_config": backends[0].config}, stats_rows
         )
-        assert aggregated["extraction_calls"] == 8
+        assert aggregated["provider_telemetry_events"] == 8
         # Live-phase extraction postdates the last probe read: never metered.
         assert aggregated["status"] == "rounds_counted_tokens_unmetered"
     finally:
@@ -1646,9 +1649,9 @@ def test_telemetry_money_disjoint_by_transport(tmp_path, monkeypatch):
             backend.ingest(messages)
             backends.append(backend)
         rows = [backend.stats() for backend in backends]
-        assert sum(row["extraction_calls"] for row in rows) == 8
-        assert sum(row["extraction_prompt_tokens"] for row in rows) == 314
-        assert sum(row["extraction_completion_tokens"] for row in rows) == 66
+        assert sum(row["provider_telemetry_events"] for row in rows) == 8
+        assert sum(row["provider_telemetry_prompt_tokens"] for row in rows) == 314
+        assert sum(row["provider_telemetry_completion_tokens"] for row in rows) == 66
         assert sum(row["decision_calls"] for row in rows) == 2
         assert sum(row["decision_cost_usd"] for row in rows) == pytest.approx(0.02)
         assert sum(row["extraction_cost_usd"] for row in rows) == pytest.approx(0.02)
@@ -1816,8 +1819,8 @@ def test_close_drains_decision_tail(tmp_path, monkeypatch):
         assert after["decision_calls"] == 2
         assert after["decision_cost_usd"] == pytest.approx(0.03)
         assert after["extraction_cost_usd"] == pytest.approx(0.03)
-        assert after["extraction_prompt_tokens"] == (
-            before["extraction_prompt_tokens"] + 50 + 100
+        assert after["provider_telemetry_prompt_tokens"] == (
+            before["provider_telemetry_prompt_tokens"] + 50 + 100
         )
         assert guard.spent_usd == pytest.approx(0.03)
     finally:

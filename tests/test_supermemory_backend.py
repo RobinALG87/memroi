@@ -1414,7 +1414,10 @@ def test_shipped_scenario_loads_supermemory_block() -> None:
     assert any(
         "SUPERMEMORY_INGEST_CONCURRENCY=12" in item for item in block["deviations"]
     )
-    assert not any("dreamingStatus=done" in item for item in block["deviations"])
+    assert any(
+        "dreamingStatus" in item and "status=done" in item
+        for item in block["deviations"]
+    )
     assert len(shipped["supermemory_file_sha256"]) == 64
 
 

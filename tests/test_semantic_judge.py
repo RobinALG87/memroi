@@ -1047,7 +1047,8 @@ def test_max_calls_derivation_adds_one_batch_slot_per_job(tmp_path):
     config["_judge_client_factory"] = lambda cfg: FakeJudge(verdicts())
     runner.validate_config(config)
     summary = runner.run(config)
-    assert summary["arms"][0]["probes_total"] == 3
+    assert summary["arms"][0]["fields_total"] == 3
+    assert summary["arms"][0]["fields_correct"] == 0
     bundle = tmp_path / "out" / config["name"] / "no_memory"
     metrics = json.loads((bundle / "metrics.json").read_text(encoding="utf-8"))
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
@@ -1076,7 +1077,8 @@ def test_runner_without_judge_stays_literal(tmp_path):
     config["arms"] = ["no_memory"]
     assert config["judge_enabled"] is False
     summary = runner.run(config)
-    assert summary["arms"][0]["probes_total"] == 3
+    assert summary["arms"][0]["fields_total"] == 3
+    assert summary["arms"][0]["fields_correct"] == 0
     bundle = tmp_path / "out" / config["name"] / "no_memory"
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     metrics = json.loads((bundle / "metrics.json").read_text(encoding="utf-8"))
@@ -1088,6 +1090,7 @@ def test_runner_without_judge_stays_literal(tmp_path):
         for line in (bundle / "probes.jsonl").read_text(encoding="utf-8").split("\n")
         if line.strip()
     ]
+    assert len(probes) == 3
     assert "judge" not in probes[0]["evaluation"]
 
 

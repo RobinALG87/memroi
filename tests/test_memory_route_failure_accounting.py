@@ -777,6 +777,8 @@ def _resolved() -> SimpleNamespace:
         max_episodes_per_family=1,
         max_episodes_per_run=1,
         chroma_enabled=False,
+        mcp_tools=(),
+        mcp_max_calls_per_probe=0,
         max_hook_events_per_family=1,
         max_hook_events_per_run=1,
         max_rounds_per_family=1,

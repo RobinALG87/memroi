@@ -118,14 +118,13 @@ External memory systems (live only; each has a sidecar template in
   plugin's own Stop hook saves each turn, `SessionStart` and
   `UserPromptSubmit` (`recall.js`) auto-inject profile + clipped previews,
   and the agent gets read-only `search_memory` (`POST /ns/{containerTag}/search`,
-  unclipped hybrid results). The stage window holds until
-  1800 s after the stage's last Stop and then reads the family's session
-  document (a read that does not answer is retried for at most 120 s after
-  the window's end, plus one read timeout; a document still processing then
-  is counted as unfinished, not failed; see the stage rules below), and each
-  probe reads the
-  plugin's SessionStart profile and UserPromptSubmit recall in a fresh
-  session (`configs/supermemory.json`). The server's memory model is the
+  unclipped hybrid results). The stage barrier reads the family's session
+  document and exits when `status=done` and `dreamingStatus=done` hold
+  steady for `max(settle_s, poll_interval_s)`, or holds the fixed
+  `stage_deadline_s` (1800 s) window when `dreamingStatus` is absent (see
+  the stage rules below); each probe reads the plugin's SessionStart
+  profile and UserPromptSubmit recall in a fresh session
+  (`configs/supermemory.json`). The server's memory model is the
   run's model through the metering proxy, with `memory_reasoning_effort`;
   embeddings are the server's built-in local model. No cloud service is
   used.
@@ -531,24 +530,31 @@ stay unsaved after the extra Stop. The harness keeps a safety net of its own:
 a hook process that exits non-zero, times out or prints output that is not a
 JSON object fails the family at once, whatever the cursor did. An empty delta
 (everything was `<private>`) is
-normal. Supermemory 0.0.9 exposes no completion signal for its memory
-agent (no `dreamingStatus` in the v5 GET; `status=done` precedes the
-memory agent), so each stage is probed a fixed `stage_deadline_s`
-(1800 s) after its last Stop: the window polls the session document
-every `poll_interval_s` and holds to its end (`barrier_timeout_s` caps
-it), whatever the status says. Each poll first checks that the server
-process is alive; a dead process fails the family at once. A read that
-fails with the server alive (timeout, connection error, 5xx, unreadable
-body or no `system.status`) is counted in `status_poll_failures` and the next
-poll reads again; inside the window such failures never fail the family. An
-empty `system.status` is unreadable too: the plugin accepts only its listed
-statuses (codex-supermemory 1.2.1, `dist/hooks/flush.js` ~6817), and none is
-empty. The end-of-window read must answer: it is retried every poll for at
-most 120 s (`FINAL_READ_GRACE_S`) after the window's end, and if no read
-answers within that time with the server alive, the family fails. The last
-attempt may wait one read timeout (`status_timeout_s`, 30 s by default) for its
-answer, so the barrier ends at the latest 120 s plus one read timeout after the
-window's end.
+normal. Supermemory 0.0.9's v3 document GET reads top-level `status` and
+`dreamingStatus` (`GET /v3/documents/{id}?namespace={containerTag}`), so
+each stage polls the session document every `poll_interval_s` and exits
+early once `status=done` and `dreamingStatus=done` hold steady for
+`max(settle_s, poll_interval_s)`, or immediately on `status=failed`; when
+`dreamingStatus` is absent (legacy v5 shape), the window is held to
+`min(last Stop + stage_deadline_s (1800 s), barrier start +
+barrier_timeout_s)`. Supermemory 0.0.9 can report `dreamingStatus` as done
+before its queued memory-agent revisions finish: under the 12-family
+parallel load the memory agent timed out repeatedly and document
+chunks/memories lagged behind later turns, so a probe reads whatever
+processed memory exists at probe time. Each poll first checks that the
+server process is alive; a dead process fails the family at once. A read
+that fails with the server alive (timeout, connection error, 5xx,
+unreadable body or no `status`/`system.status`) is counted in
+`status_poll_failures` and the next poll reads again; inside the window
+such failures never fail the family. An empty `system.status` is unreadable
+too: the plugin accepts only its listed statuses (codex-supermemory 1.2.1,
+`dist/hooks/flush.js` ~6817), and none is empty. The end-of-window read
+must answer: it is retried every poll for at most 120 s
+(`FINAL_READ_GRACE_S`) after the window's end, and if no read answers
+within that time with the server alive, the family fails. The last attempt
+may wait one read timeout (`status_timeout_s`, 30 s by default) for its
+answer, so the barrier ends at the latest 120 s plus one read timeout after
+the window's end.
 The probe's UserPromptSubmit has a 75 s
 harness timeout, above the plugin's own 60 s recall timeout. The recall
 block ends with a hint naming the plugin's `search_memory` tool, which
@@ -557,7 +563,7 @@ Local REST v5 (`POST /ns/{containerTag}/search`, `searchMode="hybrid"`,
 unclipped results, capped at 8 calls per probe).
 
 Each stage row and the arm totals count `documents_done` (status `done`
-in the end-of-window read), `documents_failed` (`failed`) and
+in the barrier's final read), `documents_failed` (`failed`) and
 `documents_unfinished` (any other status): one outcome per stage. The
 `capture_missing` counter counts every Stop whose delta was not
 delivered, including a delta that the next Stop recovered. A document's

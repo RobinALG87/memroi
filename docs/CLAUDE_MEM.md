@@ -4,8 +4,10 @@
 Apache-2.0) is a persistent-memory plugin for coding agents with official
 Codex CLI support. memroi runs it the way it runs under Codex: through the
 hooks it registers with Codex, its own local worker and its local Chroma
-vector search. memroi measures active memory only, so the agent gets no
-MCP tools (as for every arm). Nothing here uses a
+vector search. In addition to the hook injection, the agent gets claude-mem's
+own read-only MCP search tools (`search`, `timeline`, `get_observations`,
+`dumb_search`, `get_tool_uses`), capped per probe like the other tool-backed
+arms. Nothing here uses a
 cloud service; at run time the only network egress is the memroi metering
 route to the run's model endpoint (plus the one-time Chroma download below).
 
@@ -204,10 +206,10 @@ so 16384 is above them.
 - Observer output cap 16384 (see Output cap above) instead of the product
   default 4096: a reply cut at the cap loses its unfinished tail, and the owner
   chose the ceiling that LedgerMind's memory route uses.
-- Active memory only: the plugin's MCP server (`.mcp.json`,
-  `scripts/mcp-server.cjs`) and its skills are not offered to the agent.
-  Like every other arm, the agent sees only what claude-mem injects on its
-  own. The injected context does not read Chroma: claude-mem's semantic
+- Tool-backed memory: the probe agent also gets the plugin's own read-only
+  MCP search tools (`.mcp.json`, `scripts/mcp-server.cjs`), started like the
+  plugin does, while write tools and the plugin's skills are not offered.
+  The injected context does not read Chroma: claude-mem's semantic
   injection is off by default (`CLAUDE_MEM_SEMANTIC_INJECT=false`), so
   Chroma stays on as shipped but does not change what the agent sees.
 - Hooks take no timestamps: claude-mem stamps events with its own clock, so
