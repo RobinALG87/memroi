@@ -14,7 +14,7 @@ Local+Core server happens inside the bridge/drain.
 Accounting: each submitted round reserves one ``BudgetGuard`` call.
 Money sources are disjoint by transport: muse generation inside Core is
 settled telescopically from the shared ``ledgermind-core`` gateway route
-ledger (snapshot deltas under the run lock, Hindsight pattern), while jev
+ledger (snapshot deltas under the run lock, Hindsight pattern), while decision
 resolution-decision calls bypass the gateway by pinned product design and
 are booked only from Local provider-telemetry ``reported_cost`` on
 ``transport=openrouter_decisions`` events. Telemetry money on any other
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -91,7 +92,7 @@ LEDGERMIND_RENDER_DEVIATION = (
     "generation money settled telescopically from the shared "
     "ledgermind-core gateway route ledger — snapshot deltas booked under "
     "the run lock at each probe settle, arm-end reconciliation against "
-    "the pre-arm baseline0; jev resolution-decision egress is pinned in "
+    "the pre-arm baseline0; decision egress is pinned in "
     "the product and bypasses the gateway/RPM bucket by design, booked "
     "only from provider-telemetry reported_cost on "
     "transport=openrouter_decisions events, with a final telemetry drain "
@@ -105,10 +106,10 @@ LEDGERMIND_INGEST_FORMAT = (
 )
 
 # Money-source disjointness: the ONLY telemetry transport whose reported
-# money is booked is the jev resolution-decision leg. Muse generation
+# money is booked is the d1.3 resolution-decision leg. Muse generation
 # telemetry (transport=openai_compatible) reports usage_unknown cost and
 # is booked exclusively from the ledgermind-core gateway ledger settle.
-_JEV_TRANSPORT = "openrouter_decisions"
+_DECISION_TRANSPORT = "openrouter_decisions"
 
 # Telescoping settle (Hindsight post-fix pattern): one run-wide core
 # gateway baseline lives in the shared run_counter; each settle snapshots
@@ -159,6 +160,7 @@ _GENERATION_KEYS = frozenset(
         "base_url",
         "route",
         "reasoning_effort",
+        "temperature",
         "max_output_tokens",
         "api_key_env",
         "api_key_token_file",
@@ -350,6 +352,7 @@ class ResolvedLedgerMindConfig:
     release_version: str | None = None
     release_source: str | None = None
     release_bundle_sha256: str | None = None
+    generation_temperature: float | None = None
 
     def resolved_hook_binary_path(self) -> Path:
         # Validation guarantees an absolute template path; never guess a
@@ -372,6 +375,7 @@ class ResolvedLedgerMindConfig:
                 "base_url": self.generation_base_url,
                 "route": self.generation_route,
                 "reasoning_effort": self.generation_reasoning_effort,
+                "temperature": self.generation_temperature,
                 "max_output_tokens": self.generation_max_output_tokens,
                 "api_key_env": self.generation_api_key_env,
                 "api_key_token_file": self.generation_api_key_token_file,
@@ -451,6 +455,7 @@ def validate_ledgermind_config(
     run_model: str | None = None,
     run_route: str | None = None,
     run_reasoning_effort: str | None = None,
+    run_temperature: float | None = None,
     run_language: str | None = None,
 ) -> ResolvedLedgerMindConfig:
     """Validate the ledgermind template strictly; inherit run base_url/model."""
@@ -507,6 +512,20 @@ def validate_ledgermind_config(
     if gen_effort is None:
         gen_effort = run_reasoning_effort
     gen_effort = _optional_name(gen_effort, "generation.reasoning_effort")
+    gen_temp = generation.get("temperature")
+    if gen_temp is None:
+        gen_temp = run_temperature
+    if gen_temp is not None:
+        if (
+            isinstance(gen_temp, bool)
+            or not isinstance(gen_temp, (int, float))
+            or not math.isfinite(float(gen_temp))
+            or not (0.0 <= float(gen_temp) <= 2.0)
+        ):
+            raise SessionActionError(
+                "ledgermind config: generation.temperature must be a finite number in [0.0, 2.0]"
+            )
+        gen_temp = float(gen_temp)
     max_output = generation.get("max_output_tokens", 16384)
     max_output = _positive_int(max_output, "generation.max_output_tokens")
 
@@ -546,9 +565,9 @@ def validate_ledgermind_config(
         )
 
     resolution = raw.get("resolution_decision", "off")
-    if resolution not in ("jev", "off"):
+    if resolution not in ("d1.3", "off"):
         raise SessionActionError(
-            "ledgermind config: resolution_decision must be 'jev' or 'off'"
+            "ledgermind config: resolution_decision must be 'd1.3' or 'off'"
         )
     resolution_env = _optional_name(
         raw.get("resolution_decision_api_key_env"),
@@ -613,6 +632,7 @@ def validate_ledgermind_config(
         generation_base_url=gen_base_url,
         generation_route=gen_route,
         generation_reasoning_effort=gen_effort,
+        generation_temperature=gen_temp,
         generation_max_output_tokens=max_output,
         generation_api_key_env=_optional_name(
             generation.get("api_key_env"), "generation.api_key_env"
@@ -888,20 +908,20 @@ class _Counters:
     extraction_calls: int = 0
     extraction_prompt_tokens: int = 0
     extraction_completion_tokens: int = 0
-    # extraction_cost_usd = jev telemetry money + muse gateway settled
+    # extraction_cost_usd = decision telemetry money + muse gateway settled
     # money booked by THIS backend (full memory-formation cost).
     extraction_cost_usd: float = 0.0
-    jev_calls: int = 0
-    jev_cost_usd: float = 0.0
+    decision_calls: int = 0
+    decision_cost_usd: float = 0.0
     core_gateway_calls: int = 0
     core_gateway_prompt_tokens: int = 0
     core_gateway_completion_tokens: int = 0
     core_gateway_cached_tokens: int = 0
     core_gateway_cost_usd: float = 0.0
-    # Non-jev telemetry money is never booked (double-count guard); the
+    # Non-decision telemetry money is never booked (double-count guard); the
     # ignored amount is surfaced instead of dropped silently.
-    telemetry_nonjev_money_events: int = 0
-    telemetry_nonjev_reported_cost_ignored_usd: float = 0.0
+    telemetry_nondecision_money_events: int = 0
+    telemetry_nondecision_reported_cost_ignored_usd: float = 0.0
     metering_complete: bool = False
     telemetry_complete: bool = False
     cap_exceeded: bool = False
@@ -1836,7 +1856,7 @@ class LedgerMindBackend:
         # whole-run completeness is proven by the runner (telescope
         # reconciliation + this drain repeated in close()).
         #
-        # Money disjointness by transport: only jev events
+        # Money disjointness by transport: only decision events
         # (transport=openrouter_decisions) book money from telemetry.
         # Muse generation is booked exclusively by the gateway telescope
         # settle, so a nonzero reported_cost on any other transport is
@@ -1852,8 +1872,8 @@ class LedgerMindBackend:
         calls = 0
         prompt_tokens = 0
         completion_tokens = 0
-        jev_calls = 0
-        jev_cost = 0.0
+        decision_calls = 0
+        decision_cost = 0.0
         ignored_events = 0
         ignored_cost = 0.0
         for line in raw.splitlines():
@@ -1881,23 +1901,23 @@ class LedgerMindBackend:
                 event.get("cost"), bool
             ):
                 money = float(event["cost"])  # type: ignore[arg-type]
-            if str(event.get("transport") or "") == _JEV_TRANSPORT:
-                jev_calls += 1
-                jev_cost += money
+            if str(event.get("transport") or "") == _DECISION_TRANSPORT:
+                decision_calls += 1
+                decision_cost += money
             elif money > 0:
                 ignored_events += 1
                 ignored_cost += money
         self._stats.extraction_calls += calls
         self._stats.extraction_prompt_tokens += prompt_tokens
         self._stats.extraction_completion_tokens += completion_tokens
-        self._stats.jev_calls += jev_calls
-        self._stats.jev_cost_usd += jev_cost
-        self._stats.extraction_cost_usd += jev_cost
-        self._stats.telemetry_nonjev_money_events += ignored_events
-        self._stats.telemetry_nonjev_reported_cost_ignored_usd += ignored_cost
+        self._stats.decision_calls += decision_calls
+        self._stats.decision_cost_usd += decision_cost
+        self._stats.extraction_cost_usd += decision_cost
+        self._stats.telemetry_nondecision_money_events += ignored_events
+        self._stats.telemetry_nondecision_reported_cost_ignored_usd += ignored_cost
         self._stats.telemetry_complete = bool(window_complete)
-        if self.guard is not None and jev_cost > 0:
-            self.guard.record_cost(jev_cost)
+        if self.guard is not None and decision_cost > 0:
+            self.guard.record_cost(decision_cost)
 
     # -- recall -------------------------------------------------------------
 
@@ -2028,16 +2048,16 @@ class LedgerMindBackend:
             "extraction_prompt_tokens": s.extraction_prompt_tokens,
             "extraction_completion_tokens": s.extraction_completion_tokens,
             "extraction_cost_usd": s.extraction_cost_usd,
-            "jev_calls": s.jev_calls,
-            "jev_cost_usd": s.jev_cost_usd,
+            "decision_calls": s.decision_calls,
+            "decision_cost_usd": s.decision_cost_usd,
             "core_gateway_calls": s.core_gateway_calls,
             "core_gateway_prompt_tokens": s.core_gateway_prompt_tokens,
             "core_gateway_completion_tokens": s.core_gateway_completion_tokens,
             "core_gateway_cached_tokens": s.core_gateway_cached_tokens,
             "core_gateway_cost_usd": s.core_gateway_cost_usd,
-            "telemetry_nonjev_money_events": s.telemetry_nonjev_money_events,
-            "telemetry_nonjev_reported_cost_ignored_usd": (
-                s.telemetry_nonjev_reported_cost_ignored_usd
+            "telemetry_nondecision_money_events": s.telemetry_nondecision_money_events,
+            "telemetry_nondecision_reported_cost_ignored_usd": (
+                s.telemetry_nondecision_reported_cost_ignored_usd
             ),
             "metering_complete": s.metering_complete,
             "telemetry_complete": s.telemetry_complete,
@@ -2054,8 +2074,8 @@ class LedgerMindBackend:
             return
         self._closed = True
         # Final telemetry drain: http events written after the last
-        # per-probe read (jev tail, late embeddings) are read to EOF
-        # through the same shared exact-once cursor, so tail jev money
+        # per-probe read (decision tail, late embeddings) are read to EOF
+        # through the same shared exact-once cursor, so tail decision money
         # lands in this backend's totals (and the guard) instead of
         # being stranded past the last probe. Best-effort: a missing
         # telemetry file leaves prior flags untouched.

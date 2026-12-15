@@ -2887,7 +2887,7 @@ def aggregate_metrics(
         # agent/judge split and cost_scope are finalized below.
         # LedgerMind joins the split with its own honest status: muse
         # money settles from the gateway route ledger (telescope), but
-        # the jev leg bypasses the gateway by pinned product design and
+        # the decision leg bypasses the gateway by pinned product design and
         # is booked from telemetry reported_cost — not a uniform
         # metered_proxy. Completeness rides on
         # memory_stats["metering_complete"].
@@ -2897,7 +2897,7 @@ def aggregate_metrics(
             float(cost_usd) - memory_cost, 8
         )
         metrics["costs"]["memory_cost_status"] = (
-            "metered_gateway_jev_telemetry" if arm == "ledgermind" else "metered_proxy"
+            "metered_gateway_decision_telemetry" if arm == "ledgermind" else "metered_proxy"
         )
     if arm in ("langmem", "mem0_oss") and memory_stats is not None:
         # LangMem manager generations and mem0 extraction calls settle

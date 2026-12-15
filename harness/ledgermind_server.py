@@ -48,7 +48,7 @@ FAILED_ROUND_STATUSES = frozenset(
     {"failed", "knowledge_resolution_failed", "execution_semantic_failed"}
 )
 
-_BINDINGS_JEV = (
+_BINDINGS_DECISION = (
     ("operational", "generation-operational"),
     ("object_resolution", "generation-object-resolution"),
     ("background", "generation-background"),
@@ -138,6 +138,7 @@ def driver_spec(
             "endpoint": config.generation_base_url,
             "route": config.generation_route,
             "reasoning_effort": config.generation_reasoning_effort,
+            "temperature": config.generation_temperature,
             "max_output_tokens": config.generation_max_output_tokens,
             "api_key_env": config.generation_api_key_env,
             "api_key_token_file": config.generation_api_key_token_file,
@@ -166,9 +167,9 @@ def driver_spec(
             "selection_policy": config.reranker_selection_policy,
         },
         "resolution_decision": None
-        if config.resolution_decision != "jev"
+        if config.resolution_decision != "d1.3"
         else {
-            "backend": "jev",
+            "backend": "decisions",
             "api_key_env": config.resolution_api_key_env,
             "api_key_token_file": config.resolution_api_key_token_file,
         },
@@ -510,8 +511,8 @@ class LedgerMindLocalServer:
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         bindings = [
             (slot, profile)
-            for slot, profile in _BINDINGS_JEV
-            if slot != "resolution_decision" or self.config.resolution_decision == "jev"
+            for slot, profile in _BINDINGS_DECISION
+            if slot != "resolution_decision" or self.config.resolution_decision == "d1.3"
         ]
         try:
             connection = sqlite3.connect(rounds_db, timeout=30.0)

@@ -558,6 +558,11 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 if config.get("memory_reasoning_effort") is not None
                 else None
             ),
+            run_temperature=(
+                float(config["temperature"])
+                if config.get("temperature") is not None
+                else None
+            ),
             run_language=str(config.get("language") or "") or None,
         )
         config["ledgermind_file"] = ledgermind_ref
@@ -588,7 +593,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "release": resolved_ledgermind.redacted_dict().get("release"),
             "product_defaults": (
                 "context_limit=5 memories per prompt, reranker soft_budget=4096 "
-                "with selection_policy=adaptive_k and the jev resolution "
+                "with selection_policy=adaptive_k and the d1.3 resolution "
                 "decision are the shipped defaults (model-defaults.json, "
                 "integrations lifecycle config), used as shipped"
             ),
@@ -600,7 +605,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 if resolved_ledgermind.reranker_endpoint
                 else None,
                 "resolution_decision": "resolution-decision-api"
-                if resolved_ledgermind.resolution_decision == "jev"
+                if resolved_ledgermind.resolution_decision == "d1.3"
                 else None,
             },
             "extraction_accounting": (
@@ -611,14 +616,14 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 "route ledger (baseline0 pinned before the first shard "
                 "start so driver probes are included; arm-end "
                 "reconciliation settled == final_snapshot - baseline0), "
-                "jev resolution-decision egress pinned in the product "
-                "(endpoint typesafe/jev-1.14 via openrouter_decisions) "
+                "decision egress pinned in the product "
+                "(endpoint d1.3-ultra via openrouter_decisions) "
                 "bypasses the gateway/RPM bucket by design and is booked "
                 "from provider-telemetry reported_cost only, final "
                 "telemetry drain in backend close(); extraction_cost_usd "
-                "= muse settled + jev; embeddings local $0 with "
+                "= muse settled + decision; embeddings local $0 with "
                 "usage_unknown tokens not invented; status "
-                "metered_gateway_jev_telemetry only when the telescope "
+                "metered_gateway_decision_telemetry only when the telescope "
                 "reconciles, else rounds_counted_tokens_unmetered; "
                 "Core-side generation_concurrency throttles extraction "
                 "(RPM risk noted in metrics)"
@@ -3700,16 +3705,16 @@ def _aggregate_ledgermind_stats(
         bool(row.get("metering_complete")) for row in arm_memory_stats
     )
     # Money sources are disjoint by transport: core_gateway_cost_usd is
-    # the muse share settled from the gateway ledger, jev_cost_usd the
-    # jev share from telemetry reported_cost. extraction_cost_usd is
+    # the muse share settled from the gateway ledger, decision_cost_usd the
+    # decision share from telemetry reported_cost. extraction_cost_usd is
     # their sum — the full cost of forming memory. Legacy/handmade rows
     # without the split keys keep the old extraction_cost_usd total.
     if any(
-        "core_gateway_cost_usd" in row or "jev_cost_usd" in row
+        "core_gateway_cost_usd" in row or "decision_cost_usd" in row
         for row in arm_memory_stats
     ):
         extraction_cost = total_cost("core_gateway_cost_usd") + total_cost(
-            "jev_cost_usd"
+            "decision_cost_usd"
         )
     else:
         extraction_cost = total_cost("extraction_cost_usd")
@@ -3734,17 +3739,17 @@ def _aggregate_ledgermind_stats(
         "extraction_prompt_tokens": total("extraction_prompt_tokens"),
         "extraction_completion_tokens": total("extraction_completion_tokens"),
         "extraction_cost_usd": extraction_cost,
-        "jev_calls": total("jev_calls"),
-        "jev_cost_usd": total_cost("jev_cost_usd"),
+        "decision_calls": total("decision_calls"),
+        "decision_cost_usd": total_cost("decision_cost_usd"),
         "core_gateway_calls": total("core_gateway_calls"),
         "core_gateway_prompt_tokens": total("core_gateway_prompt_tokens"),
         "core_gateway_completion_tokens": total("core_gateway_completion_tokens"),
         "core_gateway_cached_tokens": total("core_gateway_cached_tokens"),
         "core_gateway_cost_usd": total_cost("core_gateway_cost_usd"),
         **_route_failure_metrics(arm_memory_stats),
-        "telemetry_nonjev_money_events": total("telemetry_nonjev_money_events"),
-        "telemetry_nonjev_reported_cost_ignored_usd": total_cost(
-            "telemetry_nonjev_reported_cost_ignored_usd"
+        "telemetry_nondecision_money_events": total("telemetry_nondecision_money_events"),
+        "telemetry_nondecision_reported_cost_ignored_usd": total_cost(
+            "telemetry_nondecision_reported_cost_ignored_usd"
         ),
         "metering_complete": metering_complete,
         "caps": {
@@ -3759,13 +3764,13 @@ def _aggregate_ledgermind_stats(
         # reconciles settled == final_snapshot - baseline0 at arm end
         # (mismatch flips every row's metering_complete to False) and
         # close() drains the telemetry tail past the last probe read.
-        # The jev leg still bypasses the gateway by pinned product
+        # The decision leg still bypasses the gateway by pinned product
         # design (see manifest deviation), so the status names the two
         # sources instead of claiming a uniform metered_proxy. Without
         # a core snapshot source (offline contours) the honest old
         # status remains.
         "status": (
-            "metered_gateway_jev_telemetry"
+            "metered_gateway_decision_telemetry"
             if metering_complete
             else "rounds_counted_tokens_unmetered"
         ),
@@ -5991,7 +5996,7 @@ def _run_ledgermind_family_parallel(
                     memory = backend.recall(query)
                 except MemoryBackendError as exc:
                     # Stats after close(): close() drains the telemetry
-                    # tail (jev) into the backend totals first.
+                    # tail (decision) into the backend totals first.
                     backend.close()
                     try:
                         stats: Any = backend.stats()

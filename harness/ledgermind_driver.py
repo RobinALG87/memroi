@@ -93,8 +93,14 @@ def _shipped_generation_timeout_seconds() -> float:
 
 
 class _ReasoningProfile:
-    def __init__(self, reasoning_effort: str | None) -> None:
+    def __init__(
+        self,
+        reasoning_effort: str | None,
+        temperature: float | None = None,
+    ) -> None:
         self.extra_body: dict[str, Any] = {}
+        if temperature is not None:
+            self.extra_body["temperature"] = float(temperature)
         self.reasoning_effort = reasoning_effort
 
 
@@ -112,7 +118,9 @@ class _Generation:
         self.max_output_tokens = int(spec.get("max_output_tokens") or 16384)
         self.structured_output_modes = ("strict_json_schema",)
         effort = spec.get("reasoning_effort") or "minimal"
-        profile = _ReasoningProfile(str(effort))
+        raw_temp = spec.get("temperature")
+        temperature = None if raw_temp is None else float(raw_temp)
+        profile = _ReasoningProfile(str(effort), temperature)
         self.reasoning = SimpleNamespace(
             for_provider_model=lambda _provider, _model: profile
         )
@@ -315,7 +323,7 @@ def _seed_home(spec: dict[str, Any]) -> Any:
             # (seed_local does the same when its token is empty).
             resolution_token = generation_token
         resolution_decision = SimpleNamespace(
-            backend="jev", token=SecretStr(resolution_token)
+            backend="decisions", token=SecretStr(resolution_token)
         )
 
     generation = _Generation(generation_spec, generation_token)

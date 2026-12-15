@@ -324,7 +324,7 @@ def _valid_raw(hook_binary: str) -> dict:
             "soft_budget": 4096,
             "selection_policy": "adaptive_k",
         },
-        "resolution_decision": "jev",
+        "resolution_decision": "d1.3",
         "resolution_decision_api_key_env": "TEST_LM_RES_KEY",
         "resolution_decision_api_key_token_file": None,
         "generation_concurrency": 50,

@@ -167,7 +167,7 @@ def valid_raw(hook_binary: str) -> dict:
             "soft_budget": 4096,
             "selection_policy": "adaptive_k",
         },
-        "resolution_decision": "jev",
+        "resolution_decision": "d1.3",
         "resolution_decision_api_key_env": "TEST_LM_RES_KEY",
         "resolution_decision_api_key_token_file": None,
         "generation_concurrency": 50,
@@ -331,10 +331,56 @@ def test_template_config_validates(tmp_path):
     assert cfg.embedding_dimensions == 2048
     assert cfg.generation_concurrency == 50
     assert cfg.embedding_max_concurrency == 16
-    assert cfg.resolution_decision == "jev"
+    assert cfg.resolution_decision == "d1.3"
     assert cfg.generation_profile == "memory_write_v5"
     assert cfg.generation_base_url == "https://api.meta.ai/v1"
     assert cfg.generation_model == "muse-ember-1.1"
+    assert cfg.generation_temperature is None
+
+
+def test_generation_temperature_config_and_driver_spec(tmp_path):
+    from harness import ledgermind_driver as drv
+    from harness.ledgermind_server import driver_spec
+
+    hook = write_fake_hook(tmp_path)
+    raw = valid_raw(str(hook))
+    raw["generation"]["temperature"] = None
+    inherited = lmb.validate_ledgermind_config(
+        raw,
+        run_base_url="https://api.meta.ai/v1",
+        run_model="muse-ember-1.1",
+        run_temperature=0.0,
+    )
+    assert inherited.generation_temperature == 0.0
+    assert inherited.redacted_dict()["generation"]["temperature"] == 0.0
+
+    spec = driver_spec(
+        inherited,
+        home=tmp_path / "home",
+        core_binary=tmp_path / "core",
+        space_ids=["memroi-P1"],
+    )
+    assert spec["generation"]["temperature"] == 0.0
+    profile = drv._ReasoningProfile("minimal", spec["generation"]["temperature"])
+    assert profile.extra_body["temperature"] == 0.0
+    assert drv._ReasoningProfile("minimal", None).extra_body == {}
+
+    raw["generation"]["temperature"] = 0.25
+    overridden = lmb.validate_ledgermind_config(
+        raw,
+        run_base_url="https://api.meta.ai/v1",
+        run_model="muse-ember-1.1",
+        run_temperature=0.0,
+    )
+    assert overridden.generation_temperature == 0.25
+
+    raw["generation"]["temperature"] = -0.1
+    with pytest.raises(sab.SessionActionError):
+        lmb.validate_ledgermind_config(
+            raw,
+            run_base_url="https://api.meta.ai/v1",
+            run_model="muse-ember-1.1",
+        )
 
 
 def test_semantic_language_fallback_chain(tmp_path):
@@ -1415,13 +1461,13 @@ def test_parallel_telemetry_counted_exactly_once(tmp_path, monkeypatch):
             self._append_lock = threading.Lock()
 
         def wait_space_terminal(self, space_id, submitted, **kwargs):
-            # jev leg: the only telemetry transport whose reported money
+            # decision leg: the only telemetry transport whose reported money
             # is booked (muse money comes from the gateway telescope).
             line = json.dumps(
                 {
                     "event": "http",
                     "transport": "openrouter_decisions",
-                    "model": "typesafe/jev-1.14",
+                    "model": "d1.3-ultra",
                     "input_tokens": 10,
                     "output_tokens": 5,
                     "reported_cost": 0.25,
@@ -1476,7 +1522,7 @@ def test_parallel_telemetry_counted_exactly_once(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Money-source disjointness: muse via core gateway telescope, jev via
+# Money-source disjointness: muse via core gateway telescope, decision via
 # telemetry reported_cost (transport=openrouter_decisions only)
 # ---------------------------------------------------------------------------
 
@@ -1539,11 +1585,11 @@ def _muse_event(prompt: int = 100, completion: int = 20) -> dict:
     }
 
 
-def _jev_event(cost: float, prompt: int = 50, completion: int = 10) -> dict:
+def _decision_event(cost: float, prompt: int = 50, completion: int = 10) -> dict:
     return {
         "event": "http",
         "transport": "openrouter_decisions",
-        "model": "typesafe/jev-1.14",
+        "model": "d1.3-ultra",
         "input_tokens": prompt,
         "output_tokens": completion,
         "reported_cost": cost,
@@ -1565,7 +1611,7 @@ def _embedding_event() -> dict:
 
 def test_telemetry_money_disjoint_by_transport(tmp_path, monkeypatch):
     # muse (openai_compatible, reported None) + embedding (usage_unknown)
-    # + a NON-jev trap with nonzero reported_cost: only jev money books;
+    # + a non-decision trap with nonzero reported_cost: only decision money books;
     # the trap is surfaced in the ignored counters, never summed.
     hook = write_fake_hook(tmp_path)
 
@@ -1575,7 +1621,7 @@ def test_telemetry_money_disjoint_by_transport(tmp_path, monkeypatch):
             trap["reported_cost"] = 9.99
             _append_telemetry(
                 self.home,
-                [_muse_event(), trap, _jev_event(0.01), _embedding_event()],
+                [_muse_event(), trap, _decision_event(0.01), _embedding_event()],
             )
             return {"terminal": submitted, "missing": 0}
 
@@ -1603,12 +1649,12 @@ def test_telemetry_money_disjoint_by_transport(tmp_path, monkeypatch):
         assert sum(row["extraction_calls"] for row in rows) == 8
         assert sum(row["extraction_prompt_tokens"] for row in rows) == 314
         assert sum(row["extraction_completion_tokens"] for row in rows) == 66
-        assert sum(row["jev_calls"] for row in rows) == 2
-        assert sum(row["jev_cost_usd"] for row in rows) == pytest.approx(0.02)
+        assert sum(row["decision_calls"] for row in rows) == 2
+        assert sum(row["decision_cost_usd"] for row in rows) == pytest.approx(0.02)
         assert sum(row["extraction_cost_usd"] for row in rows) == pytest.approx(0.02)
-        assert sum(row["telemetry_nonjev_money_events"] for row in rows) == 2
+        assert sum(row["telemetry_nondecision_money_events"] for row in rows) == 2
         assert sum(
-            row["telemetry_nonjev_reported_cost_ignored_usd"] for row in rows
+            row["telemetry_nondecision_reported_cost_ignored_usd"] for row in rows
         ) == pytest.approx(19.98)
         assert guard.spent_usd == pytest.approx(0.02)
         # No core proxy in this contour: muse unknown, never fabricated.
@@ -1623,7 +1669,7 @@ def test_core_telescope_partitions_across_backends(tmp_path, monkeypatch):
     # Two backends share one run_counter + one core route proxy; sibling
     # core activity lands between the settles (overlapping windows), yet
     # settled deltas partition the route total exactly once and the
-    # guard receives muse + jev exactly once.
+    # guard receives muse + decision exactly once.
     hook = write_fake_hook(tmp_path)
     proxy = FakeCoreProxy()
 
@@ -1636,7 +1682,7 @@ def test_core_telescope_partitions_across_backends(tmp_path, monkeypatch):
                 cached_tokens=30,
                 cost_usd=0.03,
             )
-            _append_telemetry(self.home, [_muse_event(), _jev_event(0.005)])
+            _append_telemetry(self.home, [_muse_event(), _decision_event(0.005)])
             return {"terminal": submitted, "missing": 0}
 
     server = TelescopeServer(tmp_path / "telescope-server-home")
@@ -1702,7 +1748,7 @@ def test_core_telescope_partitions_across_backends(tmp_path, monkeypatch):
         )
         assert rows[0]["core_gateway_cost_usd"] == pytest.approx(0.03)
         assert rows[1]["core_gateway_cost_usd"] == pytest.approx(0.05)
-        assert sum(row["jev_cost_usd"] for row in rows) == pytest.approx(0.01)
+        assert sum(row["decision_cost_usd"] for row in rows) == pytest.approx(0.01)
         assert sum(row["extraction_cost_usd"] for row in rows) == pytest.approx(0.09)
         assert guard.spent_usd == pytest.approx(0.09)
         assert all(row["metering_complete"] is True for row in rows)
@@ -1736,12 +1782,12 @@ def test_core_telescope_metered_zero_is_loud(tmp_path, monkeypatch):
         backend.close()
 
 
-def test_close_drains_jev_tail(tmp_path, monkeypatch):
+def test_close_drains_decision_tail(tmp_path, monkeypatch):
     hook = write_fake_hook(tmp_path)
 
     class TailServer(FakeServer):
         def wait_space_terminal(self, space_id, submitted, **kwargs):
-            _append_telemetry(self.home, [_jev_event(0.01)])
+            _append_telemetry(self.home, [_decision_event(0.01)])
             return {"terminal": submitted, "missing": 0}
 
     server = TailServer(tmp_path / "tail-server-home")
@@ -1761,14 +1807,14 @@ def test_close_drains_jev_tail(tmp_path, monkeypatch):
             ]
         )
         before = backend.stats()
-        assert before["jev_calls"] == 1
-        assert before["jev_cost_usd"] == pytest.approx(0.01)
-        # jev + muse events land AFTER the last probe read.
-        _append_telemetry(server.home, [_jev_event(0.02), _muse_event()])
+        assert before["decision_calls"] == 1
+        assert before["decision_cost_usd"] == pytest.approx(0.01)
+        # decision + muse events land AFTER the last probe read.
+        _append_telemetry(server.home, [_decision_event(0.02), _muse_event()])
         backend.close()
         after = backend.stats()
-        assert after["jev_calls"] == 2
-        assert after["jev_cost_usd"] == pytest.approx(0.03)
+        assert after["decision_calls"] == 2
+        assert after["decision_cost_usd"] == pytest.approx(0.03)
         assert after["extraction_cost_usd"] == pytest.approx(0.03)
         assert after["extraction_prompt_tokens"] == (
             before["extraction_prompt_tokens"] + 50 + 100
@@ -1778,10 +1824,10 @@ def test_close_drains_jev_tail(tmp_path, monkeypatch):
         backend.close()
 
 
-def test_runner_aggregate_muse_plus_jev_converges(tmp_path, monkeypatch):
+def test_runner_aggregate_muse_plus_decision_converges(tmp_path, monkeypatch):
     # Full offline runner contour: fake hook + fake server carrying a
     # shared core proxy. Aggregate extraction must be muse settled +
-    # jev telemetry, and costs must split guard spent exactly.
+    # decision telemetry, and costs must split guard spent exactly.
     hook = write_fake_hook(tmp_path)
     monkeypatch.setenv("FAKE_LM_RECORD", str(tmp_path / "agg-records.jsonl"))
     monkeypatch.setenv("FAKE_LM_MODE", "normal")
@@ -1801,7 +1847,7 @@ def test_runner_aggregate_muse_plus_jev_converges(tmp_path, monkeypatch):
                 cached_tokens=10,
                 cost_usd=0.01,
             )
-            _append_telemetry(self.home, [_muse_event(), _jev_event(0.002)])
+            _append_telemetry(self.home, [_muse_event(), _decision_event(0.002)])
             return {"terminal": submitted, "missing": 0}
 
     config = _trim_offline(runner.load_config(MINI_CONFIG))
@@ -1834,16 +1880,16 @@ def test_runner_aggregate_muse_plus_jev_converges(tmp_path, monkeypatch):
     extraction = metrics["memory_extraction"]
     # The mini family has 3 probes but one stage submits zero new
     # segments (no wait/settle for it): 2 settles x (muse 0.01 core +
-    # jev 0.002 telemetry); its row is vacuously metering-complete.
+    # decision 0.002 telemetry); its row is vacuously metering-complete.
     assert extraction["core_gateway_cost_usd"] == pytest.approx(0.02)
     assert extraction["core_gateway_calls"] == 4
-    assert extraction["jev_calls"] == 2
-    assert extraction["jev_cost_usd"] == pytest.approx(0.004)
+    assert extraction["decision_calls"] == 2
+    assert extraction["decision_cost_usd"] == pytest.approx(0.004)
     assert extraction["extraction_cost_usd"] == pytest.approx(0.024)
     assert extraction["metering_complete"] is True
-    assert extraction["status"] == "metered_gateway_jev_telemetry"
+    assert extraction["status"] == "metered_gateway_decision_telemetry"
     costs = metrics["costs"]
-    assert costs["memory_cost_status"] == "metered_gateway_jev_telemetry"
+    assert costs["memory_cost_status"] == "metered_gateway_decision_telemetry"
     assert costs["memory_cost_usd"] == pytest.approx(0.024)
     assert costs["cost_usd"] == pytest.approx(metrics["budget_guard"]["spent_usd"])
     assert costs["agent_and_judge_cost_usd"] == pytest.approx(

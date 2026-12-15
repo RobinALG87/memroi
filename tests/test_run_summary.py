@@ -124,7 +124,7 @@ def test_incomplete_ledgermind_metering_is_flagged(tmp_path):
             1,
             1,
             1.0,
-            status="metered_gateway_jev_telemetry",
+            status="metered_gateway_decision_telemetry",
             memory_extraction={"metering_complete": False},
         ),
     )
@@ -201,7 +201,7 @@ def test_incomplete_langmem_metering_is_a_lower_bound(tmp_path):
 
 def test_missing_metering_complete_is_flagged_fail_closed(tmp_path):
     for index, status in enumerate(
-        ("metered_proxy", "metered_gateway_jev_telemetry", "metered_generation_gate")
+        ("metered_proxy", "metered_gateway_decision_telemetry", "metered_generation_gate")
     ):
         run_dir = _write(
             tmp_path / f"run{index}",
@@ -980,7 +980,7 @@ def test_memory_without_chains_is_incomplete_and_blocks_total(tmp_path):
     assert "memory" in row["total_simulated_reason"]
 
 
-def test_jev_reported_separately_and_judge_excluded_from_total(tmp_path):
+def test_decision_reported_separately_and_judge_excluded_from_total(tmp_path):
     from harness.cache_cost_sim import compute_wire_chain
 
     led = _metrics(
@@ -988,10 +988,10 @@ def test_jev_reported_separately_and_judge_excluded_from_total(tmp_path):
         1,
         1,
         1.0,
-        status="metered_gateway_jev_telemetry",
+        status="metered_gateway_decision_telemetry",
         memory_extraction={
             "metering_complete": True,
-            "jev_cost_usd": 0.25,
+            "decision_cost_usd": 0.25,
             "core_gateway_calls": 2,
         },
     )
@@ -1000,7 +1000,7 @@ def test_jev_reported_separately_and_judge_excluded_from_total(tmp_path):
         "cost_agent_usd": 0.002,
         "cost_judge_usd": 9.9,
         "memory_cost_usd": 0.3,
-        "memory_cost_status": "metered_gateway_jev_telemetry",
+        "memory_cost_status": "metered_gateway_decision_telemetry",
     }
     run_dir = tmp_path / "run"
     _write_bundle(run_dir, led, _sim_manifest("ledgermind"), _sim_calls())
@@ -1030,7 +1030,7 @@ def test_jev_reported_separately_and_judge_excluded_from_total(tmp_path):
         )
     _write_ledger(run_dir, "ledgermind_core_proxy/ledger.jsonl", ledger_rows)
     row = summarize_run(run_dir)["arms"][0]
-    assert row["jev_reported_usd"] == 0.25
+    assert row["decision_reported_usd"] == 0.25
     assert row["memory_cache_cost"]["complete"] is True
     expected_total = (
         row["agent_cache_cost"]["simulated_usd"]
@@ -1050,7 +1050,7 @@ def test_no_memory_arm_total_is_agent_simulation(tmp_path):
     assert row["memory_cache_cost"]["complete"] is True
     assert row["memory_cache_cost"]["reason"] == "no metered memory leg"
     assert row["total_simulated_usd"] == row["agent_cache_cost"]["simulated_usd"]
-    assert row["jev_reported_usd"] is None
+    assert row["decision_reported_usd"] is None
 
 
 def _chained_rows(body, specs, route):

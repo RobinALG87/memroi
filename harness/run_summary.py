@@ -81,12 +81,12 @@ COMPLETE_COST_STATUSES = frozenset(
     {
         "not_applicable",
         "metered_proxy",
-        "metered_gateway_jev_telemetry",
+        "metered_gateway_decision_telemetry",
         "metered_generation_gate",
     }
 )
 METERED_COST_STATUSES = frozenset(
-    {"metered_proxy", "metered_gateway_jev_telemetry", "metered_generation_gate"}
+    {"metered_proxy", "metered_gateway_decision_telemetry", "metered_generation_gate"}
 )
 # Termination reasons that break a probe. memory_error and provider_error are
 # the traces the runner writes in place of the agent loop when the memory or
@@ -124,7 +124,7 @@ def memory_cache_check(metrics: Mapping[str, Any]) -> dict[str, Any] | None:
     with little cached do not read as warm. Reads the arm's own
     ``memory_extraction`` counters. LedgerMind's money calls are its
     core gateway calls (its ``extraction_*`` tokens are telemetry over
-    every http event, and its jev leg reports no cached tokens); the
+    every http event, and its decision leg reports no cached tokens); the
     core-gateway counters are read only for that arm. Returns ``None``
     when the arm has no metered memory calls, does not record cached
     tokens, or any counter is not a non-negative ``int`` (``bool``
@@ -577,8 +577,8 @@ def arm_row(
         row["judge_cost_usd"] = judge.get("cost_usd")
     # Cache-independent comparative price (summary v4): simulated
     # agent leg (empty cache per run x arm x leg x model), simulated
-    # memory leg from ledger hash chains, and JEV's input-only
-    # reported cost as its own factual line -- JEV runs outside the
+    # memory leg from ledger hash chains, and decision API's input-only
+    # reported cost as its own factual line -- decision API runs outside the
     # gateway with no cache to simulate. The judge's cost enters none
     # of these sums, ever; the runner's budget guard keeps settling
     # the factual provider bill (judge included) independently.
@@ -589,12 +589,12 @@ def arm_row(
         metrics, status, bundle_dir=bundle_dir, run_dir=run_dir
     )
     row["memory_cache_cost"] = memory_block
-    jev_reported = _round8(
-        memory_extraction.get("jev_cost_usd")
+    decision_reported = _round8(
+        memory_extraction.get("decision_cost_usd")
         if isinstance(memory_extraction, Mapping)
         else None
     )
-    row["jev_reported_usd"] = jev_reported
+    row["decision_reported_usd"] = decision_reported
     if agent_block is None:
         row["total_simulated_usd"] = None
         row["total_simulated_reason"] = f"agent simulation unavailable: {agent_reason}"
@@ -607,7 +607,7 @@ def arm_row(
         row["total_simulated_usd"] = round(
             agent_block["simulated_usd"]
             + (memory_block["simulated_usd"] or 0.0)
-            + (jev_reported or 0.0),
+            + (decision_reported or 0.0),
             8,
         )
         row["total_simulated_reason"] = None
