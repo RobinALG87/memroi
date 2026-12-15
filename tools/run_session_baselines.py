@@ -593,7 +593,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
             "release": resolved_ledgermind.redacted_dict().get("release"),
             "product_defaults": (
                 "context_limit=5 memories per prompt, reranker soft_budget=4096 "
-                "with selection_policy=adaptive_k and the d1.3 resolution "
+                "with selection_policy=adaptive_k and the decision resolution "
                 "decision are the shipped defaults (model-defaults.json, "
                 "integrations lifecycle config), used as shipped"
             ),
@@ -605,7 +605,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
                 if resolved_ledgermind.reranker_endpoint
                 else None,
                 "resolution_decision": "resolution-decision-api"
-                if resolved_ledgermind.resolution_decision == "d1.3"
+                if resolved_ledgermind.resolution_decision == "decision"
                 else None,
             },
             "extraction_accounting": (

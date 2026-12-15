@@ -167,7 +167,7 @@ def driver_spec(
             "selection_policy": config.reranker_selection_policy,
         },
         "resolution_decision": None
-        if config.resolution_decision != "d1.3"
+        if config.resolution_decision != "decision"
         else {
             "backend": "decisions",
             "api_key_env": config.resolution_api_key_env,
@@ -512,7 +512,7 @@ class LedgerMindLocalServer:
         bindings = [
             (slot, profile)
             for slot, profile in _BINDINGS_DECISION
-            if slot != "resolution_decision" or self.config.resolution_decision == "d1.3"
+            if slot != "resolution_decision" or self.config.resolution_decision == "decision"
         ]
         try:
             connection = sqlite3.connect(rounds_db, timeout=30.0)

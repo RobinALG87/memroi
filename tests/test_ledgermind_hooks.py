@@ -167,7 +167,7 @@ def valid_raw(hook_binary: str) -> dict:
             "soft_budget": 4096,
             "selection_policy": "adaptive_k",
         },
-        "resolution_decision": "d1.3",
+        "resolution_decision": "decision",
         "resolution_decision_api_key_env": "TEST_LM_RES_KEY",
         "resolution_decision_api_key_token_file": None,
         "generation_concurrency": 50,
@@ -331,7 +331,7 @@ def test_template_config_validates(tmp_path):
     assert cfg.embedding_dimensions == 2048
     assert cfg.generation_concurrency == 50
     assert cfg.embedding_max_concurrency == 16
-    assert cfg.resolution_decision == "d1.3"
+    assert cfg.resolution_decision == "decision"
     assert cfg.generation_profile == "memory_write_v5"
     assert cfg.generation_base_url == "https://api.meta.ai/v1"
     assert cfg.generation_model == "muse-ember-1.1"

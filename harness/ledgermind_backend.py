@@ -106,7 +106,7 @@ LEDGERMIND_INGEST_FORMAT = (
 )
 
 # Money-source disjointness: the ONLY telemetry transport whose reported
-# money is booked is the d1.3 resolution-decision leg. Muse generation
+# money is booked is the decision resolution-decision leg. Muse generation
 # telemetry (transport=openai_compatible) reports usage_unknown cost and
 # is booked exclusively from the ledgermind-core gateway ledger settle.
 _DECISION_TRANSPORT = "openrouter_decisions"
@@ -565,9 +565,9 @@ def validate_ledgermind_config(
         )
 
     resolution = raw.get("resolution_decision", "off")
-    if resolution not in ("d1.3", "off"):
+    if resolution not in ("decision", "off"):
         raise SessionActionError(
-            "ledgermind config: resolution_decision must be 'd1.3' or 'off'"
+            "ledgermind config: resolution_decision must be 'decision' or 'off'"
         )
     resolution_env = _optional_name(
         raw.get("resolution_decision_api_key_env"),
