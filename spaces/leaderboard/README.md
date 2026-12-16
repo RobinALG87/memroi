@@ -32,130 +32,147 @@ key `manual_fields_correct_mean` keeps its original name).
 
 ## Page structure
 
-1. **01 MemROI Index — memory vertical histogram** — fixed headline index
-   over the 13 memory arms, independent of the §03–§04 controls. Vertical
-   columns are sorted by `I` descending; each column is a single colour
-   (the arm colour) at height `I` on a 0–100 scale, with a thin whisker
-   and end caps showing the 5-repeat `min–max` range of `I_r` computed
-   from per-repeat accuracy and simulated prices under fixed min/max
-   normalisation over all 15 arms (descriptive range, not a confidence
-   interval). `A/B/G/I` and raw `P/110`, `$C_build`, `$C_agent` are shown
-   in the table below and in the tooltip/aria; there are no pattern fills
-   or stacked segments. Legend: column colour = arm, whisker = 5-repeat
-   range; equal weights 1/3. Reference anchors `raw_history` (baseline)
-   and `no_memory` (calibration) sit in a separate muted block, are not
-   ranked, and are included in the min/max ranges over all 15 arms. Fixed
-   at simulated empty-cache prices, `k = 1×`, mean of 5 repeats, judge
-   excluded.
-2. **02 Verdict — Is memory worth it?** A fixed Layer 1 answer at
-   λ=10, N=10, k=1× with simulated empty-cache prices (judge excluded),
-   independent of the §03–§04 controls. It contains the 13 ranked memory
-   arms plus the `raw_history` and `no_memory` reference rows, with
-   Unknown mean, the amortised Cost per use at N=10 (C(10) =
-   C_build/10 + C_agent(k)), the first-run cost (C_build + C_agent(k)),
-   Δ$@10 and the verdict rules (continuous N*, verdict rounds up with
-   ceil; special cases 0 / from the 1st use / never / destructive).
-3. **03 Why: accuracy, build, agent** — the control panel (N, λ, Agent
-   price × k, arm filter, CSV download) on the boundary of §03–§04
-   (sticky on wide screens, in flow on narrow screens), the sortable
+1. **01 Main ranking — MemROI Index** — three dimensionless indices over
+   the 13 memory arms at the current λ and w: `S_build` (Build Efficiency),
+   `S_agent` (Agent Efficiency) and their geometric aggregate `I_final`.
+   A vertical histogram shows `I_final` sorted descending: each vertical
+   column is a single arm colour on a signed scale from the zero line,
+   with a thin whisker and end caps showing the descriptive 5-repeat
+   `min–max` range of `I_final_r` (not a confidence interval). Horizontal
+   reference lines mark `raw_history` at the current w and `no_memory =
+   0.0`. Negative values below the visual −10 floor are drawn capped with
+   a break marker; the exact value is shown in the column label, tooltip
+   and aria label. Under the chart is the sortable main table (default
+   `I_final` descending; `aria-sort` on column headers; model ranks 1..13
+   do not change): `Rank`, `Arm`, `MemROI Index (I_final)`, `Build Index
+   (S_build)`, `Agent Index (S_agent)`, `Accuracy %`, `Errors %`,
+   `Unknown %`, `Q %`, `Build (×median)`, `Agent (×median)` and `% of raw`
+   (Agent % of raw_history = `C_agent / C_agent(raw_history) × 100%`).
+   There are no visible absolute dollars in §01/§02: `$C_build`,
+   `$C_agent`, `P/W/U`, medians, formulas and per-repeat arrays are in
+   tooltips, aria labels and the collapsed `<details id="index-raw">`
+   “Raw data (simulated costs, 5 repeats)”. `local build (no API charge)`
+   is kept for `sqlite_fts5`. Reference anchors `raw_history` (baseline)
+   and `no_memory` (calibration) sit in a muted `#index-references` block,
+   are not ranked and are excluded from the medians. Fixed at simulated
+   empty-cache mean fields (`k = 1×`, 5 repeats, cold-start prefix-cache
+   simulation, judge excluded); reactive to λ and w, independent of N, k
+   and the filter.
+2. **02 Two independent planes — Build and Agent efficiency** — two
+   compact vertical charts side by side, `Build Efficiency — S_build` and
+   `Agent Efficiency — S_agent`, for the same 13 memory arms in the same
+   order as §01, with 5-repeat min–max whiskers, zero line, the same
+   negative cap rules and exact values in tooltips/aria. Hovering or
+   focusing an arm highlights the same arm (`.is-hot`) in both planes and
+   in §01; leaving removes the highlight. Both planes react live to λ and
+   w; ROI, N*, λ* and booked economics are in §03–§04.
+3. **03 Why: accuracy, build, agent** — ROI definitions and the sortable
    “triangle” table (Identity / Accuracy / Price / Return / Payback:
    Rank, Memory, Correct, Wrong, Unknown, Q, C_build, C_agent(k),
-   Agent % of raw, ROI@1, ROI@N, ROI@∞, N*), expanding each row to the
-   5 published repeats with direct per-repeat outcomes, costs and ROI;
-   ROI bars with baseline `raw_history` and calibration `no_memory`
-   strips; and the preserved Performance & Cost sub-block (mean correct
-   fields with actual min–max range; mean C_total(k) with actual
-   min–max range of the 5 published simulated repeats).
+   Agent % of raw, ROI@1, ROI@N, ROI@∞, N*), expanding each row to the 5
+   published repeats with direct per-repeat outcomes, costs and ROI; ROI
+   bars with baseline `raw_history` and calibration `no_memory` strips;
+   and the preserved Performance & Cost sub-block (mean correct fields
+   with actual min–max range; mean C_total(k) with actual min–max range
+   of the 5 published simulated repeats).
 4. **04 Robustness & economics** — λ sensitivity table (`ROI@N and rank
-   at different λ` with λ = 1, 2, 5, 10, 20 and λ*), `N* at different λ`
-   table, variation over the 5 repeats (Q per repeat, ROI@N min…max and
-   rank range), cost stack and ROI(N) curves for N = 1…20, and the
-   booked-vs-simulated comparison table at fixed Layer 1 assumptions
-   (λ=10, N=10, k=1×), computed live from `leaderboard.json` and
-   `cost-simulated.json`.
-5. **05 Method** — protocol, three outcomes, formulas, assumptions,
-   simulated cost source/provenance, direct per-repeat spread and
-   limitations.
+   at different λ` with the λ = 1, 2, 5, 10, 20 axis and λ*), `N* at
+   different λ` table, variation over the 5 repeats (Q per repeat,
+   ROI@N min…max and rank range), cost stack and ROI(N) curves for
+   N = 1…20, and the booked-vs-simulated comparison table at fixed Layer 1
+   assumptions (λ=10, N=10, k=1×), computed live from `leaderboard.json`
+   and `cost-simulated.json`.
+5. **05 Method** — protocol, three outcomes, formulas (ROI and the three
+   indices), assumptions, cold-start prefix-cache simulation
+   source/provenance, direct per-repeat spread and limitations.
 6. **06 Data & links** — canonical dataset files, derived Space
    snapshots and links.
 
-Controls apply to §03–§04 only; §01 MemROI Index and §02 Verdict stay
-fixed (simulated empty-cache prices, judge excluded; §01 uses
-`k = 1×` and equal weights 1/3, §02 is fixed at λ=10, N=10, k=1×).
-The filter applies only to the §03 triangle table, ROI bars and CSV —
-not to the §03 Performance & Cost detail or §04. Controls persist in
-`localStorage`. All calculations use simulated empty-cache prices from
-`data/cost-simulated.json`; booked prices from `leaderboard.json` are
-used only in the §04 comparison table.
+The sticky controls panel sits directly after the Hero (sticky on wide
+screens, in flow on narrow screens). **Index controls:** λ (presets
+`2 / 5 / 10 / 20`, default `10`; custom input accepts λ ≥ 1; readout
+`t = 1 − 1/λ`, so λ=10 gives `t = 90%` and λ=1 gives `t = 0%`) and w
+(index weight of S_agent in I_final; presets `Balanced 50/50` (w=0.5,
+default), `Expensive agent 25/75` (w=0.75) and `Build-heavy 75/25`
+(w=0.25); `localStorage` key `memroi-index-w`). λ updates §01–§04
+(shared with the ROI model); w updates §01–§02 only. **ROI controls:**
+N, k, arm filter and CSV affect §03–§04 only and do not change the §01
+index or the §02 planes. The filter applies only to the §03 triangle
+table, ROI bars and CSV — not to the §03 Performance & Cost detail or
+§04. Controls persist in `localStorage`. All calculations use simulated
+empty-cache prices from `data/cost-simulated.json`; booked prices from
+`leaderboard.json` are used only in the §04 comparison table.
 
 ## Cost model, formulas and assumptions
 
 `data/cost-simulated.json` is a derived snapshot generated by
 `tools/cost_snapshot.py` from the 5 published `summary.json` v4 files per
 arm (summary v4 via `harness/run_summary.py` and
-`harness/cache_cost_sim.py`): empty prompt cache per run × arm × leg ×
-model; memory = simulated memory leg + decision API reported cost;
-agent = simulated agent leg; the judge is excluded. The file carries
-per-repeat arrays, repeat ids, relative source-run paths and provenance
-(`generated_by`, `cost_model`, `derived_from`, `dataset_revision`,
-`source_tree`). Regenerate with
+`harness/cache_cost_sim.py`). The cost model is a **cold-start
+prefix-cache simulation**: an empty prompt cache on every run × arm × leg
+× model, deterministic (no sampling); memory = simulated memory leg +
+decision API reported cost; agent = simulated agent leg; the judge is
+excluded. The file carries per-repeat arrays, repeat ids, relative
+source-run paths and provenance (`generated_by`, `cost_model`,
+`derived_from`, `dataset_revision`, `source_tree`). Regenerate with
 `python3 tools/cost_snapshot.py --source <runs dir>`; verify with
 `python3 tools/cost_snapshot.py --check`. It is not a transcribed table
-and does not update automatically. Local computation and storage are
-not billed as an API charge: `sqlite_fts5` (and the other built-in arms)
-have a local build priced at $0 (no API charge), and that `$0` enters
-the formulas as its `C_build`.
+and does not update automatically. Means and 5-repeat min–max whiskers
+are computed over the 5 published repeats. Local computation and storage
+are not billed as an API charge: `sqlite_fts5` (and the other built-in
+arms) have a local build priced at $0 (no API charge), and that `$0`
+enters the formulas as its `C_build`.
 
-## MemROI Index (§01)
+## Three indices (§01–§02): S_build, S_agent, I_final
 
-The fixed index is computed from the base snapshots (`field-outcomes.json`
-and `cost-simulated.json`), independent of N, λ, k and the filter:
+The indices are computed from the base snapshots (`field-outcomes.json`
+and `cost-simulated.json`) at the current λ and w, independent of N, k,
+filter and sort controls. With `P = correct_mean`, `W = incorrect_mean`,
+`U = unknown_mean` and `F = 110`:
 
-- `A = 100 · P / 110`, where `P = correct_mean` (0 for `no_memory`,
-  110 for `raw_history`);
-- `B = 100 · (max C_build − C_build) / (max C_build − min C_build)`,
-  `C_build = memory_usd_mean`;
-- `G = 100 · (max C_agent − C_agent) / (max C_agent − min C_agent)`,
-  `C_agent = agent_usd_mean`;
-- `I = (A + B + G) / 3` (equal weights 1/3, editorial aggregate).
+- `Q = (F − U − λ·W) / F` (a fraction; `Q % = 100·Q`);
+- `M_build = median(C_build)` and `M_agent = median(C_agent)` over the
+  **13 `role === "memory"` arms only**, using the mean fields
+  (`raw_history` and `no_memory` anchors are excluded);
+- `D_build = 1 + C_build / M_build` and `D_agent = 1 + C_agent / M_agent`
+  (median normalisation `1 + C/median(C)`, robust to outliers and
+  zero-cost arms; signs are preserved);
+- `S_build = Q ≥ 0 ? 100·Q / D_build : 100·Q·D_build`, and `S_agent` the
+  same with `D_agent` (sign-safe: scores stay negative when `Q < 0`);
+- `I_final = Q === 0 ? 0 : sign(Q) · |S_build|^(1−w) · |S_agent|^w`
+  (geometric aggregation with agent weight w).
 
-Min/max ranges are taken over all 15 arms (the 13 memory arms plus the
-`raw_history` and `no_memory` reference anchors); a zero range scores 100.
-Scores are 0–100 with lower cost scoring higher. Rankings use unrounded
-values: `I` descending, tie-break `A` descending, then
-`C_build + C_agent` ascending, then arm name; ranks 1..13. The anchors
-are not ranked but participate in min/max. `C_build = $0` for built-in
-arms is a local build at $0 (no API charge), not a discount: with the
-current data `sqlite_fts5` earns `B = 100` and sits at #2 in the index.
-Equal weights are an editorial choice and the normalisation is sensitive
-to extreme arms and anchors.
-
-The whisker over each column is the descriptive 5-repeat `min–max` range
-of `I_r`, not a confidence interval. For each repeat `r`,
-`A_r = 100 · P_r / 110`, and `B_r`/`G_r` use the same fixed min/max
-ranges of the arm means over all 15 arms, with a flat range scoring 100
-on every repeat; `I_r = (A_r + B_r + G_r) / 3` is unrounded and the
-displayed range is rounded to 2 decimals. The headline `I` stays the
-index computed from the mean fields (`I` is not replaced by the mean of
-`I_r`). Per-repeat values can fall outside the range of the arm means,
-so `B_r`/`G_r` are linear rather than clamped, which keeps
-`mean(I_r) = I` apart from snapshot rounding of the mean fields.
+The headline `S_build`, `S_agent` and `I_final` are computed from the
+mean fields and are **not** replaced by the mean of the per-repeat
+values. For each repeat r the same fixed medians `M_build`/`M_agent`
+from the mean fields are used: `Q_r = (F − U_r − λ·W_r)/F`,
+`D_*_r = 1 + C_*_r/M_*`, `S_*_r` with the same sign-safe formulas and
+`I_final_r` with the same w. The whisker over each column is the
+descriptive 5-repeat `min–max` range of `I_final_r` (or `S_build_r`,
+`S_agent_r` in §02), not a confidence interval; because the aggregation
+is nonlinear, `mean(I_final_r)` can differ slightly from the headline.
+Rankings use unrounded mean-field values: `I_final` descending,
+tie-break `S_build` descending, then `S_agent` descending, then arm name;
+ranks 1..13 only for memory arms. `raw_history` and `no_memory` are not
+ranked, are excluded from the medians, and are shown in a muted reference
+block (their exact scores are also in tooltips/aria).
 
 With P/W/U the three means from the outcomes snapshot and the error
-penalty λ (a wrong field costs λ× an unknown field; λ = 1, 2, 5, 10 or
-20, default 10 as a coding-agent assumption, not a measurement), the
-effective fields are Q = 110 − U − λW. For the baseline `raw_history`
-(110 correct · 0 wrong · 0 unknown · Q 110 · build 0), the simulated
-empty-cache baseline price of one field is V(k) = C_R(k)/110 with
-C_R(k) = k · C_R0. The agent price multiplier k (default 1, presets
-0.5 / 1 / 2 / 5 / 10) scales the agent cost of every arm and the
-baseline: C_agent(k) = k · cost_agent_usd_mean, C_R(k) = k · C_R0,
-V(k) = C_R(k)/110, while C_build is fixed and is not scaled. It assumes
-unchanged token usage and accuracy and is not a re-run of the benchmark.
-Relative indicators do not depend on k: C_agent(k)/C_R(k) = agent0/C_R0
-and Δ correct = P − 110.
+penalty λ (a wrong field costs λ× an unknown field; main presets 2 / 5 /
+10 / 20, default 10 as a coding-agent assumption, not a measurement;
+custom input accepts λ ≥ 1; `t = 1 − 1/λ`, equivalently `λ = 1/(1−t)`,
+λ=10 → t=90%), the effective fields are Q = 110 − U − λW. For the
+baseline `raw_history` (110 correct · 0 wrong · 0 unknown · Q 110 · build
+0), the simulated empty-cache baseline price of one field is
+V(k) = C_R(k)/110 with C_R(k) = k · C_R0. The agent price multiplier k
+(default 1, presets 0.5 / 1 / 2 / 5 / 10) scales the agent cost of every
+arm and the baseline: C_agent(k) = k · cost_agent_usd_mean,
+C_R(k) = k · C_R0, V(k) = C_R(k)/110, while C_build is fixed and is not
+scaled. It assumes unchanged token usage and accuracy and is not a
+re-run of the benchmark. Relative indicators do not depend on k:
+C_agent(k)/C_R(k) = agent0/C_R0 and Δ correct = P − 110.
 
-Formulas:
+ROI formulas:
 `C_build = memory_usd_mean`; `C_agent(k) = k · agent_usd_mean`;
 `C_total(k) = C_build + C_agent(k)`;
 `C(N,k) = C_build/N + C_agent(k)`;
@@ -172,14 +189,13 @@ D(k) > 0);
 N* is the continuous break-even reuse count; the verdict rounds it up
 (ceil). `Q ≤ 0` destroys value at this λ; `D(k) ≤ 0` is never;
 C_build = 0 with D(k) > 0 is “pays back from the 1st use; C_build = $0”;
-0 < N* ≤ 1 is “pays back from
-the 1st use”; N* > N is “not yet at N”. N = 10 is the default reuse
-horizon: one use is one task / session run with the memory already built,
-without rebuilding; the memory is built once and reused N times at
-constant agent cost and accuracy (a reuse model, not a forecast).
-`no_memory` is the calibration arm (0 correct · 0 wrong · 110 unknown,
-Q = 0, ROI = −100%, not ranked); `raw_history` and `no_memory` are never
-ranked.
+0 < N* ≤ 1 is “pays back from the 1st use”; N* > N is “not yet at N”.
+N = 10 is the default reuse horizon: one use is one task / session run
+with the memory already built, without rebuilding; the memory is built
+once and reused N times at constant agent cost and accuracy (a reuse
+model, not a forecast). `no_memory` is the calibration arm (0 correct ·
+0 wrong · 110 unknown, Q = 0, ROI = −100%, not ranked); `raw_history`
+and `no_memory` are never ranked.
 
 Per-repeat build/agent/total values are the direct simulated values from
 the 5 published summaries (aligned by `repeat_ids`), not a normalised
@@ -208,9 +224,9 @@ sensitivity comparison, not a claim that simulated is universally
 The light theme uses per-arm lightness values chosen to stay at least
 3:1 against the light backgrounds; the dark theme keeps its palette.
 Tables use `table-layout: fixed` with `colgroup` and internal horizontal
-scroll on narrow screens (the 390px layout scrolls the wide tables inside
-their wrappers, not the page). The control panel is sticky only on wide
-screens.
+scroll on narrow screens (the 390px layout scrolls the wide tables and
+charts inside their wrappers, not the page). The control panel is
+sticky only on wide screens.
 
 ## Source of truth
 

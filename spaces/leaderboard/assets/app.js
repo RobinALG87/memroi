@@ -101,11 +101,14 @@ const state = {
   filter: "all",         // all | built-in | external (memory arms only)
   sortKey: "rank",
   sortDir: 1,
+  indexSortKey: "I_final",
+  indexSortDir: -1,
   expanded: new Set(),
 };
 state.horizon = storedHorizon();
 state.lambdaErr = storedLambda();
 state.agentPrice = storedAgentPrice();
+state.w = storedW();
 
 /* ---------- formatting ---------- */
 function esc(s) {
@@ -113,6 +116,27 @@ function esc(s) {
 }
 function fmt1(v) { return v == null ? "—" : Number(v).toFixed(1); }
 function fmt2(v) { return v == null ? "—" : Number(v).toFixed(2); }
+function fmtIdx(v, digits) {
+  if (v == null) return "—";
+  return Number(v).toFixed(digits == null ? 1 : digits).replace("-", "−");
+}
+function fmtIdx1(v) { return fmtIdx(v, 1); }
+function fmtIdx2(v) { return fmtIdx(v, 2); }
+function fmtIdx3(v) { return fmtIdx(v, 3); }
+function fmtMult(v) { return v == null ? "—" : Number(v).toFixed(2) + "×"; }
+function fmtPct1Signed(frac) {
+  if (frac == null) return "—";
+  const v = Number(frac) * 100;
+  const s = v.toFixed(1);
+  if (s === "-0.0") return "0.0%";
+  return s.replace("-", "−") + "%";
+}
+function fmtT(lam) {
+  if (!(Number(lam) > 0)) return "—";
+  const pct = (1 - 1 / Number(lam)) * 100;
+  const s = Math.abs(pct - Math.round(pct)) < 1e-9 ? String(Math.round(pct)) : pct.toFixed(1);
+  return s + "%";
+}
 function fmtPct(frac) { return frac == null ? "—" : (Number(frac) * 100).toFixed(2) + "%"; }
 function fmtPct1(frac) { return frac == null ? "—" : (Number(frac) * 100).toFixed(1) + "%"; }
 function fmtFields(v) {
@@ -260,25 +284,29 @@ function refreshDerived() {
   state.rowsLayer1 = decorateRows(MODEL.deriveArms(state.data, state.outcomes, state.simulated, LAYER1.N, LAYER1.lambda, LAYER1.k));
   state.rows = decorateRows(MODEL.deriveArms(state.data, state.outcomes, state.simulated, state.horizon, state.lambdaErr, k));
   state.booked = MODEL.bookedComparison(state.data, state.outcomes, state.simulated, { N: LAYER1.N, lambda: LAYER1.lambda, k: LAYER1.k });
-  state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated);
+  state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated, { lambda: state.lambdaErr, w: state.w });
   document.querySelectorAll(".js-roi-n").forEach((el) => { el.textContent = String(state.horizon); });
   document.querySelectorAll(".js-roi-lambda").forEach((el) => { el.textContent = fmtLambda(state.lambdaErr); });
   document.querySelectorAll(".js-agent-price").forEach((el) => { el.textContent = fmtK(k); });
+  document.querySelectorAll(".js-index-lambda").forEach((el) => { el.textContent = fmtLambda(state.lambdaErr); });
+  document.querySelectorAll(".js-index-w").forEach((el) => { el.textContent = Number(state.w).toFixed(2); });
+  document.querySelectorAll(".js-index-t").forEach((el) => { el.textContent = fmtT(state.lambdaErr); });
   const readout = document.getElementById("agent-price-readout");
-  if (readout && state.baseK) {
-    readout.textContent = "raw_history C_R(k) = " + fmtMoney(state.baseK.C_R) + "/run · k = " + fmtK(k) + "×";
+  if (readout) {
+    readout.textContent = "k = " + fmtK(k) + "× · scales C_agent and C_R/V; C_build fixed";
   }
+  updateLambdaReadout();
+  updateWReadout();
   const scenario = document.getElementById("controls-scenario");
   if (scenario) {
-    const read = state.baseK ? " · raw_history C_R(k) = " + fmtMoney(state.baseK.C_R) + "/run" : "";
-    scenario.textContent = "Current scenario: N = " + state.horizon + ", λ = " + fmtLambda(state.lambdaErr) +
-      ", k = " + fmtK(k) + "× (a wrong field costs λ× an unknown field)" + read +
-      " · simulated empty-cache prices (judge excluded) · §01 MemROI Index is fixed (simulated empty-cache, k=1×, equal weights 1/3) and §02 remains fixed at λ=10, N=10, k=1×.";
+    scenario.textContent = "Current: λ=" + fmtLambda(state.lambdaErr) + " (t=" + fmtT(state.lambdaErr) +
+      "), w=" + Number(state.w).toFixed(2) + ", N=" + state.horizon + ", k=" + fmtK(k) + "×" +
+      " · λ → §01–§04 · w → §01–§02 · N/k/filter → §03–§04 · simulated empty-cache prices, judge excluded.";
   }
   const summary03 = document.getElementById("controls-summary-03");
   if (summary03) {
     summary03.innerHTML = "Controls: N=" + esc(state.horizon) + ", λ=" + esc(fmtLambda(state.lambdaErr)) +
-      ", k=" + esc(fmtK(k)) + "× (<a href=\"#controls-panel\">edit in §03</a>)";
+      ", k=" + esc(fmtK(k)) + "× (<a href=\"#controls-panel\">edit in the controls panel above</a>)";
   }
   updateStickyMetrics();
 }
@@ -294,7 +322,7 @@ function updateStickyMetrics() {
 }
 function realignHashTarget() {
   const id = (location.hash || "").replace(/^#/, "");
-  if (id !== "why" && id !== "robustness") return;
+  if (["memroi-index", "verdict", "why", "robustness", "method", "data"].indexOf(id) === -1) return;
   const target = document.getElementById(id);
   if (!target) return;
   requestAnimationFrame(() => {
@@ -327,6 +355,25 @@ function storedLambda() {
 }
 function storedAgentPrice() {
   try { const k = clampAgentPrice(localStorage.getItem("memroi-agent-price")); return k == null ? 1 : k; } catch (e) { return 1; }
+}
+function clampW(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 1) return null;
+  return n;
+}
+function storedW() {
+  try { const w = clampW(localStorage.getItem("memroi-index-w")); return w == null ? 0.5 : w; } catch (e) { return 0.5; }
+}
+function updateLambdaReadout() {
+  const el = document.getElementById("lambda-readout");
+  if (el) el.textContent = "t = 1 − 1/λ = " + fmtT(state.lambdaErr);
+}
+function updateWReadout() {
+  const el = document.getElementById("index-w-readout");
+  if (el) el.textContent = "w = " + Number(state.w).toFixed(2);
 }
 function visibleMemoryRows() {
   return state.rows.filter((r) => r.role === "memory" && (state.filter === "all" || r.group === state.filter));
@@ -380,91 +427,230 @@ function renderHero(d) {
   document.getElementById("count-builtin").textContent = String(cB);
   document.getElementById("count-external").textContent = String(memoryArms.length - cB);
 }
-function clearVerdictWithError(message) {
-  const el = document.getElementById("verdict-summary");
-  if (el) el.textContent = message;
-}
 
-/* ---------- §01 MemROI Index (fixed, independent of controls) ---------- */
-function indexRangeText(r) {
-  return fmt2(r.iRange.min) + "–" + fmt2(r.iRange.max);
+/* ---------- §01 MemROI Index / main table / §02 planes ---------- */
+const INDEX_SORT_KEYS = {
+  rank: (r) => r.rank,
+  arm: (r) => r.arm,
+  I_final: (r) => r.I_final,
+  S_build: (r) => r.S_build,
+  S_agent: (r) => r.S_agent,
+  accuracy: (r) => r.accuracy,
+  errors: (r) => r.errors,
+  unknown: (r) => r.unknown,
+  Q: (r) => r.Q,
+  buildMult: (r) => r.buildMult,
+  agentMult: (r) => r.agentMult,
+  agentPct: (r) => r.agentRatioRaw,
+};
+function indexSortedRows(rows) {
+  const key = state.indexSortKey;
+  const get = INDEX_SORT_KEYS[key] || INDEX_SORT_KEYS.I_final;
+  const dir = state.indexSortDir;
+  return rows.slice().sort((a, b) => {
+    const va = get(a), vb = get(b);
+    let c = 0;
+    if (typeof va === "string" || typeof vb === "string") {
+      c = String(va == null ? "" : va).localeCompare(String(vb == null ? "" : vb));
+    } else {
+      const na = va == null ? -Infinity : Number(va);
+      const nb = vb == null ? -Infinity : Number(vb);
+      if (na !== nb) c = na - nb;
+    }
+    if (c === 0) return MODEL.compareIndexRows(a, b);
+    return c * dir;
+  });
 }
-function indexTip(r, reference) {
-  const ranges = state.index.ranges;
-  const repVals = r.iPerRepeat.map((v) => fmt2(v)).join(", ");
+function updateIndexSortHeaders() {
+  document.querySelectorAll("#index-table thead th[data-index-sort]").forEach((th) => {
+    const active = th.getAttribute("data-index-sort") === state.indexSortKey;
+    if (active) th.setAttribute("aria-sort", state.indexSortDir === 1 ? "ascending" : "descending");
+    else th.removeAttribute("aria-sort");
+    const arrow = th.querySelector(".sort-arrow");
+    if (arrow) arrow.textContent = active ? (state.indexSortDir === 1 ? "▲" : "▼") : "";
+  });
+}
+function niceIndexTop(v) {
+  if (!(v > 0)) return 10;
+  const mag = Math.pow(10, Math.floor(Math.log10(v)));
+  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  for (const m of steps) {
+    if (m * mag >= v - 1e-9) return m * mag;
+  }
+  return 10 * mag;
+}
+function signedAxisTicks(floor, top) {
+  const span = top - floor;
+  if (!(span > 0)) return [0];
+  const rawStep = span / 5;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const step = (norm >= 5 ? 10 : norm >= 2 ? 5 : norm >= 1 ? 2 : 1) * mag;
+  const ticks = [];
+  const start = Math.ceil((floor - 1e-9) / step) * step;
+  for (let v = start; v <= top + 1e-9; v += step) ticks.push(Math.round(v * 1e6) / 1e6);
+  if (!ticks.some((v) => Math.abs(v - floor) < 1e-9)) ticks.unshift(floor);
+  if (!ticks.some((v) => Math.abs(v - top) < 1e-9)) ticks.push(top);
+  if (!ticks.some((v) => Math.abs(v) < 1e-9) && floor < 0 && top > 0) ticks.push(0);
+  return ticks.sort((a, b) => a - b);
+}
+function buildSignedScale(items, extraValues) {
+  const vals = [];
+  for (const it of items) {
+    vals.push(it.value, it.range.min, it.range.max);
+  }
+  for (const v of extraValues || []) vals.push(v);
+  vals.push(0);
+  const minAll = Math.min.apply(null, vals);
+  const maxAll = Math.max.apply(null, vals);
+  const floor = minAll < 0 ? -10 : 0;
+  const top = niceIndexTop(maxAll);
+  const span = top - floor || 1;
+  const pct = (v) => ((Math.max(floor, Math.min(top, v)) - floor) / span) * 100;
+  return { floor: floor, top: top, pct: pct, zeroPct: pct(0), ticks: signedAxisTicks(floor, top) };
+}
+function fmtSignedTick(v) {
+  const n = Number(v);
+  return (Math.abs(n) < 1e-9 ? 0 : n).toString().replace("-", "−");
+}
+function indexTip(r, reference, mode) {
+  const planeKey = mode === "build" ? "S_build" : mode === "agent" ? "S_agent" : null;
+  const med = state.index ? state.index.medians : { build: r.M_build, agent: r.M_agent };
   const lines = [];
   lines.push((reference ? "Reference anchor, not ranked" : "Rank " + r.rank) +
-    " · MemROI Index I = " + fmt1(r.I));
-  lines.push("A (Accuracy) = 100 × P / " + r.F + " = 100 × " + fmt1(r.P) + " / " + r.F + " = " + fmt1(r.A) +
-    " (correct_mean P = " + fmt1(r.P) + "/" + r.F + ")");
-  lines.push("B (Build cost) = 100 × (max C_build − C_build) / (max C_build − min C_build) = 100 × (" +
-    fmtMoney(ranges.build.max) + " − " + fmtMoney(r.buildUsed) + ") / (" +
-    fmtMoney(ranges.build.max) + " − " + fmtMoney(ranges.build.min) + ") = " + fmt1(r.B));
-  lines.push("G (Agent cost) = 100 × (max C_agent − C_agent) / (max C_agent − min C_agent) = 100 × (" +
-    fmtMoney(ranges.agent.max) + " − " + fmtMoney(r.agent0) + ") / (" +
-    fmtMoney(ranges.agent.max) + " − " + fmtMoney(ranges.agent.min) + ") = " + fmt1(r.G));
-  lines.push("Equal weights 1/3: I = (A + B + G) / 3 = " + fmt1(r.I));
-  lines.push("5-repeat I range (min–max): " + indexRangeText(r) +
-    " (descriptive range, not a confidence interval; fixed min/max normalisation over all 15 arms; repeats: " + repVals + ")");
-  lines.push("C_build = " + fmtMoney(r.buildUsed) + (r.localBuild ? " · local build (no API charge)" : "") +
-    " · C_agent = " + fmtMoney(r.agent0));
-  lines.push("simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded");
-  lines.push("Ranges over all " + state.index.rows.length + " arms (anchors included): C_build min " +
-    fmtMoney(ranges.build.min) + " · max " + fmtMoney(ranges.build.max) +
-    " · C_agent min " + fmtMoney(ranges.agent.min) + " · max " + fmtMoney(ranges.agent.max));
-  if (reference) lines.push("Reference anchors only: not ranked; included in the min/max ranges.");
+    " · " + r.arm + " · I_final = " + fmtIdx3(r.I_final) +
+    " · S_build = " + fmtIdx3(r.S_build) + " · S_agent = " + fmtIdx3(r.S_agent));
+  lines.push("P (correct_mean) = " + fmt1(r.P) + " / " + r.F + " = accuracy " + fmtPct1Signed(r.accuracy) +
+    " · W (incorrect_mean) = " + fmt1(r.W) + " = errors " + fmtPct1Signed(r.errors) +
+    " · U (unknown_mean) = " + fmt1(r.U) + " = unknown " + fmtPct1Signed(r.unknown));
+  lines.push("Q = (F − U − λ·W)/F = (" + r.F + " − " + fmt1(r.U) + " − " + fmtLambda(r.lambda) + "×" + fmt1(r.W) + ")/" +
+    r.F + " = " + fmtIdx3(r.Q) + " (" + fmtPct1Signed(r.Q) + ")");
+  lines.push("C_build = " + fmtMoney(r.C_build) + " · C_agent = " + fmtMoney(r.C_agent) +
+    (r.localBuild ? " · local build (no API charge)" : ""));
+  lines.push("M_build = median(C_build over 13 memory arms) = " + fmtMoney(med.build) +
+    " · M_agent = median(C_agent over 13 memory arms) = " + fmtMoney(med.agent));
+  lines.push("buildMult = C_build/M_build = " + Number(r.buildMult).toFixed(3) +
+    " · agentMult = C_agent/M_agent = " + Number(r.agentMult).toFixed(3));
+  lines.push("D_build = 1 + C_build/M_build = " + Number(r.D_build).toFixed(3) +
+    " · D_agent = 1 + C_agent/M_agent = " + Number(r.D_agent).toFixed(3));
+  lines.push("S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build = " + fmtIdx3(r.S_build) +
+    " · S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent = " + fmtIdx3(r.S_agent));
+  lines.push("I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w; λ = " + fmtLambda(r.lambda) +
+    ", w = " + Number(r.w).toFixed(2) + ", t = 1 − 1/λ = " + fmtT(r.lambda) + " → I_final = " + fmtIdx3(r.I_final));
+  lines.push("Agent % of raw = C_agent / C_agent(raw_history) × 100% = " + fmtPct1Signed(r.agentRatioRaw));
+  if (!planeKey || planeKey === "S_build") {
+    lines.push("S_build_r (5 repeats): " + r.S_build_r.map((v) => fmtIdx3(v)).join(", ") +
+      " · min–max " + fmtIdx2(r.S_buildRange.min) + "…" + fmtIdx2(r.S_buildRange.max));
+  }
+  if (!planeKey || planeKey === "S_agent") {
+    lines.push("S_agent_r (5 repeats): " + r.S_agent_r.map((v) => fmtIdx3(v)).join(", ") +
+      " · min–max " + fmtIdx2(r.S_agentRange.min) + "…" + fmtIdx2(r.S_agentRange.max));
+  }
+  if (!planeKey) {
+    lines.push("I_final_r (5 repeats): " + r.I_final_r.map((v) => fmtIdx3(v)).join(", ") +
+      " · min–max " + fmtIdx2(r.I_finalRange.min) + "…" + fmtIdx2(r.I_finalRange.max) +
+      " (descriptive range, not a confidence interval)");
+  }
+  lines.push("Q_r: " + r.Q_r.map((v) => fmtIdx3(v)).join(", "));
+  lines.push("5 repeats; headline S_build/S_agent/I_final from mean fields; per-repeat values use the same fixed medians M_build/M_agent from mean fields" +
+    (planeKey ? " (whiskers on this plane = 5-repeat min–max of " + planeKey + "_r)." : " (mean(I_final_r) can differ slightly from headline)."));
+  lines.push("cold-start prefix-cache simulation: simulated empty-cache prices, deterministic, judge excluded; k=1; means over 5 repeats; whiskers = 5-repeat min–max, not a confidence interval.");
+  if (!planeKey && (r.I_final < -10 || r.I_finalRange.min < -10)) {
+    lines.push("Visual cap: values below the −10 floor are drawn at the floor with a break marker" +
+      (r.I_final < -10 ? "; exact I_final = " + fmtIdx3(r.I_final) : "") +
+      (r.I_finalRange.min < -10 ? "; whisker below the floor is truncated on the plot, exact range " +
+        fmtIdx2(r.I_finalRange.min) + "…" + fmtIdx2(r.I_finalRange.max) : "") +
+      " (exact values in this tooltip and aria label).");
+  }
+  if (reference) lines.push("Reference anchors only: not ranked; excluded from the median set.");
   return lines.join("\n");
 }
-function indexAria(r, reference) {
-  const ranges = state.index.ranges;
+function indexAria(r, reference, mode) {
+  const planeKey = mode === "build" ? "S_build" : mode === "agent" ? "S_agent" : null;
   const prefix = reference ? "Reference anchor, not ranked. " : "Rank " + r.rank + ". ";
-  return prefix + r.arm + ": MemROI Index I " + fmt1(r.I) + " of 100 = Accuracy A " + fmt1(r.A) +
-    " + Build cost B " + fmt1(r.B) + " + Agent cost G " + fmt1(r.G) +
-    " with equal weights 1/3, I = (A + B + G) / 3 = " + fmt1(r.I) + ". 5-repeat I range " +
-    fmt2(r.iRange.min) + " to " + fmt2(r.iRange.max) +
-    " (descriptive min–max range over 5 repeats, not a confidence interval; fixed min/max normalisation over all 15 arms). P " +
-    fmt1(r.P) + " of " + r.F + " correct fields; C_build " + fmtMoney(r.buildUsed) +
-    "; C_agent " + fmtMoney(r.agent0) + "." +
-    " Ranges over all " + state.index.rows.length + " arms (anchors included): C_build " +
-    fmtMoney(ranges.build.min) + "–" + fmtMoney(ranges.build.max) + ", C_agent " +
-    fmtMoney(ranges.agent.min) + "–" + fmtMoney(ranges.agent.max) + "." +
-    (r.localBuild ? " Local build (no API charge)." : "") +
-    " Column height = I on a 0–100 scale; whisker = 5-repeat min–max of I_r. Simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded." +
-    (reference ? " Reference anchors only: not ranked; included in the min/max ranges." : "");
+  return prefix + r.arm + ": MemROI Index I_final " + fmtIdx3(r.I_final) +
+    "; Build Efficiency S_build " + fmtIdx3(r.S_build) + "; Agent Efficiency S_agent " + fmtIdx3(r.S_agent) +
+    ". Q = (F − U − λ·W)/F = " + fmtIdx3(r.Q) + " (" + fmtPct1Signed(r.Q) + "); P " + fmt1(r.P) + " of " + r.F +
+    " correct fields, W " + fmt1(r.W) + ", U " + fmt1(r.U) + "; accuracy " + fmtPct1Signed(r.accuracy) +
+    ", errors " + fmtPct1Signed(r.errors) + ", unknown " + fmtPct1Signed(r.unknown) +
+    ". C_build " + fmtMoney(r.C_build) + "; C_agent " + fmtMoney(r.C_agent) +
+    "; M_build " + fmtMoney(r.M_build) + "; M_agent " + fmtMoney(r.M_agent) +
+    "; D_build " + Number(r.D_build).toFixed(3) + "; D_agent " + Number(r.D_agent).toFixed(3) +
+    "; buildMult " + Number(r.buildMult).toFixed(3) + "; agentMult " + Number(r.agentMult).toFixed(3) +
+    ". Formulas: Q = (F − U − λ·W)/F; D = 1 + C/median; S = Q ≥ 0 ? 100·Q/D : 100·Q·D; I_final = sign(Q)·|S_build|^(1−w)·|S_agent|^w (0 at Q = 0)" +
+    " with λ " + fmtLambda(r.lambda) + ", w " + Number(r.w).toFixed(2) + ", t = 1 − 1/λ " + fmtT(r.lambda) +
+    ". 5-repeat ranges: " +
+    (planeKey === "S_build"
+      ? "S_build " + fmtIdx2(r.S_buildRange.min) + " to " + fmtIdx2(r.S_buildRange.max)
+      : planeKey === "S_agent"
+        ? "S_agent " + fmtIdx2(r.S_agentRange.min) + " to " + fmtIdx2(r.S_agentRange.max)
+        : "S_build " + fmtIdx2(r.S_buildRange.min) + " to " + fmtIdx2(r.S_buildRange.max) +
+          "; S_agent " + fmtIdx2(r.S_agentRange.min) + " to " + fmtIdx2(r.S_agentRange.max) +
+          "; I_final " + fmtIdx2(r.I_finalRange.min) + " to " + fmtIdx2(r.I_finalRange.max)) +
+    " (descriptive min–max over 5 repeats, not a confidence interval; fixed medians from mean fields)" +
+    ". Agent % of raw " + fmtPct1Signed(r.agentRatioRaw) +
+    ". cold-start prefix-cache simulation, simulated empty-cache prices, judge excluded, k=1, mean of 5 repeats" +
+    (r.localBuild ? "; local build (no API charge)" : "") +
+    ((!planeKey && (r.I_final < -10 || r.I_finalRange.min < -10)) ? "; visual cap at −10: exact I_final " + fmtIdx3(r.I_final) +
+      ", exact I_final range " + fmtIdx2(r.I_finalRange.min) + " to " + fmtIdx2(r.I_finalRange.max) +
+      (r.I_finalRange.min < -10 ? " (whisker truncated on plot)" : "") : "") +
+    (reference ? ". Reference anchors only: not ranked; excluded from the median set." : ".");
 }
-function indexRawHtml(r) {
-  return '<span class="index-raw">P ' + esc(fmt1(r.P)) + "/" + esc(String(r.F)) +
-    " · C_build " + esc(fmtMoney(r.buildUsed)) + " · C_agent " + esc(fmtMoney(r.agent0)) +
-    (r.localBuild ? " · local build (no API charge)" : "") + "</span>";
-}
-function indexMetricsHtml(r) {
-  return [["A", r.A], ["B", r.B], ["G", r.G], ["I", r.I]].map((pair) =>
-    '<span class="index-metric"><span class="index-key">' + pair[0] +
-    '</span><span class="index-val">' + esc(fmt1(pair[1])) + "</span></span>"
-  ).join("");
-}
-function indexAxisHtml() {
-  return '<div class="index-axis" aria-hidden="true">' + [0, 25, 50, 75, 100].map((v) =>
-    '<span class="index-gridline" style="bottom:' + v + '%"></span>' +
-    '<span class="index-y-label" style="bottom:' + v + '%">' + v + "</span>"
-  ).join("") + "</div>";
-}
-function indexColHtml(r) {
+function indexColHtml(r, scale) {
   const m = meta(r.arm);
-  const style = armStyle(r) + ";--v:" + r.I.toFixed(4) + ";--lo:" + r.iRange.min.toFixed(4) + ";--hi:" + r.iRange.max.toFixed(4);
-  return '<div class="index-col" role="listitem" tabindex="0" style="' + style + '" data-arm="' + esc(r.arm) +
-    '" data-tip="' + esc(indexTip(r, false)) + '" aria-label="' + esc(indexAria(r, false)) + '">' +
+  const value = r.I_final, range = r.I_finalRange;
+  const y0 = scale.zeroPct, yv = scale.pct(value);
+  const barBottom = Math.min(y0, yv), barHeight = Math.abs(yv - y0);
+  const capped = value < scale.floor;
+  const wlo = scale.pct(range.min), whi = scale.pct(range.max);
+  const wBottom = Math.min(wlo, whi), wHeight = Math.abs(whi - wlo);
+  const truncated = range.min < scale.floor;
+  return '<div class="index-col" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
+    '" data-value="' + value.toFixed(4) + '" data-tip="' + esc(indexTip(r, false)) +
+    '" aria-label="' + esc(indexAria(r, false)) + '">' +
     '<div class="index-col-plot">' +
-    '<span class="index-bar" aria-hidden="true"></span>' +
-    '<span class="index-whisker" aria-hidden="true"></span>' +
-    '<span class="index-whisker-inner" aria-hidden="true"></span>' +
+    '<span class="index-bar' + (capped ? " is-capped" : "") + '" aria-hidden="true" style="bottom:' +
+    barBottom.toFixed(3) + '%;height:' + barHeight.toFixed(3) + '%"></span>' +
+    (capped ? '<span class="index-cap-break" aria-hidden="true"></span>' : "") +
+    '<span class="index-whisker' + (truncated ? " is-truncated" : "") + '" aria-hidden="true" style="bottom:' +
+    wBottom.toFixed(3) + '%;height:' + wHeight.toFixed(3) + '%"></span>' +
     "</div>" +
     '<div class="index-col-label">' +
     '<span class="index-rank mono">' + esc(String(r.rank)) + "</span>" +
     markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + "</span>" +
     '<span class="arm-badge">' + esc(m.group) + "</span>" +
+    '<span class="index-col-val' + (capped ? " is-capped" : "") + '">' + esc(fmtIdx1(value)) + "</span>" +
     "</div></div>";
+}
+function indexChartHtml(idx) {
+  const ranked = idx.ranked;
+  const raw = idx.rows.find((r) => r.arm === "raw_history");
+  const noMem = idx.rows.find((r) => r.arm === "no_memory");
+  const items = ranked.map((r) => ({ value: r.I_final, range: r.I_finalRange }));
+  const extra = [0];
+  if (raw) extra.push(raw.I_final, raw.I_finalRange.min, raw.I_finalRange.max);
+  if (noMem) extra.push(noMem.I_final);
+  const scale = buildSignedScale(items, extra);
+  let refs = "";
+  if (raw) {
+    refs += '<div class="index-ref-line index-ref-raw" style="bottom:' + scale.pct(raw.I_final).toFixed(3) + '%">' +
+      "<span>raw_history " + esc(fmtIdx2(raw.I_final)) + "</span></div>";
+  }
+  refs += '<div class="index-zero-line" style="bottom:' + scale.zeroPct.toFixed(3) + '%">' +
+    "<span>no_memory " + esc(fmtIdx1(noMem ? noMem.I_final : 0)) + "</span></div>";
+  let overlay = '<div class="index-overlay" aria-hidden="true">';
+  for (const tick of scale.ticks) {
+    const bottom = scale.pct(tick).toFixed(3);
+    overlay += '<div class="index-gridline" style="bottom:' + bottom + '%"></div>' +
+      '<span class="index-y-label" style="bottom:' + bottom + '%">' + esc(fmtSignedTick(tick)) + "</span>";
+  }
+  overlay += refs + "</div>";
+  return '<div class="index-chart-area">' + overlay +
+    '<div class="index-cols">' + ranked.map((r) => indexColHtml(r, scale)).join("") + "</div></div>";
+}
+function indexSubRange(range) {
+  return fmtIdx2(range.min) + "–" + fmtIdx2(range.max);
 }
 function indexRowHtml(r) {
   const m = meta(r.arm);
@@ -473,101 +659,252 @@ function indexRowHtml(r) {
     '<td class="index-rank-cell mono">' + esc(String(r.rank)) + "</td>" +
     '<td><div class="index-name">' + markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span>" +
-    indexRawHtml(r) + "</div></td>" +
-    '<td class="index-num">' + esc(fmt1(r.A)) + "</td>" +
-    '<td class="index-num">' + esc(fmt1(r.B)) + "</td>" +
-    '<td class="index-num">' + esc(fmt1(r.G)) + "</td>" +
-    '<td class="index-num index-i">' + esc(fmt1(r.I)) + "</td>" +
-    '<td class="index-range-cell"><span class="index-range-inline">' + esc(indexRangeText(r)) + "</span></td></tr>";
+    (r.localBuild ? '<span class="index-local">local build (no API charge)</span>' : "") + "</div></td>" +
+    '<td class="index-num index-i">' + esc(fmtIdx1(r.I_final)) +
+    '<span class="index-subrange">5-rep ' + esc(indexSubRange(r.I_finalRange)) + "</span></td>" +
+    '<td class="index-num">' + esc(fmtIdx1(r.S_build)) + "</td>" +
+    '<td class="index-num">' + esc(fmtIdx1(r.S_agent)) + "</td>" +
+    '<td class="index-num">' + esc(fmtPct1Signed(r.accuracy)) + "</td>" +
+    '<td class="index-num">' + esc(fmtPct1Signed(r.errors)) + "</td>" +
+    '<td class="index-num">' + esc(fmtPct1Signed(r.unknown)) + "</td>" +
+    '<td class="index-num">' + esc(fmtPct1Signed(r.Q)) + "</td>" +
+    '<td class="index-num">' + esc(fmtMult(r.buildMult)) + "</td>" +
+    '<td class="index-num">' + esc(fmtMult(r.agentMult)) + "</td>" +
+    '<td class="index-num">' + esc(fmtPct1Signed(r.agentRatioRaw)) + "</td></tr>";
+}
+function renderIndexTable() {
+  const tableBody = document.getElementById("index-table-body");
+  if (!tableBody) return;
+  const idx = state.index;
+  if (!idx) { tableBody.innerHTML = ""; return; }
+  const rows = indexSortedRows(idx.ranked);
+  tableBody.innerHTML = rows.map(indexRowHtml).join("");
+  updateIndexSortHeaders();
 }
 function indexRefRowHtml(r) {
   const roleLabel = r.role === "baseline" ? "baseline" : "calibration";
+  const metrics = [
+    ["I_final", fmtIdx1(r.I_final)],
+    ["S_build", fmtIdx1(r.S_build)],
+    ["S_agent", fmtIdx1(r.S_agent)],
+    ["Q %", fmtPct1Signed(r.Q)],
+    ["D_build", Number(r.D_build).toFixed(2)],
+    ["D_agent", Number(r.D_agent).toFixed(2)],
+  ].map((pair) => '<span class="index-metric"><span class="index-key">' + esc(pair[0]) +
+    '</span><span class="index-val">' + esc(pair[1]) + "</span></span>").join("");
   return '<div class="index-ref-row" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
     '" data-tip="' + esc(indexTip(r, true)) + '" aria-label="' + esc(indexAria(r, true)) + '">' +
     '<div class="index-name">' + markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(roleLabel) +
-    " · reference anchor, not ranked</span>" + indexRawHtml(r) + "</div>" +
-    '<div class="index-ref-metrics"><div class="index-values" aria-hidden="true">' + indexMetricsHtml(r) + "</div>" +
-    '<span class="index-range-inline" aria-hidden="true">5-repeat min–max ' + esc(indexRangeText(r)) + "</span></div></div>";
+    " · reference anchor, not ranked</span></div>" +
+    '<div class="index-ref-metrics"><div class="index-values" aria-hidden="true">' + metrics + "</div>" +
+    '<span class="index-range-inline" aria-hidden="true">5-repeat I_final min–max ' + esc(indexSubRange(r.I_finalRange)) + "</span></div></div>";
+}
+function renderIndexReferences() {
+  const refs = document.getElementById("index-references");
+  if (!refs) return;
+  const idx = state.index;
+  if (!idx) { refs.innerHTML = ""; return; }
+  refs.innerHTML = '<p class="index-ref-head">Reference anchors — not ranked (excluded from medians)</p>' +
+    '<div class="index-ref-list" role="list" aria-label="Reference anchors, not ranked">' +
+    idx.anchors.map(indexRefRowHtml).join("") + "</div>";
+}
+function renderIndexRaw() {
+  const rawBody = document.getElementById("index-raw-body");
+  if (!rawBody) return;
+  const idx = state.index;
+  if (!idx) { rawBody.innerHTML = ""; return; }
+  const allRows = idx.ranked.concat(idx.anchors);
+  const head = ["Arm", "Role / Rank", "P", "W", "U", "Q", "C_build", "C_agent", "buildMult", "agentMult",
+    "S_build", "S_agent", "I_final", "C_build per repeat (5)", "C_agent per repeat (5)", "I_final_r (5)"];
+  const body = allRows.map((r) => {
+    const rankLabel = r.rank == null ? r.role : r.rank;
+    return "<tr><td>" + esc(r.arm) + "</td><td>" + esc(String(rankLabel)) + "</td>" +
+      "<td>" + esc(fmt1(r.P)) + "</td><td>" + esc(fmt1(r.W)) + "</td><td>" + esc(fmt1(r.U)) + "</td>" +
+      "<td>" + esc(fmtIdx3(r.Q)) + "</td>" +
+      "<td>" + esc(fmtMoney(r.C_build)) + (r.localBuild ? " (local build, no API charge)" : "") + "</td>" +
+      "<td>" + esc(fmtMoney(r.C_agent)) + "</td>" +
+      "<td>" + esc(Number(r.buildMult).toFixed(3)) + "</td><td>" + esc(Number(r.agentMult).toFixed(3)) + "</td>" +
+      "<td>" + esc(fmtIdx3(r.S_build)) + "</td><td>" + esc(fmtIdx3(r.S_agent)) + "</td>" +
+      "<td>" + esc(fmtIdx3(r.I_final)) + "</td>" +
+      "<td>" + esc((r.C_build_r || []).map((v) => fmtMoney(v)).join(", ")) + "</td>" +
+      "<td>" + esc((r.C_agent_r || []).map((v) => fmtMoney(v)).join(", ")) + "</td>" +
+      "<td>" + esc(r.I_final_r.map((v) => fmtIdx3(v)).join(", ")) + "</td></tr>";
+  }).join("");
+  const med = idx.medians;
+  rawBody.innerHTML = '<table class="index-raw-table"><thead><tr>' +
+    head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" + body + "</tbody></table>" +
+    '<p class="index-raw-note">M_build = median(C_build over 13 memory arms, mean fields) = ' + esc(fmtMoney(med.build)) +
+    " · M_agent = median(C_agent over 13 memory arms, mean fields) = " + esc(fmtMoney(med.agent)) +
+    " · λ = " + esc(fmtLambda(idx.lambda)) + ", w = " + esc(Number(idx.w).toFixed(2)) +
+    ", t = 1 − 1/λ = " + esc(fmtT(idx.lambda)) + " · F = " + esc(String(idx.fieldsTotal)) +
+    " fields · 5 repeats · cold-start prefix-cache simulation, simulated empty-cache prices, deterministic, judge excluded, k = 1×." +
+    " S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build; S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent; I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w." +
+    " Headline values use mean fields; per-repeat values use fixed medians from mean fields. Raw data (simulated costs, 5 repeats).</p>";
 }
 function renderIndex() {
+  clearHotArm();
   const chart = document.getElementById("index-chart");
   const refs = document.getElementById("index-references");
   const rangesEl = document.getElementById("index-ranges");
   const tableBody = document.getElementById("index-table-body");
-  if (!chart && !refs && !rangesEl && !tableBody) return;
+  const rawBody = document.getElementById("index-raw-body");
+  const caption = document.getElementById("index-caption");
   const idx = state.index;
   if (!idx) {
     if (chart) chart.innerHTML = "";
     if (refs) refs.innerHTML = "";
     if (rangesEl) rangesEl.textContent = "";
     if (tableBody) tableBody.innerHTML = "";
+    if (rawBody) rawBody.innerHTML = "";
+    if (caption) caption.textContent = "";
     return;
   }
-  if (chart) {
-    chart.innerHTML = '<div class="index-plot">' + indexAxisHtml() +
-      '<div class="index-cols">' + idx.ranked.map(indexColHtml).join("") + "</div></div>";
-  }
-  if (tableBody) tableBody.innerHTML = idx.ranked.map(indexRowHtml).join("");
-  if (refs) {
-    refs.innerHTML = '<p class="index-ref-head">Reference anchors — not ranked (included in min/max ranges)</p>' +
-      '<div class="index-ref-list" role="list" aria-label="Reference anchors, not ranked">' +
-      idx.reference.map(indexRefRowHtml).join("") + "</div>";
-  }
+  if (chart) chart.innerHTML = indexChartHtml(idx);
+  renderIndexTable();
+  renderIndexReferences();
+  renderIndexRaw();
   if (rangesEl) {
-    rangesEl.textContent = "Ranges over all " + idx.rows.length + " arms (anchors included): C_build min " +
-      fmtMoney(idx.ranges.build.min) + " · max " + fmtMoney(idx.ranges.build.max) +
-      " · C_agent min " + fmtMoney(idx.ranges.agent.min) + " · max " + fmtMoney(idx.ranges.agent.max) +
-      " · weights A 1/3, B 1/3, G 1/3 · F = " + idx.ranges.F + " fields · repeats 5";
+    const raw = idx.rows.find((r) => r.arm === "raw_history");
+    const noMem = idx.rows.find((r) => r.arm === "no_memory");
+    rangesEl.textContent = "λ = " + fmtLambda(idx.lambda) + " · w = " + Number(idx.w).toFixed(2) +
+      " · t = 1 − 1/λ = " + fmtT(idx.lambda) +
+      " · medians M_build and M_agent over the 13 memory arms only (anchors excluded) · F = " + idx.fieldsTotal +
+      " fields · 5 repeats · raw_history I_final = " + fmtIdx2(raw ? raw.I_final : null) +
+      " · no_memory = " + fmtIdx1(noMem ? noMem.I_final : 0) +
+      " · simulated empty-cache prices, cold-start prefix-cache simulation, judge excluded, k = 1×" +
+      " · sortable table: default I_final descending (tie-break I_final desc → S_build desc → S_agent desc → arm).";
   }
 }
-
-/* ---------- §02 Verdict (fixed Layer 1) ---------- */
-function listNames(rows) { return rows.map((r) => r.arm).join(", "); }
-function renderVerdict() {
-  const rows = state.rowsLayer1;
-  if (!rows.length) return;
-  const memory = rows.filter((r) => r.role === "memory").slice().sort((a, b) => a.rank - b.rank);
-  const profitable = memory.filter((r) => r.roi > 0);
-  const destructive = memory.filter((r) => r.destructive);
-  const notYet = memory.filter((r) => !r.destructive && r.roi <= 0 && r.nstarKind === "value" && r.nstarValue > LAYER1.N);
-  const notYetText = notYet.map((r) => r.arm + " at reuse " + ceilOf(r.nstarValue)).join(", ");
-  let summary = profitable.length + " of " + memory.length + " memory arms are already profitable versus raw_history at λ=10, N=10.";
-  if (notYet.length) {
-    summary += " " + notYet.length + " more (" + listNames(notYet) + ") turn positive at more reuses (" + notYetText + ").";
-  }
-  summary += " " + destructive.length + " (" + listNames(destructive) + ") destroy value at λ=10 (Q ≤ 0).";
-  document.getElementById("verdict-summary").textContent = summary;
-
-  const html = [];
-  for (const r of memory) html.push(verdictRowHtml(r, false));
-  html.push(sepRow(9, "Reference — not ranked"));
-  for (const r of rows.filter((x) => x.role !== "memory")) html.push(verdictRowHtml(r, true));
-  document.getElementById("verdict-body").innerHTML = html.join("");
+function planeTip(r, plane) {
+  const label = plane === "build" ? "Build Efficiency — S_build" : "Agent Efficiency — S_agent";
+  const val = plane === "build" ? r.S_build : r.S_agent;
+  const range = plane === "build" ? r.S_buildRange : r.S_agentRange;
+  const capNote = (val < -10 || range.min < -10)
+    ? "\nPlane visual cap at −10: exact " + label.split(" — ")[1] + " = " + fmtIdx3(val) +
+      ", exact 5-repeat range " + fmtIdx2(range.min) + "…" + fmtIdx2(range.max) +
+      (range.min < -10 ? " (whisker truncated on plot)" : "")
+    : "";
+  return label + " = " + fmtIdx3(val) + " (rank " + r.rank + ")" + capNote + "\n" + indexTip(r, false, plane);
 }
-function verdictRowHtml(r, reference) {
-  const verdict = MODEL.verdictText(r, LAYER1.N, LAYER1.lambda);
-  const c10 = r.buildUsed / LAYER1.N + r.agent;
-  const firstRun = r.buildUsed + r.agent;
-  const costTip = "C(10) = C_build/10 + C_agent(k) = " + fmtMoney(r.buildUsed) + "/10 + " + fmtMoney(r.agent) +
-    " = " + fmtMoneyExact(c10, 5) + "\nfirst run = C_build + C_agent(k) = " + fmtMoney(firstRun) +
-    "\nC_build not scaled by k; simulated empty-cache prices, judge excluded." +
-    (r.localBuild ? "\nlocal build (no API charge)" : "");
-  const roiTipText = "ROI@10, λ=10, k=1× (fixed Layer 1): " + fmtROI(r) +
-    "\nQ = " + fmtQ(r.Q) + " · value = Q·V = " + fmtMoney(r.Q * r.V) +
-    "\nC(10) = " + fmtMoneyExact(c10, 5) + " · N* = " + fmtNStarContinuous(r) + " · " + verdict;
-  return '<tr class="arm-row' + (reference ? " ref-row" : "") + '" style="' + armStyle(r) + '">' +
-    '<td class="mono rank-num">' + (reference ? "—" : esc(String(r.rank))) + "</td>" +
-    '<td><div class="arm-cell">' + markerHtml(r) +
-    '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(r.group) + " · " + esc(r.kindLabel) + "</span>" +
-    "</div></td>" +
-    '<td class="verdict-cell' + (r.destructive ? " destructive" : "") + '">' + esc(verdict) + "</td>" +
-    '<td title="' + esc(roiTipText) + '"><span class="num-main' + (r.destructive ? " destructive" : "") + '">' + esc(fmtROI(r)) + "</span></td>" +
-    '<td><span class="num-main">' + esc(fmtDeltaMoney(r.deltaAtN)) + "</span></td>" +
-    '<td><span class="num-main">' + esc(fmt1(r.P)) + "</span></td>" +
-    '<td><span class="num-main">' + esc(fmt1(r.W)) + "</span></td>" +
-    '<td><span class="num-main">' + esc(fmt1(r.U)) + "</span></td>" +
-    '<td title="' + esc(costTip) + '"><span class="num-main">' + esc(fmtMoneyExact(c10, 4)) + '</span><span class="sub">first run ' + esc(fmtMoney(firstRun)) + "</span></td></tr>";
+function planeAria(r, plane) {
+  const label = plane === "build" ? "Build Efficiency S_build" : "Agent Efficiency S_agent";
+  const val = plane === "build" ? r.S_build : r.S_agent;
+  const range = plane === "build" ? r.S_buildRange : r.S_agentRange;
+  const capNote = (val < -10 || range.min < -10)
+    ? " Plane visual cap at −10: exact range " + fmtIdx2(range.min) + " to " + fmtIdx2(range.max) +
+      (range.min < -10 ? " (whisker truncated on plot)" : "") + "."
+    : "";
+  return label + " chart, " + fmtIdx3(val) + "." + capNote + " " + indexAria(r, false, plane);
+}
+function planeColHtml(r, plane, scale) {
+  const value = plane === "build" ? r.S_build : r.S_agent;
+  const range = plane === "build" ? r.S_buildRange : r.S_agentRange;
+  const y0 = scale.zeroPct, yv = scale.pct(value);
+  const barBottom = Math.min(y0, yv), barHeight = Math.abs(yv - y0);
+  const capped = value < scale.floor;
+  const wlo = scale.pct(range.min), whi = scale.pct(range.max);
+  const wBottom = Math.min(wlo, whi), wHeight = Math.abs(whi - wlo);
+  const truncated = range.min < scale.floor;
+  return '<div class="plane-col" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
+    '" data-value="' + value.toFixed(4) + '" data-tip="' + esc(planeTip(r, plane)) +
+    '" aria-label="' + esc(planeAria(r, plane)) + '">' +
+    '<div class="plane-col-plot">' +
+    '<span class="plane-bar' + (capped ? " is-capped" : "") + '" aria-hidden="true" style="bottom:' +
+    barBottom.toFixed(3) + '%;height:' + barHeight.toFixed(3) + '%"></span>' +
+    (capped ? '<span class="plane-cap-break" aria-hidden="true"></span>' : "") +
+    '<span class="plane-whisker' + (truncated ? " is-truncated" : "") + '" aria-hidden="true" style="bottom:' +
+    wBottom.toFixed(3) + '%;height:' + wHeight.toFixed(3) + '%"></span>' +
+    "</div>" +
+    '<div class="plane-col-label">' +
+    '<span class="index-rank mono">' + esc(String(r.rank)) + "</span>" +
+    markerHtml(r) +
+    '<span class="arm-id">' + esc(r.arm) + "</span>" +
+    '<span class="plane-col-val' + (capped ? " is-capped" : "") + '">' + esc(fmtIdx1(value)) + "</span>" +
+    "</div></div>";
+}
+function planeChartHtml(idx, plane) {
+  const ranked = idx.ranked;
+  const key = plane === "build" ? "S_build" : "S_agent";
+  const rkey = plane === "build" ? "S_buildRange" : "S_agentRange";
+  const items = ranked.map((r) => ({ value: r[key], range: r[rkey] }));
+  const scale = buildSignedScale(items, [0]);
+  let overlay = '<div class="plane-overlay" aria-hidden="true">';
+  for (const tick of scale.ticks) {
+    const bottom = scale.pct(tick).toFixed(3);
+    overlay += '<div class="plane-gridline" style="bottom:' + bottom + '%"></div>' +
+      '<span class="plane-y-label" style="bottom:' + bottom + '%">' + esc(fmtSignedTick(tick)) + "</span>";
+  }
+  overlay += '<div class="plane-zero-line" style="bottom:' + scale.zeroPct.toFixed(3) + '%"><span>0</span></div></div>';
+  return '<div class="plane-chart-area">' + overlay +
+    '<div class="plane-cols">' + ranked.map((r) => planeColHtml(r, plane, scale)).join("") + "</div></div>";
+}
+function renderPlanes() {
+  clearHotArm();
+  const buildEl = document.getElementById("plane-build-chart");
+  const agentEl = document.getElementById("plane-agent-chart");
+  const summary = document.getElementById("plane-summary");
+  const idx = state.index;
+  if (!idx) {
+    if (buildEl) buildEl.innerHTML = "";
+    if (agentEl) agentEl.innerHTML = "";
+    if (summary) summary.textContent = "";
+    return;
+  }
+  if (buildEl) buildEl.innerHTML = planeChartHtml(idx, "build");
+  if (agentEl) agentEl.innerHTML = planeChartHtml(idx, "agent");
+  if (summary) {
+    const raw = idx.rows.find((r) => r.arm === "raw_history");
+    summary.textContent = "Two independent planes for the same 13 ranked memory arms in §01 rank order at λ = " +
+      fmtLambda(idx.lambda) + ", w = " + Number(idx.w).toFixed(2) + ", t = 1 − 1/λ = " + fmtT(idx.lambda) +
+      " · S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build; S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent; D_build = 1 + C_build/M_build, D_agent = 1 + C_agent/M_agent (medians over the 13 memory arms)" +
+      " · I_final combines them geometrically with w (w = agent share); raw_history reference I_final = " +
+      fmtIdx2(raw ? raw.I_final : null) + " at the current w" +
+      " · whiskers = 5-repeat min–max (descriptive, not a confidence interval); negative values below −10 are capped with a break marker and exact values in the tooltip/aria label" +
+      " · hover/focus highlights the same arm in both planes and in §01 · simulated empty-cache prices, cold-start prefix-cache simulation, judge excluded, k = 1×.";
+  }
+}
+/* ---------- synchronous hover/focus highlight ---------- */
+function setHotArm(arm) {
+  document.querySelectorAll("#memroi-index [data-arm], #verdict [data-arm]").forEach((el) => {
+    if (arm && el.getAttribute("data-arm") === arm) el.classList.add("is-hot");
+    else el.classList.remove("is-hot");
+  });
+}
+function clearHotArm() { setHotArm(null); }
+function armFromEventTarget(target) {
+  if (!target || !target.closest) return null;
+  const root = target.closest("#memroi-index, #verdict");
+  if (!root) return null;
+  const el = target.closest("[data-arm]");
+  if (!el || !root.contains(el)) return null;
+  const arm = el.getAttribute("data-arm");
+  return arm || null;
+}
+function wireSyncHighlight() {
+  for (const root of [document.getElementById("memroi-index"), document.getElementById("verdict")]) {
+    if (!root) continue;
+    root.addEventListener("mouseover", (e) => {
+      const arm = armFromEventTarget(e.target);
+      if (arm) setHotArm(arm);
+    });
+    root.addEventListener("mouseout", (e) => {
+      const arm = armFromEventTarget(e.target);
+      if (!arm) return;
+      const rel = armFromEventTarget(e.relatedTarget);
+      if (rel !== arm) setHotArm(rel || null);
+    });
+    root.addEventListener("focusin", (e) => {
+      const arm = armFromEventTarget(e.target);
+      if (arm) setHotArm(arm);
+    });
+    root.addEventListener("focusout", (e) => {
+      const arm = armFromEventTarget(e.target);
+      if (!arm) return;
+      const rel = armFromEventTarget(e.relatedTarget);
+      if (rel !== arm) setHotArm(rel || null);
+    });
+  }
 }
 
 /* ---------- reference strips ---------- */
@@ -1252,7 +1589,7 @@ function renderMethodExample() {
 function renderDynamic() {
   if (!state.data || !state.rows.length) return;
   renderIndex();
-  renderVerdict();
+  renderPlanes();
   renderReferences(state.rows);
   renderRoiBars();
   renderTriangle();
@@ -1317,6 +1654,7 @@ function syncLambdaControls(opts) {
     const pressed = o.syncPresets !== false && Number(btn.getAttribute("data-lambda-preset")) === state.lambdaErr;
     btn.setAttribute("aria-pressed", String(pressed));
   });
+  updateLambdaReadout();
 }
 function applyLambda(lam, opts) {
   state.lambdaErr = lam;
@@ -1328,6 +1666,22 @@ function applyLambda(lam, opts) {
 function revertLambdaInput() {
   const input = document.getElementById("error-penalty-lambda");
   if (input) { input.value = String(state.lambdaErr); input.removeAttribute("aria-invalid"); }
+}
+function syncWControls(opts) {
+  const o = opts || {};
+  document.querySelectorAll("[data-w-preset]").forEach((btn) => {
+    const preset = Number(btn.getAttribute("data-w-preset"));
+    const pressed = o.syncPresets !== false && Math.abs(preset - state.w) < 1e-9;
+    btn.setAttribute("aria-pressed", String(pressed));
+  });
+  updateWReadout();
+}
+function applyW(w, opts) {
+  state.w = w;
+  try { localStorage.setItem("memroi-index-w", String(w)); } catch (e) { /* storage unavailable */ }
+  refreshDerived();
+  renderDynamic();
+  syncWControls(opts || {});
 }
 function syncAgentControls(opts) {
   const o = opts || {};
@@ -1393,6 +1747,10 @@ function initControls() {
     const lam = clampLambda(v);
     if (lam != null) applyLambda(lam, {});
   });
+  wireSegmented("w-preset", (v) => {
+    const w = clampW(v);
+    if (w != null) applyW(w, {});
+  });
   const lambdaInput = document.getElementById("error-penalty-lambda");
   lambdaInput.addEventListener("input", () => {
     const lam = clampLambda(lambdaInput.value);
@@ -1436,6 +1794,20 @@ function initControls() {
   syncHorizonControls({});
   syncLambdaControls({});
   syncAgentControls({});
+  syncWControls({});
+  document.querySelectorAll("[data-index-sortbtn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-index-sortbtn");
+      if (state.indexSortKey === key) state.indexSortDir = state.indexSortDir === 1 ? -1 : 1;
+      else {
+        state.indexSortKey = key;
+        state.indexSortDir = (key === "arm" || key === "rank") ? 1 : -1;
+      }
+      updateIndexSortHeaders();
+      if (state.index) renderIndexTable();
+    });
+  });
+  wireSyncHighlight();
   document.querySelectorAll("[data-sortbtn]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-sortbtn");
@@ -1482,6 +1854,7 @@ function renderColorbar(rows) {
 renderColorbar();
 initControls();
 updateSortHeaders();
+updateIndexSortHeaders();
 
 /* ---------- data load and error states ---------- */
 function fetchJson(url, source) {
@@ -1496,22 +1869,33 @@ function showNotice(id, shown) {
 function showLoadError(message) {
   showNotice("load-error", true);
   const text = message || "Not rendered: data/leaderboard.json failed to load.";
-  clearVerdictWithError(text);
   const example = document.getElementById("method-example");
   if (example) example.textContent = text;
 }
 function showOutcomesError() { showNotice("field-outcomes-error", true); }
 function showSimulatedError() {
   showNotice("cost-simulated-error", true);
-  clearVerdictWithError("Not rendered: data/cost-simulated.json failed validation or could not load — no booked-as-simulated fallback is shown.");
 }
 function ensureDynamicEmptyOnError() {
-  for (const id of ["index-chart", "index-references", "index-ranges", "index-table-body", "verdict-body", "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body", "spread-body", "booked-body", "roi-bars", "roi-curves", "cost-stack"]) {
+  const ids = [
+    "index-chart", "index-references", "index-ranges", "index-table-body", "index-caption",
+    "index-raw-body", "plane-build-chart", "plane-agent-chart", "plane-summary",
+    "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body", "spread-body",
+    "booked-body", "roi-bars", "roi-curves", "cost-stack",
+  ];
+  for (const id of ids) {
     const el = document.getElementById(id);
     if (el) el.innerHTML = "";
   }
+  const rawDetails = document.getElementById("index-raw");
+  if (rawDetails) {
+    rawDetails.innerHTML = "";
+    rawDetails.open = false;
+  }
   const summary = document.getElementById("booked-summary");
   if (summary) summary.textContent = "";
+  const example = document.getElementById("method-example");
+  if (example) example.textContent = "Not rendered: data failed to load or validate.";
 }
 Promise.allSettled([
   fetchJson("data/leaderboard.json", "leaderboard"),
@@ -1532,7 +1916,6 @@ Promise.allSettled([
   if (foRes.status !== "fulfilled") {
     ensureDynamicEmptyOnError();
     showOutcomesError();
-    clearVerdictWithError("Not rendered: data/field-outcomes.json failed validation or could not load.");
     return;
   }
   if (simRes.status !== "fulfilled") {
@@ -1546,7 +1929,6 @@ Promise.allSettled([
   } catch (e) {
     ensureDynamicEmptyOnError();
     showOutcomesError();
-    clearVerdictWithError("Not rendered: data/field-outcomes.json failed validation.");
     return;
   }
   try {

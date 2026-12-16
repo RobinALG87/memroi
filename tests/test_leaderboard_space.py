@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import shutil
+import statistics
 import subprocess
 import sys
 from functools import lru_cache
@@ -108,22 +109,22 @@ def test_required_space_texts_and_structure():
     readme = (SPACE / "README.md").read_text(encoding="utf-8")
     app = (ASSETS / "app.js").read_text(encoding="utf-8")
     model = (ASSETS / "model.js").read_text(encoding="utf-8")
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
     combined = "\n".join([html, readme, app, model])
     required = [
         "cost-simulated.json",
         "MemROI Index",
-        "memory histogram",
         "Accuracy",
         "Build cost",
         "Agent cost",
         "normalised",
-        "equal weights",
         "local build",
         "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
         "658 judged field rows",
         "language model",
         "not by a human",
+        "not a human judge audit",
         "comparable",
         "reproducible",
         "first run",
@@ -136,32 +137,55 @@ def test_required_space_texts_and_structure():
         "derived snapshot",
         "human judge audit",
         "simulated empty-cache prices",
-    ]
-    for token in required:
-        assert token.lower() in combined.lower(), token
-    # §01 vertical histogram / whisker / table tokens (all texts are English)
-    for token in [
+        "cold-start prefix-cache simulation",
+        "judge excluded",
+        "memroi/memroi-benchmark",
+        "2026-12-15",
+        # new three-index tokens
+        "S_build",
+        "S_agent",
+        "I_final",
+        "Build Efficiency",
+        "Agent Efficiency",
+        "×median",
+        "median",
+        "geometric",
+        "t = 1",
+        "λ = 1/(1−t)",
+        "not a confidence interval",
+        "5-repeat",
+        "min–max",
         "vertical",
         "column",
         "whisker",
-        "5-repeat",
-        "min–max",
-        "not a confidence interval",
-        "index-col",
-        "index-whisker",
-        "index-table",
-        "index-table-body",
-    ]:
+        "Q = (F − U − λ·W)/F",
+        "D_build = 1 + C_build/M_build",
+        "D_agent = 1 + C_agent/M_agent",
+        "sign(Q)",
+    ]
+    for token in required:
         assert token.lower() in combined.lower(), token
-    assert "column height = I" in html
-    assert "descriptive range, not a confidence interval" in html.lower()
-    assert "linear rather than clamped" in html
-    assert "Per-repeat values can fall outside the range of the arm means" in html
-    assert "mean(I_r) = I" in html
-    # No old pattern/segment vocabulary or CSS pattern primitives in §01
+    # Old model / old Verdict wording must be gone from the Space files
     for name, text in _space_texts().items():
         lowered = text.lower()
         for banned in (
+            "(a + b + g) / 3",
+            "equal weights",
+            "equal weights 1/3",
+            "a = 100 × p / 110",
+            "lowerisbetterscore",
+            "lowerisbetterrepeatscore",
+            "iperrepeat",
+            "verdict — is memory worth it?",
+            "memory histogram",
+            "column height = i",
+            "linear rather than clamped",
+            "per-repeat values can fall outside the range of the arm means",
+            "mean(i_r) = i",
+            "renderverdict",
+            "verdict-summary",
+            "verdict-table",
+            "verdict-body",
             "repeating-linear-gradient",
             "radial-gradient",
             "index-seg-",
@@ -175,9 +199,16 @@ def test_required_space_texts_and_structure():
             "(dots)",
             "a/3 + b/3 + g/3",
             "bar segments show",
+            "index-whisker-inner",
         ):
             assert banned not in lowered, f"{name}: {banned}"
         assert not re.search(r"\bstripes\b|\bdots\b", lowered), name
+        assert not re.search(r"\biPerRepeat\b|\biRange\b", text), name
+        assert ".defs" not in text, name
+    # §01/§02 markup has no visible dollars; raw dollars live in tooltip/aria/details
+    index_section_html = html[html.index('<section id="memroi-index"'):html.index('<section id="why"')]
+    assert "$" not in index_section_html, "visible dollar in §01/§02 markup"
+    assert 'id="index-raw"' in html and "Raw data (simulated costs, 5 repeats)" in html
     # Layer structure and anchors
     for anchor in [
         'id="memroi-index"',
@@ -195,6 +226,19 @@ def test_required_space_texts_and_structure():
         'id="index-table"',
         'id="index-table-body"',
         'id="index-caption"',
+        'id="index-raw"',
+        'id="index-raw-body"',
+        'id="plane-build-chart"',
+        'id="plane-agent-chart"',
+        'id="plane-summary"',
+        'id="plane-caption"',
+        'id="controls-panel"',
+        'id="index-w-controls"',
+        'id="lambda-readout"',
+        'id="error-penalty-lambda"',
+        'id="horizon-n"',
+        'id="agent-price"',
+        'id="view-csv-btn"',
     ]:
         assert anchor in html, anchor
     for href in [
@@ -207,17 +251,15 @@ def test_required_space_texts_and_structure():
     ]:
         assert href in html, href
     for heading in [
-        '<span class="sec-no">01</span>MemROI Index — memory histogram',
-        '<span class="sec-no">02</span>Verdict',
+        '<span class="sec-no">01</span>Main ranking — MemROI Index',
+        '<span class="sec-no">02</span>Two independent planes — Build and Agent efficiency',
         '<span class="sec-no">03</span>Why',
         '<span class="sec-no">04</span>Robustness',
         '<span class="sec-no">05</span>Method',
         '<span class="sec-no">06</span>Data',
     ]:
         assert heading in html, heading
-    import re as _re
-
-    nav_match = _re.search(r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', html, _re.S)
+    nav_match = re.search(r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', html, re.S)
     assert nav_match, "masthead nav missing"
     nav = nav_match.group(1)
     nav_order = [
@@ -230,83 +272,160 @@ def test_required_space_texts_and_structure():
     ]
     positions = [nav.index(item) for item in nav_order]
     assert positions == sorted(positions), "nav order"
-    for label in [
-        ">Index<",
-        ">Verdict<",
-        ">Why<",
-        ">Robustness<",
-        ">Method<",
-        ">Data<",
-    ]:
+    for label in [">Index<", ">Planes<", ">Why<", ">Robustness<", ">Method<", ">Data<"]:
         assert label in nav, label
-    # §01 rows inherit per-arm colours from ARM_META (armMetaOf fallback for rows without hue/lightL)
+    assert ">Verdict<" not in nav
+    # Removed old Verdict section containers and renderer
+    assert 'id="verdict-summary"' not in html and 'id="verdict-table"' not in html
+    assert 'id="verdict-body"' not in html and 'class="defs"' not in html
+    assert "function renderVerdict" not in app
+    # Main table columns in exact order
+    table_start = html.index('<table id="index-table"')
+    table_head = html[table_start:html.index("</thead>", table_start)]
+    columns = [
+        "Rank", "Arm", "MemROI Index (I_final)", "Build Index (S_build)",
+        "Agent Index (S_agent)", "Accuracy %", "Errors %", "Unknown %", "Q %",
+        "Build (×median)", "Agent (×median)", "% of raw",
+    ]
+    positions = [table_head.index(col) for col in columns]
+    assert positions == sorted(positions), "index table column order"
+    assert table_head.count("data-index-sortbtn=") == 12
+    # Controls: λ presets 2/5/10/20 (no preset 1), custom input min=1, w presets, t readout
+    for lam in ("2", "5", "10", "20"):
+        assert f'data-lambda-preset="{lam}"' in html, lam
+    assert 'data-lambda-preset="1"' not in html
+    lambda_input = html[html.index('id="error-penalty-lambda"'):html.index(">", html.index('id="error-penalty-lambda"'))]
+    assert 'min="1"' in lambda_input
+    for w in ("0.5", "0.75", "0.25"):
+        assert f'data-w-preset="{w}"' in html, w
+    for label in ("Balanced 50/50", "Expensive agent 25/75", "Build-heavy 75/25"):
+        assert label in html, label
+    assert "t = 1 − 1/λ" in html and "90%" in html
+    assert "memroi-index-w" in app
+    assert 'state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated, { lambda: state.lambdaErr, w: state.w })' in app
+    assert "LAMBDA_AXIS = [1, 2, 5, 10, 20]" in model
+    assert "const axis = [1, 2, 5, 10, 20];" in app
+    # §01/§02 rendering, tip/aria, raw details, cap, ref lines
+    for fn in [
+        "function indexColHtml(r, scale)",
+        "function indexRowHtml(r)",
+        "function indexRefRowHtml(r)",
+        "function renderIndex()",
+        "function renderIndexTable()",
+        "function renderIndexReferences()",
+        "function renderIndexRaw()",
+        "function renderPlanes()",
+        "function planeColHtml(r, plane, scale)",
+        "function indexTip(r, reference, mode)",
+        "function indexAria(r, reference, mode)",
+        "function wireSyncHighlight()",
+        "function updateIndexSortHeaders()",
+    ]:
+        assert fn in app, fn
+    assert "index-cap-break" in app and "index-cap-break" in style
+    assert "is-capped" in app and "is-capped" in style
+    assert "index-zero-line" in app and "index-zero-line" in style
+    assert "index-ref-line" in app and "index-ref-line" in style
+    assert "index-whisker" in app and "index-whisker" in style
+    assert "plane-bar" in app and "plane-bar" in style
+    assert "plane-whisker" in app and "plane-whisker" in style
+    assert "index-whisker-inner" not in app
+    assert "index-raw-body" in app
+    # Visible §01 template functions do not emit raw dollar amounts (tips/aria/details only)
+    col_seg = app[app.index("function indexColHtml(r, scale)"):app.index("function indexChartHtml(idx)")]
+    assert "fmtMoney" not in col_seg
+    row_seg = app[app.index("function indexRowHtml(r)"):app.index("function renderIndexTable()")]
+    assert "fmtMoney" not in row_seg
+    ref_seg = app[app.index("function indexRefRowHtml(r)"):app.index("function renderIndexReferences()")]
+    assert "fmtMoney" not in ref_seg
+    raw_seg = app[app.index("function renderIndexRaw()"):app.index("function renderIndex()")]
+    assert "fmtMoney" in raw_seg and "Raw data (simulated costs, 5 repeats)" in html
+    # Tooltip/aria include raw dollars, formulas, repeats, λ/w/t, cold-start, judge excluded, k=1, local build
+    tip_seg = app[app.index("function indexTip(r, reference, mode)"):app.index("function indexAria(r, reference, mode)")]
+    aria_seg = app[app.index("function indexAria(r, reference, mode)"):app.index("function indexColHtml(r, scale)")]
+    for seg, name in ((tip_seg, "indexTip"), (aria_seg, "indexAria")):
+        for token in [
+            "C_build", "C_agent", "M_build", "M_agent", "D_build", "D_agent",
+            "S_build", "S_agent", "I_final", "Q", "P", "W", "U",
+            "not a confidence interval", "5-repeat", "min–max",
+        ]:
+            assert token in seg, name + " missing " + token
+    for token in ["fmtMoney", "cold-start prefix-cache simulation", "judge excluded", "k=1", "local build (no API charge)"]:
+        assert token in tip_seg or token in aria_seg, token
+    # Visible controls readouts/scenario must not carry dollar amounts (they sit in the sticky panel)
+    scenario_seg = app[
+        app.index('const scenario = document.getElementById("controls-scenario")'):app.index('const summary03')
+    ]
+    assert "fmtMoney" not in scenario_seg and "$" not in scenario_seg, "controls-scenario dollar leak"
+    assert "simulated empty-cache prices" in scenario_seg and "judge excluded" in scenario_seg
+    price_seg = app[
+        app.index('const readout = document.getElementById("agent-price-readout")'):app.index("updateLambdaReadout();")
+    ]
+    assert "fmtMoney" not in price_seg and "$" not in price_seg, "agent-price-readout dollar leak"
+    # λ/w readouts are visible (not hidden by .horizon-controls > .caption)
+    assert ".horizon-controls > .caption { display: none; }" in style
+    assert re.search(r"\.horizon-controls\s*>\s*#lambda-readout[^{]*\{[^}]*display:\s*inline", style), "lambda-readout must be visible"
+    assert re.search(r"\.horizon-controls\s*>\s*#index-w-readout[^{]*\{[^}]*display:\s*inline", style), "index-w-readout must be visible"
+    assert "function updateLambdaReadout()" in app and "function updateWReadout()" in app
+    # §02 plane tooltips use plane-specific cap/ranges and do not duplicate the I_final cap block
+    plane_tip_seg = app[app.index("function planeTip(r, plane)"):app.index("function planeAria(r, plane)")]
+    plane_aria_seg = app[app.index("function planeAria(r, plane)"):app.index("function planeColHtml(r, plane, scale)")]
+    assert "indexTip(r, false, plane)" in plane_tip_seg
+    assert "indexAria(r, false, plane)" in plane_aria_seg
+    assert "exact I_final" in tip_seg and "exact I_final" in aria_seg
+    assert "if (!planeKey && (r.I_final < -10 || r.I_finalRange.min < -10))" in tip_seg
+    assert "(!planeKey && (r.I_final < -10 || r.I_finalRange.min < -10))" in aria_seg
+    assert "if (!planeKey)" in tip_seg and "I_final_r (5 repeats)" in tip_seg
+    # Sorting and synchronous hover highlight
+    assert 'indexSortKey: "I_final"' in app and 'indexSortDir: -1' in app
+    assert "aria-sort" in app
+    assert "state.indexSortKey" in app and "state.sortDir" in app
+    assert "is-hot" in style and "is-hot" in app
+    for evt in ("mouseover", "mouseout", "focusin", "focusout"):
+        assert evt in app, evt
+    # Controls moved after Hero and before §01
+    hero_end = html.index("</section>", html.index('<section class="hero"'))
+    controls_pos = html.index('id="controls-panel"')
+    index_pos = html.index('id="memroi-index"')
+    assert hero_end < controls_pos < index_pos, "controls panel position after Hero before §01"
+    # §01 rows inherit per-arm colours from ARM_META
     assert (
         'if (x.hue == null && x.lightL == null && typeof x.arm === "string") return meta(x.arm);'
         in app
     )
-    assert (
-        "function indexRowHtml(r)" in app
-        and "armStyle(r)" in app
-        and "markerHtml(r)" in app
-    )
-    assert (
-        "function indexRefRowHtml(r)" in app
-        and "armStyle(r)" in app
-        and "markerHtml(r)" in app
-    )
-    assert "function indexColHtml(r)" in app
-    assert "function indexAxisHtml()" in app
-    assert "index-whisker-inner" in app and "index-range-inline" in app
-    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    # Error cleanup clears all new §01/§02 containers and legacy ones
+    empty_error = app[
+        app.index("function ensureDynamicEmptyOnError()"):app.index("Promise.allSettled([")
+    ]
+    for ident in [
+        "index-chart", "index-references", "index-ranges", "index-table-body", "index-caption",
+        "index-raw-body", "plane-build-chart", "plane-agent-chart", "plane-summary",
+        "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body",
+        "spread-body", "booked-body", "roi-bars", "roi-curves", "cost-stack",
+    ]:
+        assert f'"{ident}"' in empty_error, ident
+    # CSS required classes and responsive layout
     for token in [
-        ".index-col",
-        ".index-bar",
-        ".index-whisker",
-        ".index-table",
-        ".index-chart-wrap",
+        ".index-col", ".index-bar", ".index-whisker", ".index-table", ".index-chart-wrap",
+        ".index-cap-break", ".index-ref-line", ".index-zero-line", ".index-raw-details",
+        ".plane-grid", ".plane-panel", ".plane-col", ".plane-bar", ".plane-whisker",
+        ".is-hot", "repeat(2, minmax(0, 1fr))", "overflow-x: auto",
     ]:
         assert token in style, token
-    # §01 rendered from base snapshots, independent of controls
-    assert (
-        "state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated)"
-        in app
-    )
-    assert "function renderIndex()" in app
-    for ident in [
-        '"index-chart"',
-        '"index-references"',
-        '"index-ranges"',
-        '"index-table-body"',
-    ]:
-        assert ident in app, ident
-    # renderIndex and the error cleanup clear the table body too
-    render_index = app[
-        app.index("function renderIndex()") : app.index("/* ---------- §02 Verdict")
-    ]
-    assert (
-        "index-table-body" in render_index
-        and 'tableBody.innerHTML = ""' in render_index
-    )
-    empty_error = app[
-        app.index("function ensureDynamicEmptyOnError()") : app.index(
-            "Promise.allSettled(["
-        )
-    ]
-    assert '"index-table-body"' in empty_error
+    assert ".verdict-table" not in style and ".defs" not in style
+    # Old ids absent and model script order
     assert (
         'id="efficiency"' not in html
         and 'id="performance-cost"' not in html
         and 'id="economics"' not in html
         and 'id="arms"' not in html
     )
-    # model.js loaded before app.js
     assert html.index('src="assets/model.js"') < html.index('src="assets/app.js"')
     # Error notice and required containers
     for ident in [
         'id="load-error"',
         'id="field-outcomes-error"',
         'id="cost-simulated-error"',
-        'id="verdict-body"',
         'id="triangle-body"',
         'id="perf-body"',
         'id="cost-body"',
@@ -323,16 +442,16 @@ def test_required_space_texts_and_structure():
     # Triangle table detail row uses colspan 13
     assert 'colspan="13"' in app
     assert "source_runs" in combined and "repeat_ids" in combined
+    # Method/Limitations content
+    assert "cold-start prefix-cache simulation" in html
+    assert "λ = 1/(1−t)" in html
+    assert "median normalisation" in html.lower()
+    assert "editorial" in html.lower()
+    assert "visual" in html.lower() and "cap" in html.lower()
     # Not a transcribed snapshot
     snapshot_text = (DATA / "cost-simulated.json").read_text(encoding="utf-8").lower()
     assert "transcribed" not in snapshot_text
-    for key in (
-        "generated_by",
-        "cost_model",
-        "derived_from",
-        "dataset_revision",
-        "schema_version",
-    ):
+    for key in ("generated_by", "cost_model", "derived_from", "dataset_revision", "schema_version"):
         assert key in snapshot_text, key
 
 
@@ -578,11 +697,11 @@ def _py_booked(lb, fo, sim):
     }
 
 
-def _py_index(lb, fo, sim):
+def _py_memroi_index(lb, fo, sim, lam=10, w=0.5):
     fields = fo["fields_total"]
     sim_by = {a["arm"]: a for a in sim["arms"]}
     out_by = {a["arm"]: a for a in fo["arms"]}
-    rows = []
+    raw_rows = []
     for arm in lb["arms"]:
         name = arm["arm"]
         o = out_by[name]
@@ -595,84 +714,114 @@ def _py_index(lb, fo, sim):
             else "memory"
         )
         P = o["correct_mean"]
-        build = s["memory_usd_mean"]
-        agent0 = s["agent_usd_mean"]
+        W = o["incorrect_mean"]
+        U = o["unknown_mean"]
+        C_build = s["memory_usd_mean"]
+        C_agent = s["agent_usd_mean"]
         status = arm.get("memory_cost_status") or []
-        rows.append(
+        raw_rows.append(
             {
                 "arm": name,
                 "role": role,
-                "P": P,
-                "F": fields,
-                "build": build,
-                "agent0": agent0,
-                "total": build + agent0,
                 "rank": None,
+                "P": P,
+                "W": W,
+                "U": U,
+                "C_build": C_build,
+                "C_agent": C_agent,
                 "local_build": role == "memory" and "not_applicable" in status,
+                "out": o,
+                "sim": s,
             }
         )
-    b_min = min(r["build"] for r in rows)
-    b_max = max(r["build"] for r in rows)
-    a_min = min(r["agent0"] for r in rows)
-    a_max = max(r["agent0"] for r in rows)
+    memory = [r for r in raw_rows if r["role"] == "memory"]
+    M_build = statistics.median(r["C_build"] for r in memory)
+    M_agent = statistics.median(r["C_agent"] for r in memory)
+    raw_agent = sim_by.get("raw_history", {}).get("agent_usd_mean")
+    if not (isinstance(raw_agent, (int, float)) and raw_agent > 0):
+        raw_agent = None
 
-    def lower(value, lo, hi):
-        if not (hi > lo):
-            return 100.0
-        return min(100.0, max(0.0, 100.0 * (hi - value) / (hi - lo)))
+    def sign_safe(q, d):
+        return 100.0 * q / d if q >= 0 else 100.0 * q * d
 
-    for r in rows:
-        r["A"] = 100.0 * r["P"] / fields if fields > 0 else 0.0
-        r["B"] = lower(r["build"], b_min, b_max)
-        r["G"] = lower(r["agent0"], a_min, a_max)
-        r["I"] = (r["A"] + r["B"] + r["G"]) / 3.0
+    def combine(sb, sa, q):
+        if q == 0:
+            return 0.0
+        return math.copysign(abs(sb) ** (1 - w) * abs(sa) ** w, q)
 
-    def lower_linear(value, lo, hi):
-        if not (hi > lo):
-            return 100.0
-        return 100.0 * (hi - value) / (hi - lo)
-
-    for r in rows:
-        o = out_by[r["arm"]]
-        s = sim_by[r["arm"]]
-        reps = len(o["correct_per_repeat"])
-        r["a_per_repeat"] = [
-            100.0 * o["correct_per_repeat"][j] / fields if fields > 0 else 0.0
-            for j in range(reps)
-        ]
-        r["b_per_repeat"] = [
-            lower_linear(s["memory_usd_per_repeat"][j], b_min, b_max)
-            for j in range(reps)
-        ]
-        r["g_per_repeat"] = [
-            lower_linear(s["agent_usd_per_repeat"][j], a_min, a_max)
-            for j in range(reps)
-        ]
-        r["i_per_repeat"] = [
-            (r["a_per_repeat"][j] + r["b_per_repeat"][j] + r["g_per_repeat"][j]) / 3.0
-            for j in range(reps)
-        ]
-        r["i_range"] = {
-            "min": min(r["i_per_repeat"]),
-            "max": max(r["i_per_repeat"]),
-        }
+    for r in raw_rows:
+        o = r.pop("out")
+        s = r.pop("sim")
+        Q = (fields - r["U"] - lam * r["W"]) / fields
+        D_build = 1.0 + r["C_build"] / M_build
+        D_agent = 1.0 + r["C_agent"] / M_agent
+        S_build = sign_safe(Q, D_build)
+        S_agent = sign_safe(Q, D_agent)
+        I_final = combine(S_build, S_agent, Q)
+        Q_r, S_build_r, S_agent_r, I_final_r = [], [], [], []
+        C_build_r, C_agent_r = [], []
+        for j in range(len(o["correct_per_repeat"])):
+            qr = (fields - o["unknown_per_repeat"][j] - lam * o["incorrect_per_repeat"][j]) / fields
+            dbr = 1.0 + s["memory_usd_per_repeat"][j] / M_build
+            dar = 1.0 + s["agent_usd_per_repeat"][j] / M_agent
+            sbr = sign_safe(qr, dbr)
+            sar = sign_safe(qr, dar)
+            Q_r.append(qr)
+            S_build_r.append(sbr)
+            S_agent_r.append(sar)
+            I_final_r.append(combine(sbr, sar, qr))
+            C_build_r.append(s["memory_usd_per_repeat"][j])
+            C_agent_r.append(s["agent_usd_per_repeat"][j])
+        r.update(
+            {
+                "F": fields,
+                "repeats": len(Q_r),
+                "accuracy": r["P"] / fields,
+                "errors": r["W"] / fields,
+                "unknown": r["U"] / fields,
+                "Q": Q,
+                "lambda": lam,
+                "w": w,
+                "t": 1.0 - 1.0 / lam,
+                "M_build": M_build,
+                "M_agent": M_agent,
+                "D_build": D_build,
+                "D_agent": D_agent,
+                "buildMult": r["C_build"] / M_build,
+                "agentMult": r["C_agent"] / M_agent,
+                "S_build": S_build,
+                "S_agent": S_agent,
+                "I_final": I_final,
+                "Q_r": Q_r,
+                "S_build_r": S_build_r,
+                "S_agent_r": S_agent_r,
+                "I_final_r": I_final_r,
+                "C_build_r": C_build_r,
+                "C_agent_r": C_agent_r,
+                "S_buildRange": {"min": min(S_build_r), "max": max(S_build_r)},
+                "S_agentRange": {"min": min(S_agent_r), "max": max(S_agent_r)},
+                "I_finalRange": {"min": min(I_final_r), "max": max(I_final_r)},
+                "agentRatioRaw": r["C_agent"] / raw_agent if raw_agent else None,
+            }
+        )
     ranked = sorted(
-        [r for r in rows if r["role"] == "memory"],
-        key=lambda r: (-r["I"], -r["A"], r["build"] + r["agent0"], r["arm"]),
+        memory,
+        key=lambda r: (-r["I_final"], -r["S_build"], -r["S_agent"], r["arm"]),
     )
     for i, r in enumerate(ranked, 1):
         r["rank"] = i
-    reference = [r for r in rows if r["role"] != "memory"]
+    anchors = [r for r in raw_rows if r["role"] != "memory"]
+    rows = ranked + anchors
     return {
-        "rows": ranked + reference,
+        "rows": rows,
+        "by_arm": {r["arm"]: r for r in rows},
         "ranked": ranked,
-        "reference": reference,
-        "ranges": {
-            "F": fields,
-            "build": {"min": b_min, "max": b_max},
-            "agent": {"min": a_min, "max": a_max},
-        },
-        "weights": {"A": 1.0 / 3.0, "B": 1.0 / 3.0, "G": 1.0 / 3.0},
+        "anchors": anchors,
+        "medians": {"build": M_build, "agent": M_agent},
+        "lambda": lam,
+        "w": w,
+        "t": 1.0 - 1.0 / lam,
+        "fieldsTotal": fields,
     }
 
 
@@ -746,18 +895,43 @@ const validationProbes = {
     a.total_usd_mean = 0.01 + a.agent_usd_mean;
   }),
 };
-const index = M.memroiIndex(lb, outcomes, sim);
-const indexOut = {
-  rows: index.rows.map((r) => ({
-    arm: r.arm, role: r.role, P: r.P, F: r.F, A: r.A, B: r.B, G: r.G, I: r.I,
-    build: r.buildUsed, agent0: r.agent0, total: r.total, rank: r.rank,
-    local_build: r.localBuild,
-    i_per_repeat: r.iPerRepeat, i_range: r.iRange,
-  })),
-  ranked: index.ranked.map((r) => r.arm),
-  reference: index.reference.map((r) => r.arm),
-  ranges: index.ranges,
-  weights: index.weights,
+function indexRowOut(r) {
+  return {
+    arm: r.arm, role: r.role, rank: r.rank, F: r.F, repeats: r.repeats,
+    P: r.P, W: r.W, U: r.U, accuracy: r.accuracy, errors: r.errors, unknown: r.unknown,
+    Q: r.Q, lambda: r.lambda, w: r.w, t: r.t,
+    C_build: r.C_build, C_agent: r.C_agent, M_build: r.M_build, M_agent: r.M_agent,
+    D_build: r.D_build, D_agent: r.D_agent, buildMult: r.buildMult, agentMult: r.agentMult,
+    S_build: r.S_build, S_agent: r.S_agent, I_final: r.I_final,
+    Q_r: r.Q_r, S_build_r: r.S_build_r, S_agent_r: r.S_agent_r, I_final_r: r.I_final_r,
+    C_build_r: r.C_build_r, C_agent_r: r.C_agent_r,
+    S_buildRange: r.S_buildRange, S_agentRange: r.S_agentRange, I_finalRange: r.I_finalRange,
+    local_build: r.localBuild, agentRatioRaw: r.agentRatioRaw,
+  };
+}
+const indexGrid = {};
+for (const lam of [2, 5, 10, 20]) {
+  for (const w of [0.25, 0.5, 0.75]) {
+    const res = M.memroiIndex(lb, outcomes, sim, { lambda: lam, w });
+    indexGrid[lam + "-" + w] = {
+      medians: res.medians, lambda: res.lambda, w: res.w, t: res.t, fieldsTotal: res.fieldsTotal,
+      ranked: res.ranked.map((r) => r.arm),
+      anchors: res.anchors.map((r) => r.arm),
+      rows: Object.fromEntries(res.rows.map((r) => [r.arm, indexRowOut(r)])),
+    };
+  }
+}
+const indexDefaultFull = M.memroiIndex(lb, outcomes, sim);
+const oldIndexInfo = {
+  oldExports: ["lowerIsBetterScore", "lowerIsBetterRepeatScore", "INDEX_RANGE_ZERO_SCORE"].filter((k) => k in M),
+  oldResultKeys: ["ranges", "weights", "reference"].filter((k) => k in indexDefaultFull),
+  oldRowFields: ["A", "B", "G", "I", "iPerRepeat", "iRange"].filter((k) => k in indexDefaultFull.rows[0]),
+};
+const indexLam1 = M.memroiIndex(lb, outcomes, sim, { lambda: 1, w: 0.5 });
+const indexLam1Out = {
+  lambda: indexLam1.lambda, t: indexLam1.t,
+  rows: Object.fromEntries(indexLam1.rows.map((r) => [r.arm, indexRowOut(r)])),
+  ranked: indexLam1.ranked.map((r) => r.arm),
 };
 const layer1Rows = M.deriveArms(lb, outcomes, sim, 10, 10, 1);
 const csvRows = layer1Rows.filter((r) => r.role === "memory").slice().sort((a, b) => a.rank - b.rank);
@@ -771,7 +945,10 @@ const badFo = JSON.parse(JSON.stringify(fo));
 badFo.arms[0].correct_mean += 1;
 let outcomesThrow = false;
 try { M.validateOutcomes(lb, badFo); } catch (e) { outcomesThrow = true; }
-console.log(JSON.stringify({ grid, booked: bookedOut, index: indexOut, csv: csvOut, validationProbes, outcomesThrow }));
+console.log(JSON.stringify({
+  grid, booked: bookedOut, indexGrid, indexLam1: indexLam1Out, oldIndexInfo,
+  csv: csvOut, validationProbes, outcomesThrow,
+}));
 """
 
 
@@ -931,144 +1108,181 @@ def test_control_values_match_plan_facts():
     _close(grid["20-10-1"]["ledgermind"]["roi"], 2.341, 0.01, "ledgermind λ=20 ROI")
 
 
-def test_memroi_index_matches_independent_python_and_control_table():
-    lb, fo, sim = _validate_files()
-    node = _node_output()["index"]
-    ref = _py_index(lb, fo, sim)
-    assert len(node["rows"]) == 15
-    assert len(node["ranked"]) == 13
-    assert node["reference"] == ["raw_history", "no_memory"]
-    expected_order = [
-        "ledgermind",
-        "sqlite_fts5",
-        "langmem",
-        "hindsight",
-        "mem0_oss",
-        "claude_mem",
-        "honcho",
-        "reme",
-        "memobase",
-        "graphiti",
-        "letta",
-        "cognee",
-        "supermemory",
-    ]
-    assert node["ranked"] == expected_order
-    assert [r["arm"] for r in ref["ranked"]] == expected_order
-    ref_by = {r["arm"]: r for r in ref["rows"]}
-    for got in node["rows"]:
-        exp = ref_by[got["arm"]]
-        label = "index " + got["arm"]
-        assert got["role"] == exp["role"], label + " role"
-        _close(got["A"], exp["A"], 1e-12, label + " A")
-        _close(got["B"], exp["B"], 1e-12, label + " B")
-        _close(got["G"], exp["G"], 1e-12, label + " G")
-        _close(got["I"], exp["I"], 1e-12, label + " I")
-        _close(got["P"], exp["P"], 1e-12, label + " P")
-        _close(got["build"], exp["build"], 1e-12, label + " build")
-        _close(got["agent0"], exp["agent0"], 1e-12, label + " agent0")
-        _close(got["total"], exp["total"], 1e-12, label + " total")
-        assert got["rank"] == exp["rank"], label + " rank"
-        assert got["local_build"] == exp["local_build"], label + " local_build"
-        assert len(got["i_per_repeat"]) == 5, label + " i_per_repeat length"
-        for j in range(5):
-            _close(
-                got["i_per_repeat"][j],
-                exp["i_per_repeat"][j],
-                1e-12,
-                label + f" i_per_repeat[{j}]",
-            )
-        _close(
-            got["i_range"]["min"], exp["i_range"]["min"], 1e-12, label + " i_range min"
-        )
-        _close(
-            got["i_range"]["max"], exp["i_range"]["max"], 1e-12, label + " i_range max"
-        )
-        assert got["i_range"]["min"] <= got["i_range"]["max"], (
-            label + " i_range ordered"
-        )
-        assert got["i_range"]["min"] <= got["I"] <= got["i_range"]["max"], (
-            label + " I inside i_range"
-        )
-        mean_ir = sum(got["i_per_repeat"]) / 5
-        # 1e-6 covers snapshot rounding of the mean fields (max diff ~5.7e-7).
-        _close(mean_ir, got["I"], 1e-6, label + " mean(I_r) ~ I")
-        # sqlite_fts5 has $0 build on every repeat -> B_r = 100 everywhere
-        if got["arm"] == "sqlite_fts5":
-            assert all(v == 100.0 for v in exp["b_per_repeat"]), "sqlite B_r = 100"
-    # Control table (plan §3.3), one-decimal display values
-    control = {
-        "ledgermind": (1, 96.7, 77.3, 95.8, 89.9),
-        "sqlite_fts5": (2, 69.3, 100.0, 95.7, 88.3),
-        "langmem": (3, 95.6, 66.6, 96.5, 86.2),
-        "hindsight": (4, 82.0, 77.5, 98.8, 86.1),
-        "mem0_oss": (5, 62.0, 97.8, 97.3, 85.7),
-        "claude_mem": (6, 98.0, 58.7, 92.1, 82.9),
-        "honcho": (7, 82.4, 70.7, 91.4, 81.5),
-        "reme": (8, 74.0, 73.1, 95.5, 80.9),
-        "memobase": (9, 21.5, 94.8, 97.8, 71.3),
-        "graphiti": (10, 70.9, 50.7, 89.8, 70.5),
-        "letta": (11, 52.2, 60.3, 93.5, 68.7),
-        "cognee": (12, 59.6, 48.0, 93.0, 66.9),
-        "supermemory": (13, 52.4, 0.0, 80.1, 44.2),
-    }
-    by_arm = {r["arm"]: r for r in node["rows"]}
-    for arm, (rank, A, B, G, I) in control.items():
-        r = by_arm[arm]
-        assert r["rank"] == rank, arm + " rank"
-        _close(r["A"], A, 0.05, arm + " control A")
-        _close(r["B"], B, 0.05, arm + " control B")
-        _close(r["G"], G, 0.05, arm + " control G")
-        _close(r["I"], I, 0.05, arm + " control I")
-    sqlite = by_arm["sqlite_fts5"]
-    assert sqlite["rank"] == 2 and sqlite["build"] == 0 and sqlite["B"] == 100
-    assert sqlite["local_build"] is True
-    assert by_arm["ledgermind"]["local_build"] is False
-    assert by_arm["raw_history"]["rank"] is None and by_arm["no_memory"]["rank"] is None
-    _close(by_arm["raw_history"]["A"], 100.0, 1e-12, "raw_history A")
-    _close(by_arm["raw_history"]["B"], 100.0, 1e-12, "raw_history B")
-    _close(by_arm["raw_history"]["G"], 0.0, 1e-12, "raw_history G")
-    _close(by_arm["no_memory"]["A"], 0.0, 1e-12, "no_memory A")
-    _close(by_arm["no_memory"]["B"], 100.0, 1e-12, "no_memory B")
-    _close(by_arm["no_memory"]["G"], 100.0, 1e-12, "no_memory G")
-    # Ranges over all 15 arms vs independent Python
-    assert node["ranges"]["F"] == ref["ranges"]["F"] == 110
-    for key in ("build", "agent"):
+def _row_close(got, exp, label, tol=1e-9):
+    for key in (
+        "P", "W", "U", "accuracy", "errors", "unknown", "Q",
+        "C_build", "C_agent", "M_build", "M_agent", "D_build", "D_agent",
+        "buildMult", "agentMult", "S_build", "S_agent", "I_final", "agentRatioRaw",
+    ):
+        _close(got[key], exp[key], tol, label + " " + key)
+    for key in ("lambda", "w", "t"):
+        _close(got[key], exp[key], 1e-12, label + " " + key)
+    assert got["rank"] == exp["rank"], label + " rank"
+    assert got["role"] == exp["role"], label + " role"
+    assert got["local_build"] == exp["local_build"], label + " local_build"
+    assert got["F"] == exp["F"] and got["repeats"] == exp["repeats"], label + " shape"
+    for key in ("Q_r", "S_build_r", "S_agent_r", "I_final_r", "C_build_r", "C_agent_r"):
+        assert len(got[key]) == exp["repeats"], label + " " + key + " length"
+        for j in range(exp["repeats"]):
+            _close(got[key][j], exp[key][j], tol, label + f" {key}[{j}]")
+    for key in ("S_buildRange", "S_agentRange", "I_finalRange"):
         for edge in ("min", "max"):
-            _close(
-                node["ranges"][key][edge],
-                ref["ranges"][key][edge],
-                1e-12,
-                f"index range {key} {edge}",
-            )
-    _close(node["ranges"]["build"]["min"], 0.0, 1e-12, "build min")
-    _close(node["ranges"]["build"]["max"], 1.00324868, 1e-9, "build max")
-    _close(node["ranges"]["agent"]["min"], 0.01027248, 1e-9, "agent min")
-    _close(node["ranges"]["agent"]["max"], 0.2441337, 1e-9, "agent max")
-    for key in ("A", "B", "G"):
-        _close(node["weights"][key], 1.0 / 3.0, 1e-12, "index weight " + key)
-    # Control 5-repeat min–max ranges (descriptive range, not a confidence interval)
-    control_ranges = {
-        "ledgermind": (89.13, 90.23),
-        "sqlite_fts5": (88.23, 88.54),
-        "langmem": (85.53, 86.78),
-        "hindsight": (85.49, 86.79),
-        "mem0_oss": (85.35, 86.07),
-        "claude_mem": (82.44, 83.35),
-        "honcho": (81.07, 81.80),
-        "reme": (79.08, 82.80),
-        "memobase": (68.27, 74.20),
-        "graphiti": (69.22, 72.07),
-        "letta": (66.21, 70.70),
-        "cognee": (63.56, 69.76),
-        "supermemory": (41.96, 48.71),
-        "raw_history": (66.64, 66.71),
-        "no_memory": (66.63, 66.69),
+            _close(got[key][edge], exp[key][edge], tol, label + f" {key}.{edge}")
+        assert got[key]["min"] <= got[key]["max"], label + " " + key + " ordered"
+    assert got["I_finalRange"]["min"] <= got["I_final"] <= got["I_finalRange"]["max"], label + " I_final in range"
+    for old_key in ("A", "B", "G", "I", "iPerRepeat", "iRange"):
+        assert old_key not in got, label + " old field " + old_key
+
+
+def test_memroi_index_matches_independent_python_grid():
+    lb, fo, sim = _validate_files()
+    node = _node_output()
+    grid = node["indexGrid"]
+    count = 0
+    for lam in (2, 5, 10, 20):
+        for w in (0.25, 0.5, 0.75):
+            key = f"{lam}-{w}"
+            assert key in grid, key
+            got = grid[key]
+            ref = _py_memroi_index(lb, fo, sim, lam, w)
+            assert got["ranked"] == [r["arm"] for r in ref["ranked"]], key + " ranked"
+            assert got["anchors"] == [r["arm"] for r in ref["anchors"]], key + " anchors"
+            _close(got["medians"]["build"], ref["medians"]["build"], 1e-12, key + " M_build")
+            _close(got["medians"]["agent"], ref["medians"]["agent"], 1e-12, key + " M_agent")
+            _close(got["lambda"], ref["lambda"], 1e-12, key + " lambda")
+            _close(got["w"], ref["w"], 1e-12, key + " w")
+            _close(got["t"], ref["t"], 1e-12, key + " t")
+            assert got["fieldsTotal"] == ref["fieldsTotal"] == 110, key + " fieldsTotal"
+            assert set(got["rows"]) == set(ref["by_arm"]), key + " row arms"
+            for arm, exp in ref["by_arm"].items():
+                _row_close(got["rows"][arm], exp, f"{key} {arm}", 1e-9)
+            count += 1
+    assert count == 12
+    # λ=1 is supported as a custom model setting (t=0)
+    lam1 = node["indexLam1"]
+    ref1 = _py_memroi_index(lb, fo, sim, 1, 0.5)
+    assert lam1["lambda"] == 1 and lam1["t"] == 0, "λ=1 t=0"
+    assert lam1["ranked"] == [r["arm"] for r in ref1["ranked"]], "λ=1 ranked"
+    for arm, exp in ref1["by_arm"].items():
+        _row_close(lam1["rows"][arm], exp, f"λ=1 {arm}", 1e-9)
+    # Old index symbols/result fields removed
+    assert node["oldIndexInfo"]["oldExports"] == []
+    assert node["oldIndexInfo"]["oldResultKeys"] == []
+    assert node["oldIndexInfo"]["oldRowFields"] == []
+
+
+def test_memroi_index_control_points_per_repeat_and_lambda_w():
+    node = _node_output()
+    default = node["indexGrid"]["10-0.5"]
+    by = default["rows"]
+    _close(default["medians"]["build"], 0.29414218, 1e-9, "M_build reference")
+    _close(default["medians"]["agent"], 0.02068598, 1e-9, "M_agent reference")
+    _close(default["t"], 0.9, 1e-12, "t at λ=10")
+    expected_order = [
+        "ledgermind", "langmem", "claude_mem", "hindsight", "honcho", "reme",
+        "graphiti", "mem0_oss", "letta", "memobase", "sqlite_fts5", "cognee", "supermemory",
+    ]
+    assert default["ranked"] == expected_order
+    assert default["anchors"] == ["raw_history", "no_memory"]
+    assert [by[arm]["rank"] for arm in expected_order] == list(range(1, 14))
+    assert by["raw_history"]["rank"] is None and by["no_memory"]["rank"] is None
+    control_i = {
+        "ledgermind": 42.083, "langmem": 40.989, "claude_mem": 38.835, "hindsight": 32.846,
+        "honcho": 17.176, "reme": 11.052, "graphiti": 10.030, "mem0_oss": 9.266,
+        "letta": 7.780, "memobase": -2.089, "sqlite_fts5": -6.142, "cognee": -60.016,
+        "supermemory": -751.512, "raw_history": 27.949, "no_memory": 0.0,
     }
-    for arm, (lo, hi) in control_ranges.items():
-        got = by_arm[arm]
-        _close(got["i_range"]["min"], lo, 0.01, arm + " range min")
-        _close(got["i_range"]["max"], hi, 0.01, arm + " range max")
+    for arm, val in control_i.items():
+        _close(by[arm]["I_final"], val, 0.002, arm + " control I_final")
+    ctrl = {
+        "ledgermind": {"S_build": 44.340, "S_agent": 39.940, "Qpct": 78.727, "buildMult": 0.776, "agentMult": 0.971},
+        "langmem": {"S_build": 38.592, "S_agent": 43.534, "Qpct": 82.545},
+        "claude_mem": {"S_build": 38.651, "S_agent": 39.021, "Qpct": 93.091},
+        "hindsight": {"S_build": 31.557, "S_agent": 34.188, "Qpct": 55.818},
+        "sqlite_fts5": {"S_build": -4.364, "S_agent": -8.644, "C_build": 0.0},
+        "supermemory": {"S_build": -815.590, "S_agent": -692.468, "Qpct": -184.909},
+    }
+    for arm, e in ctrl.items():
+        r = by[arm]
+        if "S_build" in e:
+            _close(r["S_build"], e["S_build"], 0.002, arm + " S_build")
+        if "S_agent" in e:
+            _close(r["S_agent"], e["S_agent"], 0.002, arm + " S_agent")
+        if "Qpct" in e:
+            _close(r["Q"] * 100, e["Qpct"], 0.002, arm + " Q%")
+        if "buildMult" in e:
+            _close(r["buildMult"], e["buildMult"], 0.002, arm + " buildMult")
+        if "agentMult" in e:
+            _close(r["agentMult"], e["agentMult"], 0.002, arm + " agentMult")
+        if "C_build" in e:
+            _close(r["C_build"], e["C_build"], 1e-12, arm + " C_build")
+    raw = by["raw_history"]
+    _close(raw["I_final"], 27.949, 0.002, "raw_history I_final")
+    _close(raw["S_build"], 100.0, 1e-9, "raw_history S_build")
+    _close(raw["S_agent"], 7.811, 0.002, "raw_history S_agent")
+    _close(raw["Q"], 1.0, 1e-12, "raw_history Q")
+    _close(raw["D_build"], 1.0, 1e-12, "raw_history D_build")
+    _close(raw["D_agent"], 12.802, 0.002, "raw_history D_agent")
+    nomem = by["no_memory"]
+    assert nomem["I_final"] == 0.0 and nomem["S_build"] == 0.0 and nomem["S_agent"] == 0.0 and nomem["Q"] == 0.0
+    assert by["sqlite_fts5"]["local_build"] is True and by["sqlite_fts5"]["C_build"] == 0.0
+    _close(by["raw_history"]["agentRatioRaw"], 1.0, 1e-12, "raw_history % of raw")
+    # raw_history w behaviour and no_memory = 0 any w
+    for w, expected in ((0.25, 52.867), (0.5, 27.949), (0.75, 14.776)):
+        grid = node["indexGrid"][f"10-{w}"]["rows"]
+        _close(grid["raw_history"]["I_final"], expected, 0.002, f"raw_history w={w}")
+        assert grid["no_memory"]["I_final"] == 0.0, f"no_memory 0 w={w}"
+    # λ effects
+    for lam, expected in ((2, 6.397), (5, -215.77), (10, -751.512), (20, -1822.99)):
+        _close(node["indexGrid"][f"{lam}-0.5"]["rows"]["supermemory"]["I_final"], expected, 0.05, f"supermemory λ={lam}")
+    assert node["indexGrid"]["2-0.5"]["rows"]["supermemory"]["I_final"] > 0, "supermemory positive at λ=2"
+    assert node["indexGrid"]["20-0.5"]["ranked"][0] == "claude_mem", "λ=20 top-1 claude_mem"
+    _close(node["indexGrid"]["20-0.5"]["rows"]["claude_mem"]["I_final"], 36.56, 0.01, "λ=20 claude_mem")
+    _close(node["indexGrid"]["20-0.5"]["rows"]["ledgermind"]["I_final"], 31.39, 0.01, "λ=20 ledgermind")
+    # Per-repeat top-4 statistics (sample SD), headline from mean fields
+    per_repeat = {
+        "ledgermind": {
+            "S_build": (39.488, 44.338, 50.724, 4.514),
+            "S_agent": (34.906, 39.945, 44.185, 3.956),
+            "I_final": (37.127, 42.080, 47.342, 4.171),
+        },
+        "langmem": {
+            "S_build": (36.904, 38.582, 41.581, 2.016),
+            "S_agent": (40.096, 43.552, 47.259, 2.835),
+            "I_final": (38.467, 40.990, 44.329, 2.384),
+        },
+        "claude_mem": {
+            "S_build": (36.846, 38.654, 41.111, 1.973),
+            "S_agent": (35.759, 39.068, 41.957, 2.728),
+            "I_final": (36.405, 38.858, 41.532, 2.320),
+        },
+        "hindsight": {
+            "S_build": (26.925, 31.557, 38.264, 4.694),
+            "S_agent": (28.629, 34.226, 41.655, 5.375),
+            "I_final": (27.764, 32.864, 39.924, 5.021),
+        },
+    }
+    for arm, stats in per_repeat.items():
+        r = by[arm]
+        for key, arr_key in (("S_build", "S_build_r"), ("S_agent", "S_agent_r"), ("I_final", "I_final_r")):
+            vals = r[arr_key]
+            lo, mean, hi, sd = stats[key]
+            _close(min(vals), lo, 0.005, f"{arm} {key} min")
+            _close(sum(vals) / len(vals), mean, 0.005, f"{arm} {key} mean")
+            _close(max(vals), hi, 0.005, f"{arm} {key} max")
+            _close(statistics.stdev(vals), sd, 0.005, f"{arm} {key} sample SD")
+    led = by["ledgermind"]
+    assert abs(sum(led["I_final_r"]) / 5 - led["I_final"]) > 1e-4, "headline is not mean(I_final_r)"
+    _close(led["I_final"], 42.083, 0.002, "headline ledgermind from mean fields")
+    def _ov(a, b):
+        return a["min"] <= b["max"] and b["min"] <= a["max"]
+    rl, rg, rc = (
+        by["ledgermind"]["I_finalRange"],
+        by["langmem"]["I_finalRange"],
+        by["claude_mem"]["I_finalRange"],
+    )
+    assert _ov(rl, rg) and _ov(rl, rc) and _ov(rg, rc), "top-3 ranges overlap"
+    assert _ov(by["hindsight"]["I_finalRange"], rc), "hindsight range overlaps claude_mem range"
 
 
 def test_csv_view_uses_local_build_and_no_upper_bound_wording():
