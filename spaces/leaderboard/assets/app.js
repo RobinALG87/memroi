@@ -134,10 +134,19 @@ document.addEventListener("focusout", (e) => {
 /* ---------- hero / footer / method versions ---------- */
 function renderHero(d) {
   document.getElementById("hero-badge").textContent = "v" + d.benchmark_version + " · " + d.dataset_revision;
-  document.getElementById("hero-chips").textContent =
-    d.arms_total + " arms · " + d.repeats_per_arm + " repeats · " +
-    d.probes_total + " probes / " + d.fields_total + " fields · " +
-    "protocol v" + d.protocol_version + " · rubric v" + d.rubric_version + " · corpus " + corpusShort(d.corpus_version);
+  document.getElementById("masthead-meta").textContent =
+    "Benchmark " + d.benchmark_version + " · " + String(d.dataset_revision).toUpperCase();
+  document.getElementById("sp-arms").textContent = String(d.arms_total);
+  document.getElementById("sp-repeats").textContent = String(d.repeats_per_arm);
+  document.getElementById("sp-probes").textContent = String(d.probes_total);
+  document.getElementById("sp-fields").textContent = String(d.fields_total);
+  document.getElementById("sp-protocol").textContent = "v" + d.protocol_version;
+  document.getElementById("sp-rubric").textContent = "v" + d.rubric_version;
+  document.getElementById("sp-corpus").textContent = corpusShort(d.corpus_version);
+  document.getElementById("sp-benchmark").textContent = String(d.benchmark_version);
+  document.getElementById("sp-generated").textContent = String(d.generated_at);
+  document.getElementById("sp-revision").textContent = String(d.dataset_revision);
+  document.getElementById("sp-dataset").textContent = String(d.dataset);
   document.getElementById("hero-snapshot-line").textContent =
     "Snapshot generated " + d.generated_at + " from " + d.dataset + " @ " + d.dataset_revision +
     ". Source of truth is the dataset, not this page.";
@@ -309,9 +318,7 @@ function renderPareto(d) {
   }
   s += "</svg>";
   wrap.innerHTML = s;
-  const hues = front.map((p) => "hsl(" + meta(p.arm).hue + " 80% 55%)");
-  document.getElementById("pareto-legend-front").style.background =
-    "linear-gradient(90deg," + hues.join(",") + ")";
+  /* legend swatch stays flat accent (CSS); segments themselves carry arm hues */
   let noteText = "Pareto frontier: " + front.map((p) => p.arm).join(" → ") +
     " · " + points.length + " arms plotted.";
   if (excluded.length) noteText += " " + excluded.join(", ") + " excluded: cost per correct field is n/a.";
@@ -505,6 +512,13 @@ function initControls() {
 }
 
 /* ---------- init ---------- */
+/* Flat 15-segment color bar under the masthead: one segment per arm,
+   hues from ARM_META, ordered by headline rank (decorative). */
+const ARM_RANK_ORDER = ["raw_history", "claude_mem", "ledgermind", "langmem", "honcho",
+  "hindsight", "reme", "graphiti", "sqlite_fts5", "mem0_oss", "cognee", "letta",
+  "supermemory", "memobase", "no_memory"];
+document.getElementById("colorbar").innerHTML = ARM_RANK_ORDER.map(
+  (arm) => '<span class="cb-seg" style="--h:' + meta(arm).hue + '"></span>').join("");
 initControls();
 updateSortHeaders();
 fetch("data/leaderboard.json")
@@ -520,5 +534,5 @@ fetch("data/leaderboard.json")
   })
   .catch(() => {
     document.getElementById("load-error").hidden = false;
-    document.getElementById("hero-chips").textContent = "Snapshot data failed to load — see the dataset links below.";
+    document.getElementById("sp-generated").textContent = "load failed — see dataset";
   });
