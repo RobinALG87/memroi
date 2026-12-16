@@ -19,80 +19,162 @@ economic, ROI lens: 15 agent-memory arms (3 built-in, 12 external),
 5 repeats each, scored over 110 fields by independent rubric review.
 
 Accuracy on this page comes solely from the independent rubric review of
-recorded values (reviewer: opencode/deepseek-v4.1-flash, 2026-12-15),
-averaged over the 5 repeats. Every field has three outcomes — correct, wrong or
-unknown — carried by the derived snapshot `data/field-outcomes.json`
+recorded values (reviewer model: `opencode/deepseek-v4.1-flash`, 2026-12-15),
+averaged over the 5 repeats. The judged rows were reviewed by a language
+model against the rubric's field definitions and accepted values (scope:
+all 75 bundles, 658 judged field rows — 451 judge upgrades and 207 judge
+refusals); this is not a human judge audit, and a separate human judge
+audit has not been conducted. Every field has three outcomes — correct,
+wrong or unknown — carried by the derived snapshot `data/field-outcomes.json`
 (means and per-repeat counts for all 15 arms × 5 repeats × 110 fields,
-derived from the published judge-audit sidecars in the dataset).
-With P/W/U the three means and the error penalty λ (a wrong field costs
-λ× an unknown field; λ = 1, 2, 5, 10 or 20, default 10 as an assumption),
-the effective fields are Q = 110 − U − λW and the headline metric is
-ROI(N) = Q·V(k) / (C_build/N + C_agent(k)) − 1 against the baseline
-`raw_history` (110 correct · 0 wrong · 0 unknown · Q 110), where
-V(k) = C_R(k)/110 is the baseline price of one field and the agent price
-multiplier k (default 1, presets 0.5 / 1 / 2 / 5 / 10) scales agent cost:
-C_agent(k) = k·cost_agent_usd_mean, C_R(k) = k·C_R0, while C_build is
-fixed and is not scaled. ROI, N*, Δ$ and λ* are all recomputed at the
-current k and horizon N. The break-even reuse count
-N* = C_build / (Q·V(k) − C_agent(k)) (never when the denominator is not
-positive) and the saving Δ$(N) = N·(Q·V(k) − C_agent(k)) − C_build sit
-alongside; arms with Q ≤ 0 are destructive (ROI ≤ −100%, N* never).
-Thirteen memory arms are ranked; `raw_history` (baseline) and
-`no_memory` (calibration, 0 correct · 0 wrong · 110 unknown · Q 0) are
-shown as reference rows outside the ranking.
+derived from the published judge-audit sidecars in the dataset; the JSON
+key `manual_fields_correct_mean` keeps its original name).
 
-The page is organized into six sections:
+## Page structure
 
-1. **01 Efficiency / ROI** — controls for N, λ, agent price × k, the arm
-   filter and the view CSV; baseline strip, diverging ROI bars and the
-   calibration strip.
-2. **02 Performance & Cost** — two full-width tables for all 15 arms:
-   Performance ranked by mean correct fields (with the min–max range of
-   actual correct fields over the 5 repeats and Δ vs raw_history) and
-   Cost ranked by mean C_total(k) (with the derived per-repeat cost range,
-   C_build, C_agent(k) and C_agent vs raw_history). Only the 13 memory
-   arms are ranked; `raw_history` and `no_memory` are reference rows
-   without a rank. The filter does not apply here; Performance does not
-   depend on N, λ or k, and Cost depends only on k.
-3. **03 Economics** — stacked build/agent cost bars for all 15 arms and
-   ROI(N) curves for the 13 memory arms at N = 1…20, recomputed from the
-   current λ and k. The filter is not applied here.
-4. **04 Memory arms** — sortable table of the memory arms (filtered by
-   the §01 filter), expandable to all 5 repeats with outcome counts and
-   derived per-repeat build/agent/total cost lines.
-5. **05 Method** — formulas, assumptions, relative indicators and the
-   derived per-repeat cost spread.
-6. **06 Data & links** — canonical dataset files and links.
+1. **01 Verdict — Is memory worth it?** A fixed Layer 1 answer at
+   λ=10, N=10, k=1× with simulated empty-cache prices (judge excluded),
+   independent of the §02–§03 controls. It contains the 13 ranked memory
+   arms plus the `raw_history` and `no_memory` reference rows, with
+   Unknown mean, the amortised Cost per use at N=10 (C(10) =
+   C_build/10 + C_agent(k)), the first-run cost (C_build + C_agent(k)),
+   Δ$@10 and the verdict rules (continuous N*, verdict rounds up with
+   ceil; special cases 0 / from the 1st use / never / destructive).
+2. **02 Why: accuracy, build, agent** — the control panel (N, λ, Agent
+   price × k, arm filter, CSV download) on the boundary of §02–§03
+   (sticky on wide screens, in flow on narrow screens), the sortable
+   “triangle” table (Identity / Accuracy / Price / Return / Payback:
+   Rank, Memory, Correct, Wrong, Unknown, Q, C_build, C_agent(k),
+   Agent % of raw, ROI@1, ROI@N, ROI@∞, N*), expanding each row to the
+   5 published repeats with direct per-repeat outcomes, costs and ROI;
+   ROI bars with baseline `raw_history` and calibration `no_memory`
+   strips; and the preserved Performance & Cost sub-block (mean correct
+   fields with actual min–max range; mean C_total(k) with actual
+   min–max range of the 5 published simulated repeats).
+3. **03 Robustness & economics** — λ sensitivity table (`ROI@N and rank
+   at different λ` with λ = 1, 2, 5, 10, 20 and λ*), `N* at different λ`
+   table, variation over the 5 repeats (Q per repeat, ROI@N min…max and
+   rank range), cost stack and ROI(N) curves for N = 1…20, and the
+   booked-vs-simulated comparison table at fixed Layer 1 assumptions
+   (λ=10, N=10, k=1×), computed live from `leaderboard.json` and
+   `cost-simulated.json`.
+4. **04 Method** — protocol, three outcomes, formulas, assumptions,
+   simulated cost source/provenance, direct per-repeat spread and
+   limitations.
+5. **05 Data & links** — canonical dataset files, derived Space
+   snapshots and links.
 
-`Agent price ×` (k) is a scenario what-if for a different agent token
-price on the same arms; it uniformly scales agent token cost for every
-arm and the baseline, assumes unchanged token-usage patterns and
-unchanged accuracy, and is not a re-run of the benchmark. Memory build
-cost is held fixed and is not re-priced. Relative indicators do not
-depend on k: C_agent(k)/C_R(k) = agent0/C_R0 and Δ correct = P − 110.
+Controls apply to §02–§03 only; §01 stays fixed at λ=10, N=10, k=1×.
+The filter applies only to the §02 triangle table, ROI bars and CSV —
+not to the §02 Performance & Cost detail or §03. Controls persist in
+`localStorage`. All calculations use simulated empty-cache prices from
+`data/cost-simulated.json`; booked prices from `leaderboard.json` are
+used only in the §03 comparison table.
 
-Per-repeat build/agent/total cost ranges are a derived spread, not
-measured per-repeat bills: `cost_usd_per_repeat − memory_cost_usd_per_repeat`
-is normalized so its mean equals `C_agent` at k = 1, and the build array
-is normalized to `C_build`. The normalization removes the level of
-third-party scoring costs outside the agent+memory model while keeping
-the shape of the variation; at the current k the per-repeat agent cost
-is multiplied by k and the means equal C_build, k·C_agent and
-C_total(k). Correct ranges are the direct min–max of `correct_per_repeat`.
+## Cost model, formulas and assumptions
+
+`data/cost-simulated.json` is a derived snapshot generated by
+`tools/cost_snapshot.py` from the 5 published `summary.json` v4 files per
+arm (summary v4 via `harness/run_summary.py` and
+`harness/cache_cost_sim.py`): empty prompt cache per run × arm × leg ×
+model; memory = simulated memory leg + decision API reported cost;
+agent = simulated agent leg; the judge is excluded. The file carries
+per-repeat arrays, repeat ids, relative source-run paths and provenance
+(`generated_by`, `cost_model`, `derived_from`, `dataset_revision`,
+`source_tree`). Regenerate with
+`python3 tools/cost_snapshot.py --source <runs dir>`; verify with
+`python3 tools/cost_snapshot.py --check`. It is not a transcribed table
+and does not update automatically. `sqlite_fts5` (and the other built-in
+arms) have build not metered → $0, documented as an upper bound, not
+free memory.
+
+With P/W/U the three means from the outcomes snapshot and the error
+penalty λ (a wrong field costs λ× an unknown field; λ = 1, 2, 5, 10 or
+20, default 10 as a coding-agent assumption, not a measurement), the
+effective fields are Q = 110 − U − λW. For the baseline `raw_history`
+(110 correct · 0 wrong · 0 unknown · Q 110 · build 0), the simulated
+empty-cache baseline price of one field is V(k) = C_R(k)/110 with
+C_R(k) = k · C_R0. The agent price multiplier k (default 1, presets
+0.5 / 1 / 2 / 5 / 10) scales the agent cost of every arm and the
+baseline: C_agent(k) = k · cost_agent_usd_mean, C_R(k) = k · C_R0,
+V(k) = C_R(k)/110, while C_build is fixed and is not scaled. It assumes
+unchanged token usage and accuracy and is not a re-run of the benchmark.
+Relative indicators do not depend on k: C_agent(k)/C_R(k) = agent0/C_R0
+and Δ correct = P − 110.
+
+Formulas:
+`C_build = memory_usd_mean`; `C_agent(k) = k · agent_usd_mean`;
+`C_total(k) = C_build + C_agent(k)`;
+`C(N,k) = C_build/N + C_agent(k)`;
+`ROI(N) = Q·V(k)/C(N,k) − 1`;
+`ROI@1 = Q·V(k)/(C_build + C_agent(k)) − 1`;
+`ROI@∞ = Q·V(k)/C_agent(k) − 1` (no build);
+`D(k) = Q·V(k) − C_agent(k)`;
+`N* = C_build/D(k)` if D(k) > 0 else never (0 when C_build = 0 and
+D(k) > 0);
+`Δ$(N) = N·D(k) − C_build`;
+`λ*(N) = (F − U − C(N,k)/V(k))/W` (— when W = 0);
+`CPCF@N = C(N,k)/P` (details/CSV only).
+
+N* is the continuous break-even reuse count; the verdict rounds it up
+(ceil). `Q ≤ 0` destroys value at this λ; `D(k) ≤ 0` is never;
+C_build = 0 with D(k) > 0 is “pays back from the 1st use; C_build = $0”
+(an upper bound for a not-metered build); 0 < N* ≤ 1 is “pays back from
+the 1st use”; N* > N is “not yet at N”. N = 10 is the default reuse
+horizon: one use is one task / session run with the memory already built,
+without rebuilding; the memory is built once and reused N times at
+constant agent cost and accuracy (a reuse model, not a forecast).
+`no_memory` is the calibration arm (0 correct · 0 wrong · 110 unknown,
+Q = 0, ROI = −100%, not ranked); `raw_history` and `no_memory` are never
+ranked.
+
+Per-repeat build/agent/total values are the direct simulated values from
+the 5 published summaries (aligned by `repeat_ids`), not a normalised
+spread. The older derived normalised spread from booked per-repeat data
+is retired and is not used for any simulated chart. Per-repeat ROI/ranks
+use paired repeat outcomes and costs: Q_r = F − U_r − λW_r,
+C_agent_r(k) = k·agent_usd_per_repeat[r], and
+ROI_r(N) = Q_r·V(k)/(C_build_r/N + C_agent_r(k)) − 1 with V(k) from the
+baseline mean (repeats are not paired with the baseline). Booked
+per-repeat costs are not published as a separate bill; the booked
+comparison uses means only. Components are rounded independently to 4
+decimals; totals and CSV use unrounded values.
+
+## Booked vs simulated
+
+Simulated prices are the main and comparable, reproducible source:
+empty cache for every arm, judge excluded. Booked prices depend on a
+warmed provider cache and run order; the §03 comparison table shows
+both at the fixed Layer 1 assumptions. The baseline and the count of
+profitable arms change with the price source (for example, `graphiti`
+and `letta` swap places, and `letta`'s build cost is much lower on
+booked prices because of the warmed cache). This is a transparent
+sensitivity comparison, not a claim that simulated is universally
+“correct”.
+
 The light theme uses per-arm lightness values chosen to stay at least
 3:1 against the light backgrounds; the dark theme keeps its palette.
+Tables use `table-layout: fixed` with `colgroup` and internal horizontal
+scroll on narrow screens (the 390px layout scrolls the wide tables inside
+their wrappers, not the page). The control panel is sticky only on wide
+screens.
+
+## Source of truth
 
 **Source of truth is the dataset**, not this page:
 [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 at revision
 [`v9-season1`](https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1).
 The leaderboard copies under `data/` on this Space are byte-identical
-snapshots of that revision; `data/field-outcomes.json` is a derived
-snapshot of the same revision. The snapshots keep the historical
-field `"dataset": "memroi/memroi-runs"`; the canonical URL is now
-`memroi/memroi-benchmark`, and old links redirect. This is a **snapshot**: the numbers do
-not update automatically and change only together with a new dataset
-revision.
+snapshots of that revision; `data/field-outcomes.json` and
+`data/cost-simulated.json` are derived snapshots of the same revision
+(not canonical dataset files). The immutable JSON snapshots keep the
+historical field `"dataset": "memroi/memroi-runs"`; the canonical dataset
+name is now `memroi/memroi-benchmark` (renamed from `memroi/memroi-runs`
+on 2026-12-16; old links redirect), and the page displays the canonical
+name and explains the historical field. This is a **snapshot**: the
+numbers do not update automatically and change only together with a new
+dataset revision.
 
 Economic model sources: Zellinger & Thomson, arXiv:2507.03834
 (<https://arxiv.org/abs/2507.03834>); DolphinBench, arXiv:2609.24971
@@ -103,6 +185,7 @@ cost-effectiveness analysis
 
 - Code: <https://github.com/sl4m3/memroi> (`spaces/leaderboard/`)
 - Dataset: <https://huggingface.co/datasets/memroi/memroi-benchmark>
+- Generator for the simulated snapshot: `tools/cost_snapshot.py`
 - Scoring protocol: `docs/EVALUATION_INTEGRITY.md` in the repository
 
 Licensing: the Space code is Apache-2.0; the benchmark data follows the

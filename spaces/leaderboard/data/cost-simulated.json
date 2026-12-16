@@ -1,0 +1,641 @@
+{
+  "schema_version": 1,
+  "dataset": "memroi/memroi-benchmark",
+  "dataset_revision": "v9-season1",
+  "generated_by": "tools/cost_snapshot.py",
+  "cost_model": "harness/cache_cost_sim.py via summarize_run (summary v4): empty prompt cache per run x arm x leg x model; memory = simulated memory leg + decision API reported cost; agent = simulated agent leg; judge excluded",
+  "derived_from": "summary.json (summary v4) of the 5 published runs per arm at dataset revision v9-season1; regenerate with tools/cost_snapshot.py --source <runs dir>",
+  "source_tree": "published runs/ at revision v9-season1 (local read-only checkout used for generation)",
+  "arms": [
+    {
+      "arm": "raw_history",
+      "repeats": 5,
+      "memory_usd_mean": 0.0,
+      "agent_usd_mean": 0.2441337,
+      "total_usd_mean": 0.2441337,
+      "memory_usd_per_repeat": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "agent_usd_per_repeat": [
+        0.24432384,
+        0.24426713,
+        0.24422225,
+        0.24402834,
+        0.24382693
+      ],
+      "total_usd_per_repeat": [
+        0.24432384,
+        0.24426713,
+        0.24422225,
+        0.24402834,
+        0.24382693
+      ],
+      "source_runs": [
+        "baseline/session-actions-all-baselines-r1-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r2-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r3-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r4-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r5-2026-12-14/all-live-baselines/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "claude_mem",
+      "repeats": 5,
+      "memory_usd_mean": 0.41429965,
+      "agent_usd_mean": 0.02866424,
+      "total_usd_mean": 0.44296389,
+      "memory_usd_per_repeat": [
+        0.4243222,
+        0.40540472,
+        0.41291317,
+        0.40832352,
+        0.42053465
+      ],
+      "agent_usd_per_repeat": [
+        0.0285446,
+        0.02835245,
+        0.03085096,
+        0.0277199,
+        0.02785327
+      ],
+      "total_usd_per_repeat": [
+        0.4528668,
+        0.43375717,
+        0.44376413,
+        0.43604342,
+        0.44838792
+      ],
+      "source_runs": [
+        "claude-mem/session-actions-all-claude-mem-r1-2026-12-14/all-live-claude-mem/summary.json",
+        "claude-mem/session-actions-all-claude-mem-r2-2026-12-14/all-live-claude-mem/summary.json",
+        "claude-mem/session-actions-all-claude-mem-r3-2026-12-14/all-live-claude-mem/summary.json",
+        "claude-mem/session-actions-all-claude-mem-r4-2026-12-14/all-live-claude-mem/summary.json",
+        "claude-mem/session-actions-all-claude-mem-r5-2026-12-14/all-live-claude-mem/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "ledgermind",
+      "repeats": 5,
+      "memory_usd_mean": 0.22811277,
+      "agent_usd_mean": 0.02008927,
+      "total_usd_mean": 0.24820204,
+      "memory_usd_per_repeat": [
+        0.23120038,
+        0.22775486,
+        0.22713035,
+        0.22727836,
+        0.22719989
+      ],
+      "agent_usd_per_repeat": [
+        0.01852552,
+        0.02144865,
+        0.01973197,
+        0.02079708,
+        0.01994313
+      ],
+      "total_usd_per_repeat": [
+        0.2497259,
+        0.24920351,
+        0.24686232,
+        0.24807544,
+        0.24714302
+      ],
+      "source_runs": [
+        "ledgermind/session-actions-all-ledgermind-5.7.0-r1-2026-12-15/all-live-ledgermind/summary.json",
+        "ledgermind/session-actions-all-ledgermind-5.7.0-r2-2026-12-15/all-live-ledgermind/summary.json",
+        "ledgermind/session-actions-all-ledgermind-5.7.0-r3-2026-12-15/all-live-ledgermind/summary.json",
+        "ledgermind/session-actions-all-ledgermind-5.7.0-r4-2026-12-15/all-live-ledgermind/summary.json",
+        "ledgermind/session-actions-all-ledgermind-5.7.0-r5-2026-12-15/all-live-ledgermind/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "langmem",
+      "repeats": 5,
+      "memory_usd_mean": 0.33500273,
+      "agent_usd_mean": 0.01853738,
+      "total_usd_mean": 0.35354011,
+      "memory_usd_per_repeat": [
+        0.33188378,
+        0.3328455,
+        0.33608645,
+        0.32900657,
+        0.34519135
+      ],
+      "agent_usd_per_repeat": [
+        0.01817443,
+        0.01797607,
+        0.01831048,
+        0.01964844,
+        0.01857749
+      ],
+      "total_usd_per_repeat": [
+        0.35005821,
+        0.35082157,
+        0.35439693,
+        0.34865501,
+        0.36376884
+      ],
+      "source_runs": [
+        "landmem/session-actions-all-langmem-r1-2026-12-14/all-live-langmem/summary.json",
+        "landmem/session-actions-all-langmem-r2-2026-12-14/all-live-langmem/summary.json",
+        "landmem/session-actions-all-langmem-r3-2026-12-14/all-live-langmem/summary.json",
+        "landmem/session-actions-all-langmem-r4-2026-12-14/all-live-langmem/summary.json",
+        "landmem/session-actions-all-langmem-r5-2026-12-14/all-live-langmem/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "honcho",
+      "repeats": 5,
+      "memory_usd_mean": 0.29414218,
+      "agent_usd_mean": 0.03042782,
+      "total_usd_mean": 0.32457,
+      "memory_usd_per_repeat": [
+        0.28616226,
+        0.30078724,
+        0.29511102,
+        0.29720695,
+        0.29144343
+      ],
+      "agent_usd_per_repeat": [
+        0.02963727,
+        0.02961056,
+        0.03235854,
+        0.03040734,
+        0.0301254
+      ],
+      "total_usd_per_repeat": [
+        0.31579953,
+        0.3303978,
+        0.32746956,
+        0.32761429,
+        0.32156883
+      ],
+      "source_runs": [
+        "honcho/session-actions-all-honcho-r1-2026-12-14/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r2-2026-12-14/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r3-2026-12-14/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r4-2026-12-14/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r5-2026-12-14/all-live-honcho/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "hindsight",
+      "repeats": 5,
+      "memory_usd_mean": 0.22614064,
+      "agent_usd_mean": 0.01308812,
+      "total_usd_mean": 0.23922876,
+      "memory_usd_per_repeat": [
+        0.22703757,
+        0.22724444,
+        0.23114534,
+        0.22228593,
+        0.22298993
+      ],
+      "agent_usd_per_repeat": [
+        0.01331156,
+        0.01326892,
+        0.0126674,
+        0.01347124,
+        0.01272146
+      ],
+      "total_usd_per_repeat": [
+        0.24034913,
+        0.24051336,
+        0.24381274,
+        0.23575717,
+        0.23571139
+      ],
+      "source_runs": [
+        "hindsight/session-actions-all-hindsight-r1-2026-12-14/all-live-hindsight/summary.json",
+        "hindsight/session-actions-all-hindsight-r2-2026-12-14/all-live-hindsight/summary.json",
+        "hindsight/session-actions-all-hindsight-r3-2026-12-14/all-live-hindsight/summary.json",
+        "hindsight/session-actions-all-hindsight-r4-2026-12-14/all-live-hindsight/summary.json",
+        "hindsight/session-actions-all-hindsight-r5-2026-12-14/all-live-hindsight/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "reme",
+      "repeats": 5,
+      "memory_usd_mean": 0.2695018,
+      "agent_usd_mean": 0.02068598,
+      "total_usd_mean": 0.29018778,
+      "memory_usd_per_repeat": [
+        0.26586562,
+        0.27604911,
+        0.26923899,
+        0.26710669,
+        0.2692486
+      ],
+      "agent_usd_per_repeat": [
+        0.02150626,
+        0.02115253,
+        0.01927618,
+        0.02039292,
+        0.02110201
+      ],
+      "total_usd_per_repeat": [
+        0.28737188,
+        0.29720164,
+        0.28851517,
+        0.28749961,
+        0.29035061
+      ],
+      "source_runs": [
+        "reme/session-actions-all-reme-r1-2026-12-14/all-live-reme/summary.json",
+        "reme/session-actions-all-reme-r2-2026-12-14/all-live-reme/summary.json",
+        "reme/session-actions-all-reme-r3-2026-12-14/all-live-reme/summary.json",
+        "reme/session-actions-all-reme-r4-2026-12-14/all-live-reme/summary.json",
+        "reme/session-actions-all-reme-r5-2026-12-14/all-live-reme/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "graphiti",
+      "repeats": 5,
+      "memory_usd_mean": 0.49460897,
+      "agent_usd_mean": 0.03409676,
+      "total_usd_mean": 0.52870573,
+      "memory_usd_per_repeat": [
+        0.50082149,
+        0.49833844,
+        0.50819393,
+        0.47443167,
+        0.49125931
+      ],
+      "agent_usd_per_repeat": [
+        0.0340643,
+        0.03267008,
+        0.03202931,
+        0.03651982,
+        0.03520028
+      ],
+      "total_usd_per_repeat": [
+        0.53488579,
+        0.53100852,
+        0.54022324,
+        0.51095149,
+        0.52645959
+      ],
+      "source_runs": [
+        "grephiti/session-actions-all-graphiti-r1-2026-12-14/all-live-graphiti/summary.json",
+        "grephiti/session-actions-all-graphiti-r2-2026-12-14/all-live-graphiti/summary.json",
+        "grephiti/session-actions-all-graphiti-r3-2026-12-14/all-live-graphiti/summary.json",
+        "grephiti/session-actions-all-graphiti-r4-2026-12-14/all-live-graphiti/summary.json",
+        "grephiti/session-actions-all-graphiti-r5-2026-12-14/all-live-graphiti/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "sqlite_fts5",
+      "repeats": 5,
+      "memory_usd_mean": 0.0,
+      "agent_usd_mean": 0.02029065,
+      "total_usd_mean": 0.02029065,
+      "memory_usd_per_repeat": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "agent_usd_per_repeat": [
+        0.02018231,
+        0.02032961,
+        0.02052789,
+        0.01985733,
+        0.02055609
+      ],
+      "total_usd_per_repeat": [
+        0.02018231,
+        0.02032961,
+        0.02052789,
+        0.01985733,
+        0.02055609
+      ],
+      "source_runs": [
+        "baseline/session-actions-all-baselines-r1-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r2-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r3-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r4-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r5-2026-12-14/all-live-baselines/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "mem0_oss",
+      "repeats": 5,
+      "memory_usd_mean": 0.02239672,
+      "agent_usd_mean": 0.01662002,
+      "total_usd_mean": 0.03901674,
+      "memory_usd_per_repeat": [
+        0.0221627,
+        0.02225109,
+        0.02223081,
+        0.02234007,
+        0.02299893
+      ],
+      "agent_usd_per_repeat": [
+        0.0163371,
+        0.01854129,
+        0.01626424,
+        0.01650496,
+        0.01545251
+      ],
+      "total_usd_per_repeat": [
+        0.0384998,
+        0.04079238,
+        0.03849505,
+        0.03884503,
+        0.03845144
+      ],
+      "source_runs": [
+        "mem0/session-actions-all-mem0-r1-2026-12-14/all-live-mem0/summary.json",
+        "mem0/session-actions-all-mem0-r2-2026-12-14/all-live-mem0/summary.json",
+        "mem0/session-actions-all-mem0-r3-2026-12-14/all-live-mem0/summary.json",
+        "mem0/session-actions-all-mem0-r4-2026-12-14/all-live-mem0/summary.json",
+        "mem0/session-actions-all-mem0-r5-2026-12-14/all-live-mem0/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "cognee",
+      "repeats": 5,
+      "memory_usd_mean": 0.52180661,
+      "agent_usd_mean": 0.02666115,
+      "total_usd_mean": 0.54846776,
+      "memory_usd_per_repeat": [
+        0.54219813,
+        0.51809415,
+        0.54001112,
+        0.50437663,
+        0.50435302
+      ],
+      "agent_usd_per_repeat": [
+        0.02693329,
+        0.02653869,
+        0.02948955,
+        0.0240683,
+        0.02627592
+      ],
+      "total_usd_per_repeat": [
+        0.56913142,
+        0.54463284,
+        0.56950067,
+        0.52844493,
+        0.53062894
+      ],
+      "source_runs": [
+        "cognee/session-actions-all-cognee-r1-2026-12-14/all-live-cognee/summary.json",
+        "cognee/session-actions-all-cognee-r2-2026-12-14/all-live-cognee/summary.json",
+        "cognee/session-actions-all-cognee-r3-2026-12-14/all-live-cognee/summary.json",
+        "cognee/session-actions-all-cognee-r4-2026-12-14/all-live-cognee/summary.json",
+        "cognee/session-actions-all-cognee-r5-2026-12-14/all-live-cognee/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "letta",
+      "repeats": 5,
+      "memory_usd_mean": 0.39843169,
+      "agent_usd_mean": 0.02539735,
+      "total_usd_mean": 0.42382904,
+      "memory_usd_per_repeat": [
+        0.36175636,
+        0.40707515,
+        0.39525223,
+        0.41526073,
+        0.41281396
+      ],
+      "agent_usd_per_repeat": [
+        0.02518957,
+        0.02524458,
+        0.02552831,
+        0.0255049,
+        0.0255194
+      ],
+      "total_usd_per_repeat": [
+        0.38694593,
+        0.43231973,
+        0.42078054,
+        0.44076563,
+        0.43833336
+      ],
+      "source_runs": [
+        "letta/session-actions-all-letta-r1-2026-12-14/all-live-letta/summary.json",
+        "letta/session-actions-all-letta-r2-2026-12-14/all-live-letta/summary.json",
+        "letta/session-actions-all-letta-r3-2026-12-14/all-live-letta/summary.json",
+        "letta/session-actions-all-letta-r4-2026-12-14/all-live-letta/summary.json",
+        "letta/session-actions-all-letta-r5-2026-12-14/all-live-letta/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "supermemory",
+      "repeats": 5,
+      "memory_usd_mean": 1.00324868,
+      "agent_usd_mean": 0.05678115,
+      "total_usd_mean": 1.06002983,
+      "memory_usd_per_repeat": [
+        1.14515382,
+        0.99664635,
+        1.0286594,
+        0.85892374,
+        0.98686009
+      ],
+      "agent_usd_per_repeat": [
+        0.05057786,
+        0.06200342,
+        0.05391237,
+        0.05720926,
+        0.06020286
+      ],
+      "total_usd_per_repeat": [
+        1.19573168,
+        1.05864977,
+        1.08257177,
+        0.916133,
+        1.04706295
+      ],
+      "source_runs": [
+        "supermemory/session-actions-all-supermemory-r1-2026-12-14/all-live-supermemory/summary.json",
+        "supermemory/session-actions-all-supermemory-r2-2026-12-14/all-live-supermemory/summary.json",
+        "supermemory/session-actions-all-supermemory-r3-2026-12-14/all-live-supermemory/summary.json",
+        "supermemory/session-actions-all-supermemory-r4-2026-12-14/all-live-supermemory/summary.json",
+        "supermemory/session-actions-all-supermemory-r5-2026-12-14/all-live-supermemory/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "memobase",
+      "repeats": 5,
+      "memory_usd_mean": 0.05260608,
+      "agent_usd_mean": 0.01551045,
+      "total_usd_mean": 0.06811653,
+      "memory_usd_per_repeat": [
+        0.05237923,
+        0.05193232,
+        0.05352347,
+        0.05259909,
+        0.05259628
+      ],
+      "agent_usd_per_repeat": [
+        0.01539825,
+        0.01458147,
+        0.01598483,
+        0.01510133,
+        0.01648637
+      ],
+      "total_usd_per_repeat": [
+        0.06777748,
+        0.06651379,
+        0.0695083,
+        0.06770042,
+        0.06908265
+      ],
+      "source_runs": [
+        "memobase/session-actions-all-memobase-r1-2026-12-14/all-live-memobase/summary.json",
+        "memobase/session-actions-all-memobase-r2-2026-12-14/all-live-memobase/summary.json",
+        "memobase/session-actions-all-memobase-r3-2026-12-14/all-live-memobase/summary.json",
+        "memobase/session-actions-all-memobase-r4-2026-12-14/all-live-memobase/summary.json",
+        "memobase/session-actions-all-memobase-r5-2026-12-14/all-live-memobase/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "no_memory",
+      "repeats": 5,
+      "memory_usd_mean": 0.0,
+      "agent_usd_mean": 0.01027248,
+      "total_usd_mean": 0.01027248,
+      "memory_usd_per_repeat": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "agent_usd_per_repeat": [
+        0.01023447,
+        0.01023447,
+        0.01009504,
+        0.01055631,
+        0.01024209
+      ],
+      "total_usd_per_repeat": [
+        0.01023447,
+        0.01023447,
+        0.01009504,
+        0.01055631,
+        0.01024209
+      ],
+      "source_runs": [
+        "baseline/session-actions-all-baselines-r1-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r2-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r3-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r4-2026-12-14/all-live-baselines/summary.json",
+        "baseline/session-actions-all-baselines-r5-2026-12-14/all-live-baselines/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ]
+}
