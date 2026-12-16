@@ -6,7 +6,7 @@
    correct / wrong / unknown) and data/cost-simulated.json (simulated
    empty-cache prices, summary v4, per repeat; judge excluded).
    All calculations use the pure model in assets/model.js (window.MemROIModel);
-   booked prices appear only in the §03 comparison table.
+   booked prices appear only in the §04 comparison table.
    Accuracy comes solely from the independent rubric review of recorded
    values (reviewer model: opencode/deepseek-v4.1-flash, 2026-12-15), not
    from a human audit. */
@@ -45,7 +45,12 @@ for (const arm of Object.keys(ARM_META)) {
 const FALLBACK_META = { group: "external", kindLabel: "external", blurb: "", hue: 0, lightL: 35, hasConfig: false, shape: "circle" };
 function meta(arm) { return ARM_META[arm] || FALLBACK_META; }
 function isBuiltin(arm) { return meta(arm).group === "built-in"; }
-function armMetaOf(x) { return typeof x === "string" ? meta(x) : (x || FALLBACK_META); }
+function armMetaOf(x) {
+  if (typeof x === "string") return meta(x);
+  if (!x) return FALLBACK_META;
+  if (x.hue == null && x.lightL == null && typeof x.arm === "string") return meta(x.arm);
+  return x;
+}
 function armStyle(x) {
   const m = armMetaOf(x);
   return "--h:" + (m.hue == null ? FALLBACK_META.hue : m.hue) + ";--l:" + (m.lightL == null ? FALLBACK_META.lightL : m.lightL);
@@ -63,7 +68,7 @@ function markerHtml(x) {
 }
 
 const STATUS_SHORT = {
-  not_applicable: "not metered",
+  not_applicable: "local build (no API charge)",
   metered_proxy: "metered · proxy",
   metered_generation_gate: "metered · gen gate",
   metered_gateway_decision_telemetry: "metered · gateway",
@@ -74,6 +79,11 @@ function statusShort(list) {
   return arr.length ? arr.map((s) => STATUS_SHORT[s] || s).join(" · ") : "—";
 }
 function statusFull(list) { return statusList(list).join(", "); }
+function prettyStatus(value) {
+  if (value == null) return "—";
+  const arr = Array.isArray(value) ? value : String(value).split(", ").filter(Boolean);
+  return arr.length ? statusShort(arr) : "—";
+}
 
 const state = {
   data: null,
@@ -83,6 +93,7 @@ const state = {
   baseK: null,
   rows: [],
   rowsLayer1: [],
+  index: null,
   booked: null,
   horizon: 10,
   lambdaErr: 10,
@@ -180,9 +191,6 @@ function corpusShort(v) {
   const m = /v(\d+)$/.exec(String(v || ""));
   return m ? "v" + m[1] : String(v || "");
 }
-function upperBadge() {
-  return '<span class="badge upper-bound">build not metered → $0 (upper bound)</span>';
-}
 function sepRow(colspan, label) {
   return '<tr class="ref-sep"><td colspan="' + colspan + '">' + esc(label || "Reference — not ranked") + "</td></tr>";
 }
@@ -245,12 +253,13 @@ function decorateRows(rows) {
   return rows;
 }
 function refreshDerived() {
-  if (!state.data || !state.outcomes || !state.simulated) { state.rows = []; state.rowsLayer1 = []; return; }
+  if (!state.data || !state.outcomes || !state.simulated) { state.rows = []; state.rowsLayer1 = []; state.index = null; state.booked = null; return; }
   const k = state.agentPrice;
   state.baseK = MODEL.baselineOf(state.simulated, state.outcomes.fields_total || 110, k);
   state.rowsLayer1 = decorateRows(MODEL.deriveArms(state.data, state.outcomes, state.simulated, LAYER1.N, LAYER1.lambda, LAYER1.k));
   state.rows = decorateRows(MODEL.deriveArms(state.data, state.outcomes, state.simulated, state.horizon, state.lambdaErr, k));
   state.booked = MODEL.bookedComparison(state.data, state.outcomes, state.simulated, { N: LAYER1.N, lambda: LAYER1.lambda, k: LAYER1.k });
+  state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated);
   document.querySelectorAll(".js-roi-n").forEach((el) => { el.textContent = String(state.horizon); });
   document.querySelectorAll(".js-roi-lambda").forEach((el) => { el.textContent = fmtLambda(state.lambdaErr); });
   document.querySelectorAll(".js-agent-price").forEach((el) => { el.textContent = fmtK(k); });
@@ -263,12 +272,12 @@ function refreshDerived() {
     const read = state.baseK ? " · raw_history C_R(k) = " + fmtMoney(state.baseK.C_R) + "/run" : "";
     scenario.textContent = "Current scenario: N = " + state.horizon + ", λ = " + fmtLambda(state.lambdaErr) +
       ", k = " + fmtK(k) + "× (a wrong field costs λ× an unknown field)" + read +
-      " · simulated empty-cache prices (judge excluded) · §01 remains fixed at λ=10, N=10, k=1×.";
+      " · simulated empty-cache prices (judge excluded) · §01 MemROI Index is fixed (simulated empty-cache, k=1×, equal weights 1/3) and §02 remains fixed at λ=10, N=10, k=1×.";
   }
   const summary03 = document.getElementById("controls-summary-03");
   if (summary03) {
     summary03.innerHTML = "Controls: N=" + esc(state.horizon) + ", λ=" + esc(fmtLambda(state.lambdaErr)) +
-      ", k=" + esc(fmtK(k)) + "× (<a href=\"#controls-panel\">edit in §02</a>)";
+      ", k=" + esc(fmtK(k)) + "× (<a href=\"#controls-panel\">edit in §03</a>)";
   }
   updateStickyMetrics();
 }
@@ -324,7 +333,6 @@ function visibleMemoryRows() {
 
 /* ---------- tooltips ---------- */
 function buildText(row) {
-  if (row.buildNotMetered || row.upperBound) return "$0 (not metered → upper bound)";
   return fmtMoney(row.buildUsed);
 }
 function roiTip(row) {
@@ -336,7 +344,7 @@ function roiTip(row) {
     "\nΔ$@" + state.horizon + ": " + fmtDeltaMoney(row.deltaAtN) +
     "\nN*: " + fmtNStarContinuous(row) + (fmtNStarSub(row) ? " (" + fmtNStarSub(row) + ")" : "") +
     "\nSimulated empty-cache prices; judge excluded." +
-    (row.upperBound ? "\nbuild not metered → $0 (upper bound)" : "");
+    (row.localBuild ? "\nlocal build (no API charge)" : "");
 }
 
 /* ---------- hero / footer ---------- */
@@ -376,7 +384,109 @@ function clearVerdictWithError(message) {
   if (el) el.textContent = message;
 }
 
-/* ---------- §01 Verdict (fixed Layer 1) ---------- */
+/* ---------- §01 MemROI Index (fixed, independent of controls) ---------- */
+function indexTip(r, reference) {
+  const ranges = state.index.ranges;
+  const partsA = r.A / 3, partsB = r.B / 3, partsG = r.G / 3;
+  const lines = [];
+  lines.push((reference ? "Reference anchor, not ranked" : "Rank " + r.rank) +
+    " · MemROI Index I = " + fmt1(r.I));
+  lines.push("A = 100 × P / " + r.F + " = 100 × " + fmt1(r.P) + " / " + r.F + " = " + fmt1(r.A) +
+    " (correct_mean P = " + fmt1(r.P) + "/" + r.F + ")");
+  lines.push("B = 100 × (max C_build − C_build) / (max C_build − min C_build) = 100 × (" +
+    fmtMoney(ranges.build.max) + " − " + fmtMoney(r.buildUsed) + ") / (" +
+    fmtMoney(ranges.build.max) + " − " + fmtMoney(ranges.build.min) + ") = " + fmt1(r.B));
+  lines.push("G = 100 × (max C_agent − C_agent) / (max C_agent − min C_agent) = 100 × (" +
+    fmtMoney(ranges.agent.max) + " − " + fmtMoney(r.agent0) + ") / (" +
+    fmtMoney(ranges.agent.max) + " − " + fmtMoney(ranges.agent.min) + ") = " + fmt1(r.G));
+  lines.push("Equal weights 1/3: A/3 = " + fmt1(partsA) + " + B/3 = " + fmt1(partsB) +
+    " + G/3 = " + fmt1(partsG) + " = I = " + fmt1(r.I));
+  lines.push("C_build = " + fmtMoney(r.buildUsed) + (r.localBuild ? " · local build (no API charge)" : "") +
+    " · C_agent = " + fmtMoney(r.agent0));
+  lines.push("simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded");
+  lines.push("Ranges over all " + state.index.rows.length + " arms (anchors included): C_build min " +
+    fmtMoney(ranges.build.min) + " · max " + fmtMoney(ranges.build.max) +
+    " · C_agent min " + fmtMoney(ranges.agent.min) + " · max " + fmtMoney(ranges.agent.max));
+  if (reference) lines.push("Reference anchors only: not ranked; included in the min/max ranges.");
+  return lines.join("\n");
+}
+function indexAria(r, reference) {
+  const ranges = state.index.ranges;
+  const prefix = reference ? "Reference anchor, not ranked. " : "Rank " + r.rank + ". ";
+  return prefix + r.arm + ": MemROI Index I " + fmt1(r.I) + " of 100 = Accuracy A " + fmt1(r.A) +
+    " + Build cost B " + fmt1(r.B) + " + Agent cost G " + fmt1(r.G) +
+    " with equal weights 1/3 (A/3 " + fmt1(r.A / 3) + " + B/3 " + fmt1(r.B / 3) +
+    " + G/3 " + fmt1(r.G / 3) + " = " + fmt1(r.I) + "). P " + fmt1(r.P) + " of " + r.F +
+    " correct fields; C_build " + fmtMoney(r.buildUsed) + "; C_agent " + fmtMoney(r.agent0) + "." +
+    " Ranges over all " + state.index.rows.length + " arms (anchors included): C_build " +
+    fmtMoney(ranges.build.min) + "–" + fmtMoney(ranges.build.max) + ", C_agent " +
+    fmtMoney(ranges.agent.min) + "–" + fmtMoney(ranges.agent.max) + "." +
+    (r.localBuild ? " Local build (no API charge)." : "") +
+    " Bar length = I = (A + B + G) / 3. Simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded." +
+    (reference ? " Reference anchors only: not ranked; included in the min/max ranges." : "");
+}
+function indexRawHtml(r) {
+  return '<span class="index-raw">P ' + esc(fmt1(r.P)) + "/" + esc(String(r.F)) +
+    " · C_build " + esc(fmtMoney(r.buildUsed)) + " · C_agent " + esc(fmtMoney(r.agent0)) +
+    (r.localBuild ? " · local build (no API charge)" : "") + "</span>";
+}
+function indexMetricsHtml(r) {
+  return [["A", r.A], ["B", r.B], ["G", r.G], ["I", r.I]].map((pair) =>
+    '<span class="index-metric"><span class="index-key">' + pair[0] +
+    '</span><span class="index-val">' + esc(fmt1(pair[1])) + "</span></span>"
+  ).join("");
+}
+function indexRowHtml(r) {
+  const m = meta(r.arm);
+  return '<div class="index-row" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
+    '" data-tip="' + esc(indexTip(r, false)) + '" aria-label="' + esc(indexAria(r, false)) + '">' +
+    '<span class="index-rank mono">' + esc(String(r.rank)) + "</span>" +
+    '<div class="index-name">' + markerHtml(r) +
+    '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span>" +
+    indexRawHtml(r) + "</div>" +
+    '<span class="index-track" aria-hidden="true">' +
+    '<span class="index-seg index-seg-a" style="width:' + (r.A / 3).toFixed(4) + '%"></span>' +
+    '<span class="index-seg index-seg-b" style="width:' + (r.B / 3).toFixed(4) + '%"></span>' +
+    '<span class="index-seg index-seg-g" style="width:' + (r.G / 3).toFixed(4) + '%"></span>' +
+    "</span>" +
+    '<div class="index-values" aria-hidden="true">' + indexMetricsHtml(r) + "</div></div>";
+}
+function indexRefRowHtml(r) {
+  const roleLabel = r.role === "baseline" ? "baseline" : "calibration";
+  return '<div class="index-ref-row" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
+    '" data-tip="' + esc(indexTip(r, true)) + '" aria-label="' + esc(indexAria(r, true)) + '">' +
+    '<div class="index-name">' + markerHtml(r) +
+    '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(roleLabel) +
+    " · reference anchor, not ranked</span>" + indexRawHtml(r) + "</div>" +
+    '<div class="index-values" aria-hidden="true">' + indexMetricsHtml(r) + "</div></div>";
+}
+function renderIndex() {
+  const chart = document.getElementById("index-chart");
+  const refs = document.getElementById("index-references");
+  const rangesEl = document.getElementById("index-ranges");
+  if (!chart && !refs && !rangesEl) return;
+  const idx = state.index;
+  if (!idx) {
+    if (chart) chart.innerHTML = "";
+    if (refs) refs.innerHTML = "";
+    if (rangesEl) rangesEl.textContent = "";
+    return;
+  }
+  if (chart) chart.innerHTML = idx.ranked.map(indexRowHtml).join("");
+  if (refs) {
+    refs.innerHTML = '<p class="index-ref-head">Reference anchors — not ranked (included in min/max ranges)</p>' +
+      '<div class="index-ref-list" role="list" aria-label="Reference anchors, not ranked">' +
+      idx.reference.map(indexRefRowHtml).join("") + "</div>";
+  }
+  if (rangesEl) {
+    rangesEl.textContent = "Ranges over all " + idx.rows.length + " arms (anchors included): C_build min " +
+      fmtMoney(idx.ranges.build.min) + " · max " + fmtMoney(idx.ranges.build.max) +
+      " · C_agent min " + fmtMoney(idx.ranges.agent.min) + " · max " + fmtMoney(idx.ranges.agent.max) +
+      " · weights A 1/3, B 1/3, G 1/3 · F = " + idx.ranges.F + " fields";
+  }
+}
+
+/* ---------- §02 Verdict (fixed Layer 1) ---------- */
 function listNames(rows) { return rows.map((r) => r.arm).join(", "); }
 function renderVerdict() {
   const rows = state.rowsLayer1;
@@ -400,14 +510,13 @@ function renderVerdict() {
   document.getElementById("verdict-body").innerHTML = html.join("");
 }
 function verdictRowHtml(r, reference) {
-  const badge = r.upperBound ? " " + upperBadge() : "";
   const verdict = MODEL.verdictText(r, LAYER1.N, LAYER1.lambda);
   const c10 = r.buildUsed / LAYER1.N + r.agent;
   const firstRun = r.buildUsed + r.agent;
   const costTip = "C(10) = C_build/10 + C_agent(k) = " + fmtMoney(r.buildUsed) + "/10 + " + fmtMoney(r.agent) +
     " = " + fmtMoneyExact(c10, 5) + "\nfirst run = C_build + C_agent(k) = " + fmtMoney(firstRun) +
     "\nC_build not scaled by k; simulated empty-cache prices, judge excluded." +
-    (r.upperBound ? "\nbuild not metered → $0 (upper bound)" : "");
+    (r.localBuild ? "\nlocal build (no API charge)" : "");
   const roiTipText = "ROI@10, λ=10, k=1× (fixed Layer 1): " + fmtROI(r) +
     "\nQ = " + fmtQ(r.Q) + " · value = Q·V = " + fmtMoney(r.Q * r.V) +
     "\nC(10) = " + fmtMoneyExact(c10, 5) + " · N* = " + fmtNStarContinuous(r) + " · " + verdict;
@@ -415,9 +524,8 @@ function verdictRowHtml(r, reference) {
     '<td class="mono rank-num">' + (reference ? "—" : esc(String(r.rank))) + "</td>" +
     '<td><div class="arm-cell">' + markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(r.group) + " · " + esc(r.kindLabel) + "</span>" +
-    badge + "</div></td>" +
-    '<td class="verdict-cell' + (r.destructive ? " destructive" : "") + '">' + esc(verdict) +
-    (r.upperBound ? '<span class="sub">build not metered → $0 (upper bound)</span>' : "") + "</td>" +
+    "</div></td>" +
+    '<td class="verdict-cell' + (r.destructive ? " destructive" : "") + '">' + esc(verdict) + "</td>" +
     '<td title="' + esc(roiTipText) + '"><span class="num-main' + (r.destructive ? " destructive" : "") + '">' + esc(fmtROI(r)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmtDeltaMoney(r.deltaAtN)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmt1(r.P)) + "</span></td>" +
@@ -462,7 +570,7 @@ function renderReferences(rows) {
   }
 }
 
-/* ---------- ROI bars (§02) ---------- */
+/* ---------- ROI bars (§03) ---------- */
 function renderRoiBars() {
   const wrap = document.getElementById("roi-bars");
   if (!wrap) return;
@@ -489,8 +597,7 @@ function renderRoiBars() {
     const fillClass = "bar-fill roi-fill arm-fill" + (isBuiltin(r.arm) ? " hatch" : "") + (v === 0 ? " roi-fill-zero" : "");
     return '<div class="bar-row" tabindex="0" role="img" data-arm="' + esc(r.arm) + '" data-tip="' + esc(roiTip(r)) + '"' +
       ' aria-label="' + esc(r.arm + ": ROI at " + state.horizon + " reuses, λ=" + fmtLambda(state.lambdaErr) + ", k=" + fmtK(state.agentPrice) + "×, " + fmtROI(r) + ", Q " + fmtQ(r.Q)) + '">' +
-      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) +
-      (r.upperBound ? '<span class="badge upper-bound">build not metered → $0 (upper bound)</span>' : "") + "</span>" +
+      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) + "</span>" +
       '<span class="bar-track roi-track"><span class="roi-zero" style="left:' + zeroPct.toFixed(2) + '%" aria-hidden="true"></span>' +
       '<span class="' + fillClass + '" style="' + armStyle(r) + ";left:" + left.toFixed(2) + "%;width:" + width.toFixed(2) + '%"></span></span>' +
       '<span class="bar-value">' + esc(fmtROI(r)) + "</span></div>";
@@ -499,8 +606,7 @@ function renderRoiBars() {
     const tip = roiTip(r) + "\ndestructive: Q ≤ 0, ROI " + fmtROI(r) + " by the formula";
     return '<div class="bar-row roi-destructive" tabindex="0" role="img" data-arm="' + esc(r.arm) + '" data-tip="' + esc(tip) + '"' +
       ' aria-label="' + esc(r.arm + ": destructive at λ=" + fmtLambda(state.lambdaErr) + ", Q " + fmtQ(r.Q) + ", ROI " + fmtROI(r)) + '">' +
-      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) +
-      (r.upperBound ? '<span class="badge upper-bound">build not metered → $0 (upper bound)</span>' : "") + "</span>" +
+      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) + "</span>" +
       '<span class="bar-track roi-track roi-destructive-track hatch" aria-hidden="true">' +
       '<span class="roi-zero" style="left:' + zeroPct.toFixed(2) + '%"></span></span>' +
       '<span class="bar-value destructive">destructive</span></div>';
@@ -508,7 +614,7 @@ function renderRoiBars() {
   wrap.innerHTML = html + destHtml;
 }
 
-/* ---------- triangle table (§02) ---------- */
+/* ---------- triangle table (§03) ---------- */
 const SORT_KEYS = {
   rank: (r) => r.rank,
   arm: (r) => r.arm,
@@ -553,13 +659,13 @@ function triangleRowHtml(r, reference) {
     '" aria-label="' + (expanded ? "Hide" : "Show") + " details for " + esc(r.arm) + '">' +
     markerHtml(r) + '<span class="arm-id">' + esc(r.arm) + '</span><span aria-hidden="true">' + (expanded ? "▾" : "▸") + "</span></button>" +
     '<span class="arm-badge">' + esc(r.group) + " · " + esc(r.kindLabel) + "</span>" +
-    (r.upperBound ? upperBadge() : "") + "</div></td>" +
+    "</div></td>" +
     '<td><span class="num-main">' + esc(fmt1(r.P)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmt1(r.W)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmt1(r.U)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmtQ(r.Q)) + "</span></td>" +
-    '<td title="' + esc(r.memoryStatus) + '"><span class="num-main">' + esc(fmtMoney(r.buildUsed)) + "</span>" +
-    (r.buildNotMetered ? '<span class="sub">' + (r.upperBound ? "not metered · upper bound" : "not metered") + "</span>" : "") + "</td>" +
+    '<td title="' + esc(prettyStatus(r.memoryStatus)) + '"><span class="num-main">' + esc(fmtMoney(r.buildUsed)) + "</span>" +
+    (r.localBuild ? '<span class="sub">local build (no API charge)</span>' : "") + "</td>" +
     '<td><span class="num-main">' + esc(fmtMoney(r.agent)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmtPct1(r.agentRatioRaw)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmtROIValue(r.roiAt1)) + "</span></td>" +
@@ -578,8 +684,8 @@ function detailHtml(row) {
     const a = row.perRepeatAgent[i];
     const t = row.perRepeatTotal[i];
     const roiR = row.perRepeatRoi && row.perRepeatRoi[i] != null ? fmtROIValue(row.perRepeatRoi[i]) : "—";
-    const buildLine = row.buildNotMetered ? fmtMoney(b) + " (not metered)" : fmtMoney(b);
-    cards += '<div class="repeat-card' + (row.upperBound ? " repeat-upper" : "") + '"><strong>Repeat ' + (i + 1) + "</strong>" +
+    const buildLine = fmtMoney(b);
+    cards += '<div class="repeat-card"><strong>Repeat ' + (i + 1) + "</strong>" +
       '<div class="sub">' + esc(fmtFields(o.correct)) + " correct · " + esc(fmtFields(o.wrong)) + " wrong · " +
       esc(fmtFields(o.unknown)) + " unknown / " + row.F + "</div>" +
       '<div class="mini-track"><div class="mini-fill" style="' + armStyle(row) + ";width:" +
@@ -588,7 +694,6 @@ function detailHtml(row) {
       "<div>C_agent(k): " + esc(fmtMoney(a)) + "</div>" +
       "<div>C_total(k): " + esc(fmtMoney(t)) + "</div>" +
       '<div>ROI@' + esc(String(state.horizon)) + " (repeat): " + esc(roiR) + "</div>" +
-      (row.upperBound ? '<div class="sub">build not metered → $0 (upper bound)</div>' : "") +
       "</div>";
   }
   let links = "";
@@ -598,9 +703,9 @@ function detailHtml(row) {
   return '<div class="detail-card">' +
     "<h4>" + markerHtml(row) + '<span class="arm-id">' + esc(row.arm) + "</span>" +
     '<span class="arm-badge">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span>" +
-    (row.upperBound ? upperBadge() : "") + "</h4>" +
+    "</h4>" +
     '<p class="small" style="margin:0">' + esc(m.blurb) + " · " +
-    (row.role === "memory" ? "ROI rank " + row.rank + " · " : "reference · ") + esc(row.memoryStatus || "") + "</p>" +
+    (row.role === "memory" ? "ROI rank " + row.rank + " · " : "reference · ") + esc(prettyStatus(row.memoryStatus)) + "</p>" +
     '<p class="small" style="margin:10px 0 0">Correct <strong>' + esc(fmt1(row.P)) +
     "</strong> · Wrong <strong>" + esc(fmt1(row.W)) + "</strong> · Unknown <strong>" + esc(fmt1(row.U)) +
     "</strong> · Q <strong>" + esc(fmtQ(row.Q)) + "</strong> · λ*@" + state.horizon + " <strong>" +
@@ -656,7 +761,7 @@ function updateSortHeaders() {
   });
 }
 
-/* ---------- Performance & Cost detail (§02) ---------- */
+/* ---------- Performance & Cost detail (§03) ---------- */
 function rangePct(v, scaleMax) {
   if (!(scaleMax > 0)) return 0;
   return Math.max(0, Math.min(100, (Number(v) / scaleMax) * 100));
@@ -712,17 +817,17 @@ function renderPerformance() {
 function costRowHtml(r, rankLabel, reference, scaleMax) {
   const badge = rankArmBadge(r, reference);
   const rangeText = fmtRangeMoney(r.totalRange[0], r.totalRange[1]);
-  const buildMain = r.buildNotMetered ? "$0 (not metered → upper bound)" : fmtMoney(r.buildUsed);
+  const buildMain = fmtMoney(r.buildUsed);
   const aria = "C_total range " + rangeText + ", mean " + fmtMoney(r.total) + ", min–max of 5 published simulated repeats";
   return '<tr class="arm-row' + (reference ? " ref-row" : "") + '" style="' + armStyle(r) + '">' +
     '<td class="mono rank-num">' + esc(rankLabel) + "</td>" +
     '<td><div class="arm-cell">' + markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(badge) + "</span>" +
-    (r.upperBound ? upperBadge() : "") + "</div></td>" +
+    "</div></td>" +
     '<td><span class="num-main">' + esc(fmtMoney(r.total)) + "</span></td>" +
     renderRangeCell(r.totalRange[0], r.totalRange[1], r.total, scaleMax, rangeText, r, aria) +
-    '<td title="' + esc(r.memoryStatus) + '"><span class="num-main">' + esc(buildMain) +
-    '</span><span class="sub">' + esc(statusShort(r.memoryStatus.split(", ").filter(Boolean))) + "</span></td>" +
+    '<td title="' + esc(prettyStatus(r.memoryStatus)) + '"><span class="num-main">' + esc(buildMain) +
+    '</span><span class="sub">' + esc(prettyStatus(r.memoryStatus)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmtMoney(r.agent)) + "</span></td>" +
     '<td><span class="num-main">' + esc(fmtRatio(r.agentRatioRaw)) + "</span></td></tr>";
 }
@@ -745,7 +850,7 @@ function renderCostTable() {
   if (cap) {
     cap.textContent = "One build + one run; C_total(k) = C_build + C_agent(k); C_agent and C_total include k = " +
       fmtK(state.agentPrice) + "× (agent price multiplier); C_build is not scaled. The range is the actual min–max of the 5 published simulated per-repeat costs (direct values, not a derived normalised spread). " +
-      "sqlite_fts5 build is not metered → $0 (upper bound). Components are rounded independently to 4 decimals; totals and CSV use unrounded values. Does not depend on N, λ or the filter.";
+      "Local computation and storage are not billed as an API charge; sqlite_fts5 has a local build at $0 (no API charge). Components are rounded independently to 4 decimals; totals and CSV use unrounded values. Does not depend on N, λ or the filter.";
   }
 }
 
@@ -764,12 +869,11 @@ function renderCostStack() {
     const tip = "C_build: " + buildText(r) + "\nC_agent(k=" + fmtK(state.agentPrice) + "×): " + fmtMoney(r.agent) +
       "\nC_total(k=" + fmtK(state.agentPrice) + "×): " + fmtMoney(r.total) +
       "\nSimulated empty-cache prices; judge excluded." +
-      (r.memoryStatus ? "\nMetering: " + r.memoryStatus : "") +
-      (r.upperBound ? "\nbuild not metered → $0 (upper bound)" : "");
+      (r.memoryStatus ? "\nMetering: " + prettyStatus(r.memoryStatus) : "") +
+      (r.localBuild ? "\nlocal build (no API charge)" : "");
     return '<div class="bar-row bar-row-cost" style="' + armStyle(r) + '" tabindex="0" role="img" data-arm="' + esc(r.arm) + '" data-tip="' + esc(tip) + '"' +
       ' aria-label="' + esc(r.arm + ": total cost " + fmtMoney(r.total) + " at k = " + fmtK(state.agentPrice) + "×") + '">' +
-      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) + badge +
-      (r.upperBound ? '<span class="badge upper-bound">build not metered → $0 (upper bound)</span>' : "") + "</span>" +
+      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) + badge + "</span>" +
       '<span class="bar-track stack-track">' +
       '<span class="stack-seg stack-seg-build' + hatch + (r.buildUsed === 0 ? " stack-seg-zero" : "") + '" style="' + armStyle(r) + ";width:" + buildPct.toFixed(2) + '%"></span>' +
       '<span class="stack-seg stack-seg-agent' + hatch + '" style="' + armStyle(r) + ";width:" + agentPct.toFixed(2) + '%"></span>' +
@@ -859,8 +963,7 @@ function renderRoiCurves() {
       const v = roiAtN(r, N, base.V);
       if (v == null) continue;
       const x = X(N), y = Y(v);
-      const label = r.arm + ": ROI at " + N + " reuses, λ=" + fmtLambda(state.lambdaErr) + ", k=" + fmtK(state.agentPrice) + "×, " + fmtROIValue(v) + ", Q " + fmtQ(r.Q) +
-        (r.upperBound ? " (build not metered → $0, upper bound)" : "");
+      const label = r.arm + ": ROI at " + N + " reuses, λ=" + fmtLambda(state.lambdaErr) + ", k=" + fmtK(state.agentPrice) + "×, " + fmtROIValue(v) + ", Q " + fmtQ(r.Q);
       let shape;
       if (isBuiltin(r.arm)) {
         const pts = x.toFixed(1) + "," + (y - 6).toFixed(1) + " " + (x + 6).toFixed(1) + "," + y.toFixed(1) + " " +
@@ -904,15 +1007,13 @@ function renderRoiCurves() {
     : " All 13 memory arms are non-destructive at λ=" + fmtLambda(state.lambdaErr) + ".";
   note.textContent = "Lines are ROI(N) at λ=" + fmtLambda(state.lambdaErr) + " and agent price × k=" + fmtK(state.agentPrice) +
     "× for N = 1…20 reuses of the " + plotted.length + " non-destructive memory arms, simulated empty-cache prices, judge excluded; raw_history is the 0% line and no_memory (calibration) has no curve. " +
-    (plotted.some((r) => r.upperBound) ? "sqlite_fts5 is an upper bound (build not metered → $0). " : "") +
     destText + " " + (inRange ? "The dashed marker is the current horizon N = " + N + "." : "Current N outside chart range — no marker is drawn.");
 }
 
-/* ---------- λ sensitivity table (§03) ---------- */
+/* ---------- λ sensitivity table (§04) ---------- */
 function armCell(r, badge) {
   return '<div class="arm-cell">' + markerHtml(r) + '<span class="arm-id">' + esc(r.arm) + "</span>" +
-    (badge ? '<span class="arm-badge">' + esc(badge) + "</span>" : "") +
-    (r.upperBound ? upperBadge() : "") + "</div>";
+    (badge ? '<span class="arm-badge">' + esc(badge) + "</span>" : "") + "</div>";
 }
 function renderLambdaTable() {
   const tbody = document.getElementById("lambda-body");
@@ -959,13 +1060,13 @@ function renderLambdaTable() {
       "λ* is the error penalty at which ROI@" + state.horizon + " = 0 at the current N and k (— when W = 0); the verdict rounds N* up (ceil). Reference rows are not ranked.";
     if (sql1) {
       text += " At λ=1 sqlite_fts5 is #" + sql1.rank + " with " + fmtROI(sql1) +
-        " because C_build = $0 (build not metered) — a documented upper bound, not free memory.";
+        " because its local build is $0 (no API charge).";
     }
     cap.textContent = text;
   }
 }
 
-/* ---------- N* at different λ (§03) ---------- */
+/* ---------- N* at different λ (§04) ---------- */
 function lambdaNStarCell(row, lam) {
   if (!row) return "—";
   if (row.role === "baseline") return "—";
@@ -989,8 +1090,7 @@ function renderNStarTable() {
     for (const lam of axis) {
       const r = byLam[lam].get(baseRow.arm);
       const text = lambdaNStarCell(r, lam);
-      cells += '<td title="' + esc(r.arm + " at λ=" + lam + ": " + MODEL.verdictText(r, state.horizon, lam)) + '"><span class="num-main">' + esc(text) + "</span>" +
-        (r.upperBound && r.nstarKind === "zero" ? ' <span class="badge upper-bound">upper bound</span>' : "") + "</td>";
+      cells += '<td title="' + esc(r.arm + " at λ=" + lam + ": " + MODEL.verdictText(r, state.horizon, lam)) + '"><span class="num-main">' + esc(text) + "</span></td>";
     }
     parts.push('<tr class="arm-row" style="' + armStyle(baseRow) + '"><td>' + armCell(baseRow, null) + "</td>" + cells + "</tr>");
   }
@@ -1010,7 +1110,7 @@ function renderNStarTable() {
   if (metaEl) metaEl.textContent = "at k=" + fmtK(state.agentPrice) + "×; simulated";
 }
 
-/* ---------- variation over the 5 repeats (§03) ---------- */
+/* ---------- variation over the 5 repeats (§04) ---------- */
 function renderSpreadTable() {
   const tbody = document.getElementById("spread-body");
   if (!tbody) return;
@@ -1041,7 +1141,7 @@ function renderSpreadTable() {
   }
 }
 
-/* ---------- booked vs simulated comparison (§03) ---------- */
+/* ---------- booked vs simulated comparison (§04) ---------- */
 function renderBookedTable() {
   const tbody = document.getElementById("booked-body");
   if (!tbody) return;
@@ -1057,8 +1157,8 @@ function renderBookedTable() {
     const isRef = r.role === "baseline";
     const roiB = isRef ? "0% (—)" : fmtROIValue(r.roiBooked) + " (" + r.rankBooked + ")";
     const roiS = isRef ? "0% (—)" : fmtROIValue(r.roiSim) + " (" + r.rankSim + ")";
-    const buildB = r.bookedBuildNotMetered ? "$0 (not metered)" : fmtMoney(r.bookedBuild);
-    const buildS = r.buildNotMetered ? "$0 (not metered → upper bound)" : fmtMoney(r.simBuild);
+    const buildB = fmtMoney(r.bookedBuild);
+    const buildS = fmtMoney(r.simBuild);
     return '<tr class="arm-row' + (isRef ? " ref-row" : "") + '" style="' + armStyle(r) + '">' +
       "<td>" + armCell(r, isRef ? "baseline" : null) + "</td>" +
       '<td><span class="num-main">' + esc(buildB) + "</span></td>" +
@@ -1115,6 +1215,7 @@ function renderMethodExample() {
 /* ---------- unified dynamic render ---------- */
 function renderDynamic() {
   if (!state.data || !state.rows.length) return;
+  renderIndex();
   renderVerdict();
   renderReferences(state.rows);
   renderRoiBars();
@@ -1369,7 +1470,7 @@ function showSimulatedError() {
   clearVerdictWithError("Not rendered: data/cost-simulated.json failed validation or could not load — no booked-as-simulated fallback is shown.");
 }
 function ensureDynamicEmptyOnError() {
-  for (const id of ["verdict-body", "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body", "spread-body", "booked-body", "roi-bars", "roi-curves", "cost-stack"]) {
+  for (const id of ["index-chart", "index-references", "index-ranges", "verdict-body", "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body", "spread-body", "booked-body", "roi-bars", "roi-curves", "cost-stack"]) {
     const el = document.getElementById(id);
     if (el) el.innerHTML = "";
   }

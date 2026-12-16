@@ -6,7 +6,7 @@
    All prices on the page are simulated empty-cache prices from
    data/cost-simulated.json (summary v4 via tools/cost_snapshot.py); the
    judge is excluded. Booked prices from leaderboard.json are only used by
-   bookedComparison() for the §03 comparison table.
+   bookedComparison() for the §04 comparison table.
 
    Accuracy comes solely from the independent rubric review of recorded
    values (reviewer: opencode/deepseek-v4.1-flash, 2026-12-15), not from a
@@ -21,8 +21,8 @@ const GENERATED_BY = "tools/cost_snapshot.py";
 const SCHEMA_VERSION = 1;
 const MEAN_TOLERANCE = 1e-6;
 const TOTAL_TOLERANCE = 1e-8;
-const NOT_METERED_REASON = "no metered memory leg";
 const LAMBDA_AXIS = [1, 2, 5, 10, 20];
+const INDEX_RANGE_ZERO_SCORE = 100;
 
 function canonicalDataset(id) {
   return id === HISTORICAL_DATASET ? CANONICAL_DATASET : (id || CANONICAL_DATASET);
@@ -44,10 +44,6 @@ function roleOf(arm) {
   if (arm === "raw_history") return "baseline";
   if (arm === "no_memory") return "calibration";
   return "memory";
-}
-
-function isUpperBoundArm(arm) {
-  return arm === "sqlite_fts5";
 }
 
 function baselineOf(simulated, fieldsTotal, k) {
@@ -350,8 +346,7 @@ function deriveArm(lbArm, simArm, outcomesEntry, baseK, N, lam, k) {
   const destructive = role === "memory" && Q <= 0;
   const lambdaStar = W > 0 ? (F - U - cAtN / baseK.V) / W : null;
   const statusRaw = Array.isArray(lbArm.memory_cost_status) ? lbArm.memory_cost_status : [];
-  const buildNotMetered = role === "memory" &&
-    (statusRaw.indexOf("not_applicable") !== -1 || isUpperBoundArm(arm));
+  const localBuild = role === "memory" && statusRaw.indexOf("not_applicable") !== -1;
   let nstarKind, nstarValue, nstarForSort;
   if (role === "baseline") {
     nstarKind = "baseline"; nstarValue = null; nstarForSort = Infinity;
@@ -392,8 +387,7 @@ function deriveArm(lbArm, simArm, outcomesEntry, baseK, N, lam, k) {
     F: F,
     P: P, W: W, U: U, Q: Q, A: A,
     buildUsed: buildUsed,
-    buildNotMetered: buildNotMetered,
-    upperBound: isUpperBoundArm(arm),
+    localBuild: localBuild,
     agent0: agent0,
     agent: agent,
     total: total,
@@ -458,6 +452,134 @@ function deriveArms(leaderboard, outcomes, simulated, N, lam, k) {
   return rows;
 }
 
+/* ---------- MemROI Index (§01): three normalised 0–100 axes ----------
+   A = 100 * P / F (accuracy; P = correct_mean),
+   B = 100 * (max_build - C_build) / (max_build - min_build),
+   G = 100 * (max_agent - C_agent) / (max_agent - min_agent),
+   I = (A + B + G) / 3 with equal weights 1/3. Min/max ranges are computed
+   over all arms in leaderboard.json (including reference anchors). Purely
+   associative; independent of N, lambda and k (simulated k = 1x means). */
+
+function lowerIsBetterScore(value, min, max) {
+  if (!isNumber(value) || !isNumber(min) || !isNumber(max)) {
+    throw new Error("lowerIsBetterScore: expected finite numbers, got " +
+      JSON.stringify([value, min, max]));
+  }
+  if (!(max > min)) return INDEX_RANGE_ZERO_SCORE;
+  const score = 100 * (max - value) / (max - min);
+  return Math.min(100, Math.max(0, score));
+}
+
+function compareIndexRows(a, b) {
+  for (const pair of [["a", a], ["b", b]]) {
+    const label = pair[0], row = pair[1];
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      throw new Error("compareIndexRows: " + label + " must be an index row object");
+    }
+    for (const key of ["I", "A", "buildUsed", "agent0"]) {
+      if (!isNumber(row[key])) {
+        throw new Error("compareIndexRows: " + label + "." + key + " must be a finite number, got " +
+          JSON.stringify(row[key]));
+      }
+    }
+    if (typeof row.arm !== "string" || !row.arm) {
+      throw new Error("compareIndexRows: " + label + ".arm must be a non-empty string");
+    }
+  }
+  return (b.I - a.I) || (b.A - a.A) ||
+    ((a.buildUsed + a.agent0) - (b.buildUsed + b.agent0)) ||
+    a.arm.localeCompare(b.arm);
+}
+
+function indexArmLookup(collection, what) {
+  if (collection instanceof Map) return collection;
+  if (collection && typeof collection === "object" && Array.isArray(collection.arms)) {
+    return new Map(collection.arms.map((entry) => [entry && entry.arm, entry]));
+  }
+  throw new Error("memroiIndex: " + what + " must be a Map or an object with an arms list");
+}
+
+function finiteIndexNumber(value, what) {
+  if (!isNumber(value)) {
+    throw new Error("memroiIndex: " + what + ": expected a finite number, got " + JSON.stringify(value));
+  }
+  return value;
+}
+
+function memroiIndex(leaderboard, outcomes, simulated) {
+  if (!leaderboard || !Array.isArray(leaderboard.arms) || !leaderboard.arms.length) {
+    throw new Error("memroiIndex: leaderboard must list arms");
+  }
+  const outcomeByArm = indexArmLookup(outcomes, "outcomes");
+  const simByArm = indexArmLookup(simulated, "simulated");
+  const rawF = outcomes && outcomes.fields_total != null
+    ? outcomes.fields_total
+    : (leaderboard.fields_total != null ? leaderboard.fields_total : FIELDS_DEFAULT);
+  if (!isNumber(rawF) || rawF < 0) {
+    throw new Error("memroiIndex: fields_total must be a non-negative finite number, got " + JSON.stringify(rawF));
+  }
+  const F = rawF;
+  const rawRows = leaderboard.arms.map((lbArm) => {
+    if (!lbArm || typeof lbArm.arm !== "string" || !lbArm.arm) {
+      throw new Error("memroiIndex: leaderboard arm entry must have a name");
+    }
+    const arm = lbArm.arm;
+    const out = outcomeByArm instanceof Map ? outcomeByArm.get(arm) : outcomeByArm[arm];
+    if (!out) throw new Error("memroiIndex: missing outcome for " + arm);
+    const simArm = simByArm instanceof Map ? simByArm.get(arm) : simByArm[arm];
+    if (!simArm) throw new Error("memroiIndex: missing simulated price for " + arm);
+    const P = finiteIndexNumber(out.correct_mean, arm + " correct_mean");
+    if (P < 0 || P > F) {
+      throw new Error("memroiIndex: " + arm + " correct_mean must be within 0.." + F + ", got " + P);
+    }
+    const buildUsed = finiteIndexNumber(simArm.memory_usd_mean, arm + " memory_usd_mean");
+    if (buildUsed < 0) throw new Error("memroiIndex: " + arm + " memory_usd_mean must be >= 0");
+    const agent0 = finiteIndexNumber(simArm.agent_usd_mean, arm + " agent_usd_mean");
+    if (agent0 < 0) throw new Error("memroiIndex: " + arm + " agent_usd_mean must be >= 0");
+    const role = roleOf(arm);
+    const statusRaw = Array.isArray(lbArm.memory_cost_status) ? lbArm.memory_cost_status : [];
+    return {
+      arm: arm,
+      role: role,
+      P: P,
+      F: F,
+      buildUsed: buildUsed,
+      agent0: agent0,
+      total: buildUsed + agent0,
+      rank: null,
+      localBuild: role === "memory" && statusRaw.indexOf("not_applicable") !== -1,
+    };
+  });
+  const buildMin = minOf(rawRows.map((r) => r.buildUsed));
+  const buildMax = maxOf(rawRows.map((r) => r.buildUsed));
+  const agentMin = minOf(rawRows.map((r) => r.agent0));
+  const agentMax = maxOf(rawRows.map((r) => r.agent0));
+  const weights = { A: 1 / 3, B: 1 / 3, G: 1 / 3 };
+  for (const r of rawRows) {
+    const A = F > 0 ? (100 * r.P) / F : 0;
+    const B = lowerIsBetterScore(r.buildUsed, buildMin, buildMax);
+    const G = lowerIsBetterScore(r.agent0, agentMin, agentMax);
+    r.A = A;
+    r.B = B;
+    r.G = G;
+    r.I = (A + B + G) / 3;
+  }
+  const ranked = rawRows.filter((r) => r.role === "memory").slice().sort(compareIndexRows);
+  ranked.forEach((r, i) => { r.rank = i + 1; });
+  const reference = rawRows.filter((r) => r.role !== "memory");
+  return {
+    rows: ranked.concat(reference),
+    ranked: ranked,
+    reference: reference,
+    ranges: {
+      F: F,
+      build: { min: buildMin, max: buildMax },
+      agent: { min: agentMin, max: agentMax },
+    },
+    weights: weights,
+  };
+}
+
 function bookedComparison(leaderboard, outcomes, simulated, opts) {
   const o = opts || {};
   const N = o.N == null ? LAYER1.N : o.N;
@@ -478,16 +600,17 @@ function bookedComparison(leaderboard, outcomes, simulated, opts) {
     if (!out) throw new Error("field-outcomes: missing arm " + arm);
     const P = Number(out.correct_mean), W = Number(out.incorrect_mean), U = Number(out.unknown_mean);
     const Q = fieldsTotal - U - lam * W;
+    const role = roleOf(arm);
     const bookedStatus = Array.isArray(lbArm.memory_cost_status) ? lbArm.memory_cost_status : [];
     const bookedBuildRaw = lbArm.memory_cost_usd_mean;
-    const bookedNotMetered = bookedBuildRaw == null || bookedStatus.indexOf("not_applicable") !== -1;
-    const buildBooked = bookedNotMetered ? 0 : Number(bookedBuildRaw);
+    const bookedMissing = bookedBuildRaw == null || bookedStatus.indexOf("not_applicable") !== -1;
+    const bookedLocalBuild = role === "memory" && bookedMissing;
+    const buildBooked = bookedMissing ? 0 : Number(bookedBuildRaw);
     const agentBooked0 = Number(lbArm.cost_agent_usd_mean);
     const agentBooked = k * agentBooked0;
     const buildSim = Number(simArm.memory_usd_mean);
     const agentSim0 = Number(simArm.agent_usd_mean);
     const agentSim = k * agentSim0;
-    const role = roleOf(arm);
     const cBooked = buildBooked / N + agentBooked;
     const cSim = buildSim / N + agentSim;
     const roiBooked = role === "baseline" ? 0 : (cBooked > 0 ? (Q * baseBooked.V) / cBooked - 1 : null);
@@ -497,7 +620,7 @@ function bookedComparison(leaderboard, outcomes, simulated, opts) {
       role: role,
       P: P,
       bookedBuild: buildBooked,
-      bookedBuildNotMetered: bookedNotMetered,
+      bookedLocalBuild: bookedLocalBuild,
       simBuild: buildSim,
       bookedAgent: agentBooked,
       simAgent: agentSim,
@@ -505,7 +628,7 @@ function bookedComparison(leaderboard, outcomes, simulated, opts) {
       roiSim: roiSim,
       rankBooked: null,
       rankSim: null,
-      buildNotMetered: isUpperBoundArm(arm),
+      localBuild: bookedLocalBuild,
     };
   });
   const rankColumn = (key) => {
@@ -572,10 +695,8 @@ function verdictText(row, N, lam) {
   if (kind === "never") return "Never pays back (D ≤ 0)";
   if (kind === "zero-build") return "Pays back from the 1st use; C_build = $0";
   if (kind === "first-use") return "Pays back from the 1st use";
-  if (kind === "from-reuse") return "Pays back from reuse " + ceilNStar(row.nstarValue) +
-    (row.upperBound ? " (upper bound)" : "");
-  return "Not yet at N=" + N + " — pays back at reuse " + ceilNStar(row.nstarValue) +
-    (row.upperBound ? " (upper bound)" : "");
+  if (kind === "from-reuse") return "Pays back from reuse " + ceilNStar(row.nstarValue);
+  return "Not yet at N=" + N + " — pays back at reuse " + ceilNStar(row.nstarValue);
 }
 
 function csvCell(v) {
@@ -595,7 +716,7 @@ function csvView(rows, layer1Rows, opts) {
     "lambda_error", "horizon_n", "agent_price_multiplier",
     "c_build_usd_used", "c_build_usd_mean", "agent_usd_mean", "c_agent_usd_k", "c_total_usd",
     "roi_at_1", "roi_at_n", "roi_at_inf", "n_star", "delta_usd_at_n", "cpcf_at_n", "lambda_star_at_n",
-    "destructive", "upper_bound", "agent_pct_of_raw_history", "agent_vs_raw_history", "correct_vs_raw_history",
+    "destructive", "local_build", "agent_pct_of_raw_history", "agent_vs_raw_history", "correct_vs_raw_history",
     "correct_min", "correct_max", "c_build_per_repeat_min", "c_build_per_repeat_max",
     "c_agent_per_repeat_min", "c_agent_per_repeat_max", "c_total_per_repeat_min", "c_total_per_repeat_max",
     "repeat_ids", "source_runs", "q_per_repeat", "roi_at_n_per_repeat", "rank_per_repeat",
@@ -612,7 +733,7 @@ function csvView(rows, layer1Rows, opts) {
       r.buildUsed, r.buildUsed, r.agent0, r.agent, r.total,
       r.roiAt1, r.roi, r.roiInf, nstar, r.deltaAtN, r.cpcfAtN == null ? "" : r.cpcfAtN,
       r.lambdaStar == null ? "" : r.lambdaStar,
-      r.destructive ? "true" : "false", r.upperBound ? "true" : "false",
+      r.destructive ? "true" : "false", r.localBuild ? "true" : "false",
       r.agentRatioRaw, r.agentRatioRaw, r.correctVsRaw,
       r.correctRange[0], r.correctRange[1],
       r.buildRange[0], r.buildRange[1],
@@ -633,11 +754,12 @@ function csvView(rows, layer1Rows, opts) {
 const model = {
   CANONICAL_DATASET, HISTORICAL_DATASET, DATASET_ALIASES, LAYER1, FIELDS_DEFAULT,
   LAMBDA_AXIS, GENERATED_BY,
-  canonicalDataset, roleOf, isUpperBoundArm, meanOf, minOf, maxOf, ceilNStar,
+  canonicalDataset, roleOf, meanOf, minOf, maxOf, ceilNStar,
   baselineOf, bookedBaselineOf, validateOutcomes, validateSimulated,
   perRepeatSpread, perRepeatRoi, deriveArm, deriveArms,
   bookedComparison, lambdaSensitivity, verdictKind, verdictText,
-  csvCell, csvView,
+  csvCell, csvView, INDEX_RANGE_ZERO_SCORE,
+  lowerIsBetterScore, compareIndexRows, memroiIndex,
 };
 
 if (typeof module !== "undefined" && module.exports) module.exports = model;

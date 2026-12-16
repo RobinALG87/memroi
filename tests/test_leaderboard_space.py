@@ -22,6 +22,7 @@ EXPECTED_SHA256 = {
     "leaderboard.json": "860c5c197931de024220a90b6b204ddf10f224e3dca1e57ed79346a61facd729",
     "leaderboard.csv": "4ed5b84c6c6bf9b352225690bf8747da1622929491b9e1d84c285bb4935fc045",
     "field-outcomes.json": "a28962644fe8d4cbf62351638ae9b6c52647c46d10105a02b975f1aa76421b2d",
+    "cost-simulated.json": "102c48ca4e310d7b71bce4cf526a0ec78d0632c85b23d34feb1fba257b5f1171",
 }
 F = 110
 LAMBDA_AXIS = (1, 2, 5, 10, 20)
@@ -62,6 +63,7 @@ def _space_texts():
         SPACE / "README.md",
         ASSETS / "app.js",
         ASSETS / "model.js",
+        ASSETS / "style.css",
     ]
     return {
         p.relative_to(SPACE).as_posix(): p.read_text(encoding="utf-8") for p in paths
@@ -83,6 +85,22 @@ def test_no_banned_review_wording_or_cyrillic_or_booked_numbers():
         assert not re.search(r'"booked"', text), name
 
 
+def test_no_upper_bound_or_not_metered_lexicon_in_space_files():
+    texts = _space_texts()
+    banned = (
+        "upper bound",
+        "upper-bound",
+        "upperbound",
+        "build not metered",
+        "not metered",
+        "not free memory",
+    )
+    for name, text in texts.items():
+        lowered = text.lower()
+        for phrase in banned:
+            assert phrase not in lowered, f"{name}: {phrase}"
+
+
 def test_required_space_texts_and_structure():
     html = (SPACE / "index.html").read_text(encoding="utf-8")
     readme = (SPACE / "README.md").read_text(encoding="utf-8")
@@ -91,8 +109,15 @@ def test_required_space_texts_and_structure():
     combined = "\n".join([html, readme, app, model])
     required = [
         "cost-simulated.json",
-        "build not metered",
-        "upper bound",
+        "MemROI Index",
+        "memory histogram",
+        "Accuracy",
+        "Build cost",
+        "Agent cost",
+        "normalised",
+        "equal weights",
+        "local build",
+        "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
         "658 judged field rows",
         "language model",
@@ -114,14 +139,23 @@ def test_required_space_texts_and_structure():
         assert token.lower() in combined.lower(), token
     # Layer structure and anchors
     for anchor in [
+        'id="memroi-index"',
         'id="verdict"',
         'id="why"',
         'id="robustness"',
         'id="method"',
         'id="data"',
+        'id="index-title"',
+        'id="index-intro"',
+        'id="index-chart"',
+        'id="index-legend"',
+        'id="index-ranges"',
+        'id="index-references"',
+        'id="index-caption"',
     ]:
         assert anchor in html, anchor
     for href in [
+        'href="#memroi-index"',
         'href="#verdict"',
         'href="#why"',
         'href="#robustness"',
@@ -129,6 +163,40 @@ def test_required_space_texts_and_structure():
         'href="#data"',
     ]:
         assert href in html, href
+    for heading in [
+        '<span class="sec-no">01</span>MemROI Index — memory histogram',
+        '<span class="sec-no">02</span>Verdict',
+        '<span class="sec-no">03</span>Why',
+        '<span class="sec-no">04</span>Robustness',
+        '<span class="sec-no">05</span>Method',
+        '<span class="sec-no">06</span>Data',
+    ]:
+        assert heading in html, heading
+    import re as _re
+    nav_match = _re.search(r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', html, _re.S)
+    assert nav_match, "masthead nav missing"
+    nav = nav_match.group(1)
+    nav_order = [
+        'href="#memroi-index"',
+        'href="#verdict"',
+        'href="#why"',
+        'href="#robustness"',
+        'href="#method"',
+        'href="#data"',
+    ]
+    positions = [nav.index(item) for item in nav_order]
+    assert positions == sorted(positions), "nav order"
+    for label in [">Index<", ">Verdict<", ">Why<", ">Robustness<", ">Method<", ">Data<"]:
+        assert label in nav, label
+    # §01 rows inherit per-arm colours from ARM_META (armMetaOf fallback for rows without hue/lightL)
+    assert "if (x.hue == null && x.lightL == null && typeof x.arm === \"string\") return meta(x.arm);" in app
+    assert "function indexRowHtml(r)" in app and "armStyle(r)" in app and "markerHtml(r)" in app
+    assert "function indexRefRowHtml(r)" in app and "armStyle(r)" in app and "markerHtml(r)" in app
+    # §01 rendered from base snapshots, independent of controls
+    assert "state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated)" in app
+    assert "function renderIndex()" in app
+    for ident in ['"index-chart"', '"index-references"', '"index-ranges"']:
+        assert ident in app, ident
     assert (
         'id="efficiency"' not in html
         and 'id="performance-cost"' not in html
@@ -203,7 +271,7 @@ def _ceil_nstar(v):
     return math.ceil(v - 1e-9)
 
 
-def _verdict_text(arm, role, destructive, nstar_kind, nstar_value, N, lam, upper):
+def _verdict_text(arm, role, destructive, nstar_kind, nstar_value, N, lam):
     if role == "baseline":
         return "Baseline — ROI 0% by definition"
     if role == "calibration":
@@ -216,10 +284,9 @@ def _verdict_text(arm, role, destructive, nstar_kind, nstar_value, N, lam, upper
         return "Pays back from the 1st use; C_build = $0"
     if nstar_value <= 1:
         return "Pays back from the 1st use"
-    suffix = " (upper bound)" if upper else ""
     if nstar_value <= N:
-        return f"Pays back from reuse {_ceil_nstar(nstar_value)}{suffix}"
-    return f"Not yet at N={N} — pays back at reuse {_ceil_nstar(nstar_value)}{suffix}"
+        return f"Pays back from reuse {_ceil_nstar(nstar_value)}"
+    return f"Not yet at N={N} — pays back at reuse {_ceil_nstar(nstar_value)}"
 
 
 def _py_derive(lb, fo, sim, N, lam, k):
@@ -307,7 +374,8 @@ def _py_derive(lb, fo, sim, N, lam, k):
             "lambda_star": lambda_star,
             "cpcf": cpcf,
             "destructive": destructive,
-            "upper": name == "sqlite_fts5",
+            "local_build": role == "memory"
+            and "not_applicable" in (arm.get("memory_cost_status") or []),
             "per_repeat_q": qs,
             "per_repeat_roi": roi_r,
             "per_repeat_build": b_r,
@@ -321,7 +389,6 @@ def _py_derive(lb, fo, sim, N, lam, k):
                 nstar_value,
                 N,
                 lam,
-                name == "sqlite_fts5",
             ),
             "rank": None,
         }
@@ -415,6 +482,74 @@ def _py_booked(lb, fo, sim):
     }
 
 
+def _py_index(lb, fo, sim):
+    fields = fo["fields_total"]
+    sim_by = {a["arm"]: a for a in sim["arms"]}
+    out_by = {a["arm"]: a for a in fo["arms"]}
+    rows = []
+    for arm in lb["arms"]:
+        name = arm["arm"]
+        o = out_by[name]
+        s = sim_by[name]
+        role = (
+            "baseline"
+            if name == "raw_history"
+            else "calibration"
+            if name == "no_memory"
+            else "memory"
+        )
+        P = o["correct_mean"]
+        build = s["memory_usd_mean"]
+        agent0 = s["agent_usd_mean"]
+        status = arm.get("memory_cost_status") or []
+        rows.append(
+            {
+                "arm": name,
+                "role": role,
+                "P": P,
+                "F": fields,
+                "build": build,
+                "agent0": agent0,
+                "total": build + agent0,
+                "rank": None,
+                "local_build": role == "memory" and "not_applicable" in status,
+            }
+        )
+    b_min = min(r["build"] for r in rows)
+    b_max = max(r["build"] for r in rows)
+    a_min = min(r["agent0"] for r in rows)
+    a_max = max(r["agent0"] for r in rows)
+
+    def lower(value, lo, hi):
+        if not (hi > lo):
+            return 100.0
+        return min(100.0, max(0.0, 100.0 * (hi - value) / (hi - lo)))
+
+    for r in rows:
+        r["A"] = 100.0 * r["P"] / fields if fields > 0 else 0.0
+        r["B"] = lower(r["build"], b_min, b_max)
+        r["G"] = lower(r["agent0"], a_min, a_max)
+        r["I"] = (r["A"] + r["B"] + r["G"]) / 3.0
+    ranked = sorted(
+        [r for r in rows if r["role"] == "memory"],
+        key=lambda r: (-r["I"], -r["A"], r["build"] + r["agent0"], r["arm"]),
+    )
+    for i, r in enumerate(ranked, 1):
+        r["rank"] = i
+    reference = [r for r in rows if r["role"] != "memory"]
+    return {
+        "rows": ranked + reference,
+        "ranked": ranked,
+        "reference": reference,
+        "ranges": {
+            "F": fields,
+            "build": {"min": b_min, "max": b_max},
+            "agent": {"min": a_min, "max": a_max},
+        },
+        "weights": {"A": 1.0 / 3.0, "B": 1.0 / 3.0, "G": 1.0 / 3.0},
+    }
+
+
 # ---------------------------------------------------- Node model bridge output
 
 NODE_SCRIPT = r"""
@@ -444,6 +579,8 @@ for (const lam of [1, 2, 5, 10, 20]) {
           per_repeat_q: r.perRepeatQ, per_repeat_roi: r.perRepeatRoi,
           rank_per_repeat: r.rankPerRepeat, roi_range: r.roiRange, rank_range: r.rankRange,
           destructive: r.destructive,
+          local_build: r.localBuild,
+          upper_bound: "upperBound" in r,
         };
       }
       grid[lam + "-" + N + "-" + k] = out;
@@ -483,11 +620,31 @@ const validationProbes = {
     a.total_usd_mean = 0.01 + a.agent_usd_mean;
   }),
 };
+const index = M.memroiIndex(lb, outcomes, sim);
+const indexOut = {
+  rows: index.rows.map((r) => ({
+    arm: r.arm, role: r.role, P: r.P, F: r.F, A: r.A, B: r.B, G: r.G, I: r.I,
+    build: r.buildUsed, agent0: r.agent0, total: r.total, rank: r.rank,
+    local_build: r.localBuild,
+  })),
+  ranked: index.ranked.map((r) => r.arm),
+  reference: index.reference.map((r) => r.arm),
+  ranges: index.ranges,
+  weights: index.weights,
+};
+const layer1Rows = M.deriveArms(lb, outcomes, sim, 10, 10, 1);
+const csvRows = layer1Rows.filter((r) => r.role === "memory").slice().sort((a, b) => a.rank - b.rank);
+const csv = M.csvView(csvRows, layer1Rows, { horizon: 10, lambda: 10, k: 1 });
+const csvOut = {
+  header: csv.header,
+  rows: csv.lines.slice(1),
+  verdicts: csvRows.map((r) => M.verdictText(r, 10, 10)),
+};
 const badFo = JSON.parse(JSON.stringify(fo));
 badFo.arms[0].correct_mean += 1;
 let outcomesThrow = false;
 try { M.validateOutcomes(lb, badFo); } catch (e) { outcomesThrow = true; }
-console.log(JSON.stringify({ grid, booked: bookedOut, validationProbes, outcomesThrow }));
+console.log(JSON.stringify({ grid, booked: bookedOut, index: indexOut, csv: csvOut, validationProbes, outcomesThrow }));
 """
 
 
@@ -557,6 +714,8 @@ def test_grid_matches_independent_python_model():
                     assert g["destructive"] == exp["destructive"], (
                         label + " destructive"
                     )
+                    assert g["local_build"] == exp["local_build"], label + " local_build"
+                    assert g["upper_bound"] is False, label + " no upperBound flag"
                     for i in range(5):
                         _close(
                             g["per_repeat_q"][i],
@@ -641,6 +800,116 @@ def test_control_values_match_plan_facts():
     _close(grid["10-10-1"]["no_memory"]["roi"], -1.0, 1e-12, "no_memory ROI")
     _close(grid["10-20-1"]["ledgermind"]["roi"], 5.10, 0.01, "ledgermind N=20 ROI")
     _close(grid["20-10-1"]["ledgermind"]["roi"], 2.341, 0.01, "ledgermind λ=20 ROI")
+
+
+def test_memroi_index_matches_independent_python_and_control_table():
+    lb, fo, sim = _validate_files()
+    node = _node_output()["index"]
+    ref = _py_index(lb, fo, sim)
+    assert len(node["rows"]) == 15
+    assert len(node["ranked"]) == 13
+    assert node["reference"] == ["raw_history", "no_memory"]
+    expected_order = [
+        "ledgermind",
+        "sqlite_fts5",
+        "langmem",
+        "hindsight",
+        "mem0_oss",
+        "claude_mem",
+        "honcho",
+        "reme",
+        "memobase",
+        "graphiti",
+        "letta",
+        "cognee",
+        "supermemory",
+    ]
+    assert node["ranked"] == expected_order
+    assert [r["arm"] for r in ref["ranked"]] == expected_order
+    ref_by = {r["arm"]: r for r in ref["rows"]}
+    for got in node["rows"]:
+        exp = ref_by[got["arm"]]
+        label = "index " + got["arm"]
+        assert got["role"] == exp["role"], label + " role"
+        _close(got["A"], exp["A"], 1e-12, label + " A")
+        _close(got["B"], exp["B"], 1e-12, label + " B")
+        _close(got["G"], exp["G"], 1e-12, label + " G")
+        _close(got["I"], exp["I"], 1e-12, label + " I")
+        _close(got["P"], exp["P"], 1e-12, label + " P")
+        _close(got["build"], exp["build"], 1e-12, label + " build")
+        _close(got["agent0"], exp["agent0"], 1e-12, label + " agent0")
+        _close(got["total"], exp["total"], 1e-12, label + " total")
+        assert got["rank"] == exp["rank"], label + " rank"
+        assert got["local_build"] == exp["local_build"], label + " local_build"
+    # Control table (plan §3.3), one-decimal display values
+    control = {
+        "ledgermind": (1, 96.7, 77.3, 95.8, 89.9),
+        "sqlite_fts5": (2, 69.3, 100.0, 95.7, 88.3),
+        "langmem": (3, 95.6, 66.6, 96.5, 86.2),
+        "hindsight": (4, 82.0, 77.5, 98.8, 86.1),
+        "mem0_oss": (5, 62.0, 97.8, 97.3, 85.7),
+        "claude_mem": (6, 98.0, 58.7, 92.1, 82.9),
+        "honcho": (7, 82.4, 70.7, 91.4, 81.5),
+        "reme": (8, 74.0, 73.1, 95.5, 80.9),
+        "memobase": (9, 21.5, 94.8, 97.8, 71.3),
+        "graphiti": (10, 70.9, 50.7, 89.8, 70.5),
+        "letta": (11, 52.2, 60.3, 93.5, 68.7),
+        "cognee": (12, 59.6, 48.0, 93.0, 66.9),
+        "supermemory": (13, 52.4, 0.0, 80.1, 44.2),
+    }
+    by_arm = {r["arm"]: r for r in node["rows"]}
+    for arm, (rank, A, B, G, I) in control.items():
+        r = by_arm[arm]
+        assert r["rank"] == rank, arm + " rank"
+        _close(r["A"], A, 0.05, arm + " control A")
+        _close(r["B"], B, 0.05, arm + " control B")
+        _close(r["G"], G, 0.05, arm + " control G")
+        _close(r["I"], I, 0.05, arm + " control I")
+    sqlite = by_arm["sqlite_fts5"]
+    assert sqlite["rank"] == 2 and sqlite["build"] == 0 and sqlite["B"] == 100
+    assert sqlite["local_build"] is True
+    assert by_arm["ledgermind"]["local_build"] is False
+    assert by_arm["raw_history"]["rank"] is None and by_arm["no_memory"]["rank"] is None
+    _close(by_arm["raw_history"]["A"], 100.0, 1e-12, "raw_history A")
+    _close(by_arm["raw_history"]["B"], 100.0, 1e-12, "raw_history B")
+    _close(by_arm["raw_history"]["G"], 0.0, 1e-12, "raw_history G")
+    _close(by_arm["no_memory"]["A"], 0.0, 1e-12, "no_memory A")
+    _close(by_arm["no_memory"]["B"], 100.0, 1e-12, "no_memory B")
+    _close(by_arm["no_memory"]["G"], 100.0, 1e-12, "no_memory G")
+    # Ranges over all 15 arms vs independent Python
+    assert node["ranges"]["F"] == ref["ranges"]["F"] == 110
+    for key in ("build", "agent"):
+        for edge in ("min", "max"):
+            _close(
+                node["ranges"][key][edge],
+                ref["ranges"][key][edge],
+                1e-12,
+                f"index range {key} {edge}",
+            )
+    _close(node["ranges"]["build"]["min"], 0.0, 1e-12, "build min")
+    _close(node["ranges"]["build"]["max"], 1.00324868, 1e-9, "build max")
+    _close(node["ranges"]["agent"]["min"], 0.01027248, 1e-9, "agent min")
+    _close(node["ranges"]["agent"]["max"], 0.2441337, 1e-9, "agent max")
+    for key in ("A", "B", "G"):
+        _close(node["weights"][key], 1.0 / 3.0, 1e-12, "index weight " + key)
+
+
+def test_csv_view_uses_local_build_and_no_upper_bound_wording():
+    node = _node_output()["csv"]
+    header = node["header"]
+    assert "local_build" in header
+    assert "upper_bound" not in header
+    assert all("upper" not in col.lower() for col in header if col != "upper_bound")
+    col = {name: i for i, name in enumerate(header)}
+    for line in node["rows"]:
+        cells = line.split(",")
+        arm = cells[col["arm"]]
+        assert cells[col["local_build"]] == (
+            "true" if arm == "sqlite_fts5" else "false"
+        ), arm + " local_build"
+    joined = "\n".join(node["rows"] + node["verdicts"]).lower()
+    for phrase in ("upper bound", "upper-bound", "not metered", "not free memory"):
+        assert phrase not in joined, phrase
 
 
 def test_booked_comparison_matches_independent_python():

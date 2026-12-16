@@ -32,16 +32,27 @@ key `manual_fields_correct_mean` keeps its original name).
 
 ## Page structure
 
-1. **01 Verdict — Is memory worth it?** A fixed Layer 1 answer at
+1. **01 MemROI Index — memory histogram** — fixed headline index over the
+   13 memory arms, independent of the §03–§04 controls. Horizontal bars
+   are sorted by `I` descending; each bar is three segments
+   `A/3 + B/3 + G/3` (length `I` on a 0–100 scale) with a legend
+   (`Accuracy (A)`, `Build cost (B)`, `Agent cost (G)`), normalised
+   `A/B/G/I` shown to 1 decimal, and raw `P/110`, `$C_build`, `$C_agent`
+   in the row and tooltip. Reference anchors `raw_history` (baseline) and
+   `no_memory` (calibration) sit in a separate muted block, are not ranked,
+   and are included in the min/max ranges over all 15 arms. Fixed at
+   simulated empty-cache prices, `k = 1×`, mean of 5 repeats, judge
+   excluded.
+2. **02 Verdict — Is memory worth it?** A fixed Layer 1 answer at
    λ=10, N=10, k=1× with simulated empty-cache prices (judge excluded),
-   independent of the §02–§03 controls. It contains the 13 ranked memory
+   independent of the §03–§04 controls. It contains the 13 ranked memory
    arms plus the `raw_history` and `no_memory` reference rows, with
    Unknown mean, the amortised Cost per use at N=10 (C(10) =
    C_build/10 + C_agent(k)), the first-run cost (C_build + C_agent(k)),
    Δ$@10 and the verdict rules (continuous N*, verdict rounds up with
    ceil; special cases 0 / from the 1st use / never / destructive).
-2. **02 Why: accuracy, build, agent** — the control panel (N, λ, Agent
-   price × k, arm filter, CSV download) on the boundary of §02–§03
+3. **03 Why: accuracy, build, agent** — the control panel (N, λ, Agent
+   price × k, arm filter, CSV download) on the boundary of §03–§04
    (sticky on wide screens, in flow on narrow screens), the sortable
    “triangle” table (Identity / Accuracy / Price / Return / Payback:
    Rank, Memory, Correct, Wrong, Unknown, Q, C_build, C_agent(k),
@@ -51,25 +62,27 @@ key `manual_fields_correct_mean` keeps its original name).
    strips; and the preserved Performance & Cost sub-block (mean correct
    fields with actual min–max range; mean C_total(k) with actual
    min–max range of the 5 published simulated repeats).
-3. **03 Robustness & economics** — λ sensitivity table (`ROI@N and rank
+4. **04 Robustness & economics** — λ sensitivity table (`ROI@N and rank
    at different λ` with λ = 1, 2, 5, 10, 20 and λ*), `N* at different λ`
    table, variation over the 5 repeats (Q per repeat, ROI@N min…max and
    rank range), cost stack and ROI(N) curves for N = 1…20, and the
    booked-vs-simulated comparison table at fixed Layer 1 assumptions
    (λ=10, N=10, k=1×), computed live from `leaderboard.json` and
    `cost-simulated.json`.
-4. **04 Method** — protocol, three outcomes, formulas, assumptions,
+5. **05 Method** — protocol, three outcomes, formulas, assumptions,
    simulated cost source/provenance, direct per-repeat spread and
    limitations.
-5. **05 Data & links** — canonical dataset files, derived Space
+6. **06 Data & links** — canonical dataset files, derived Space
    snapshots and links.
 
-Controls apply to §02–§03 only; §01 stays fixed at λ=10, N=10, k=1×.
-The filter applies only to the §02 triangle table, ROI bars and CSV —
-not to the §02 Performance & Cost detail or §03. Controls persist in
+Controls apply to §03–§04 only; §01 MemROI Index and §02 Verdict stay
+fixed (simulated empty-cache prices, judge excluded; §01 uses
+`k = 1×` and equal weights 1/3, §02 is fixed at λ=10, N=10, k=1×).
+The filter applies only to the §03 triangle table, ROI bars and CSV —
+not to the §03 Performance & Cost detail or §04. Controls persist in
 `localStorage`. All calculations use simulated empty-cache prices from
 `data/cost-simulated.json`; booked prices from `leaderboard.json` are
-used only in the §03 comparison table.
+used only in the §04 comparison table.
 
 ## Cost model, formulas and assumptions
 
@@ -84,9 +97,34 @@ per-repeat arrays, repeat ids, relative source-run paths and provenance
 `source_tree`). Regenerate with
 `python3 tools/cost_snapshot.py --source <runs dir>`; verify with
 `python3 tools/cost_snapshot.py --check`. It is not a transcribed table
-and does not update automatically. `sqlite_fts5` (and the other built-in
-arms) have build not metered → $0, documented as an upper bound, not
-free memory.
+and does not update automatically. Local computation and storage are
+not billed as an API charge: `sqlite_fts5` (and the other built-in arms)
+have a local build priced at $0 (no API charge), and that `$0` enters
+the formulas as its `C_build`.
+
+## MemROI Index (§01)
+
+The fixed index is computed from the base snapshots (`field-outcomes.json`
+and `cost-simulated.json`), independent of N, λ, k and the filter:
+
+- `A = 100 · P / 110`, where `P = correct_mean` (0 for `no_memory`,
+  110 for `raw_history`);
+- `B = 100 · (max C_build − C_build) / (max C_build − min C_build)`,
+  `C_build = memory_usd_mean`;
+- `G = 100 · (max C_agent − C_agent) / (max C_agent − min C_agent)`,
+  `C_agent = agent_usd_mean`;
+- `I = (A + B + G) / 3` (equal weights 1/3, editorial aggregate).
+
+Min/max ranges are taken over all 15 arms (the 13 memory arms plus the
+`raw_history` and `no_memory` reference anchors); a zero range scores 100.
+Scores are 0–100 with lower cost scoring higher. Rankings use unrounded
+values: `I` descending, tie-break `A` descending, then
+`C_build + C_agent` ascending, then arm name; ranks 1..13. The anchors
+are not ranked but participate in min/max. `C_build = $0` for built-in
+arms is a local build at $0 (no API charge), not a discount: with the
+current data `sqlite_fts5` earns `B = 100` and sits at #2 in the index.
+Equal weights are an editorial choice and the normalisation is sensitive
+to extreme arms and anchors.
 
 With P/W/U the three means from the outcomes snapshot and the error
 penalty λ (a wrong field costs λ× an unknown field; λ = 1, 2, 5, 10 or
@@ -118,8 +156,8 @@ D(k) > 0);
 
 N* is the continuous break-even reuse count; the verdict rounds it up
 (ceil). `Q ≤ 0` destroys value at this λ; `D(k) ≤ 0` is never;
-C_build = 0 with D(k) > 0 is “pays back from the 1st use; C_build = $0”
-(an upper bound for a not-metered build); 0 < N* ≤ 1 is “pays back from
+C_build = 0 with D(k) > 0 is “pays back from the 1st use; C_build = $0”;
+0 < N* ≤ 1 is “pays back from
 the 1st use”; N* > N is “not yet at N”. N = 10 is the default reuse
 horizon: one use is one task / session run with the memory already built,
 without rebuilding; the memory is built once and reused N times at
@@ -144,7 +182,7 @@ decimals; totals and CSV use unrounded values.
 
 Simulated prices are the main and comparable, reproducible source:
 empty cache for every arm, judge excluded. Booked prices depend on a
-warmed provider cache and run order; the §03 comparison table shows
+warmed provider cache and run order; the §04 comparison table shows
 both at the fixed Layer 1 assumptions. The baseline and the count of
 profitable arms change with the price source (for example, `graphiti`
 and `letta` swap places, and `letta`'s build cost is much lower on
