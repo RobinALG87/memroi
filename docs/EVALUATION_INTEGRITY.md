@@ -3,6 +3,29 @@
 How MemROI keeps a published number checkable, and what a publisher is
 expected to run before making a claim.
 
+## Contents
+
+- [1. How an answer is scored](#1-how-an-answer-is-scored)
+- [2. Repeated runs](#2-repeated-runs)
+- [3. Second review of the gold labels](#3-second-review-of-the-gold-labels)
+- [4. Held-out set](#4-held-out-set)
+- [5. Known limits that code does not fix](#5-known-limits-that-code-does-not-fix)
+- [6. Broken probes, bundle digests and comparative pricing](#6-broken-probes-bundle-digests-and-comparative-pricing)
+  - [6.1 Broken probes are not memory failures](#61-broken-probes-are-not-memory-failures)
+  - [6.2 Bundle digests: the external anchor](#62-bundle-digests-the-external-anchor)
+  - [6.3 Automatic cache-independent comparative pricing](#63-automatic-cache-independent-comparative-pricing)
+
+Version terminology used across the project (`README.md`,
+`../GOVERNANCE.md`): **protocol v9** is the current bundle protocol
+(`ACTION_PROTOCOL_VERSION = 9`; the verifier accepts v4–v9) — it changed
+only the provider/gateway retry policy; the **wire** contract (action
+envelope, memory injection inside `action_history`) is unchanged since
+v5; **rubric v3** is the scoring rubric; **corpus v5** is the version of
+`data/memory-lifecycle-2026-11-22/corpus.json`
+(`3-long-history-actions-memory-necessary-v5`, `schema_version` 4;
+`sessions.json` schema 3, `rubric.json` schema 1); **benchmark 1.0.0**
+is the project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`).
+
 ## 1. How an answer is scored
 
 Each probe asks for exact values (an identifier, a path, a quantity, a set
@@ -11,7 +34,8 @@ of files). Scoring happens in three layers, and each layer is recorded.
 1. **Deterministic match (`canonical-v1`).** The recorded value is
    compared with the rubric's accepted values after removing
    presentation-only differences: case, Unicode compatibility forms
-   (NFKC), quotes or backticks at either end, trailing `.,;:`, and the
+   (NFKC), wrapping quotes at either end (`"`, `'`, `` ` ``, `“`, `”`,
+   `‘`, `’`, `«`, `»`), trailing `.,;:`, and the
    spelling of a quantity's unit (`50 pixels` = `50px`,
    `250 milliseconds` = `250ms`, `3 secs` = `3s`). The value itself is
    never relaxed: `10px` for an expected `50px` is incorrect, and so is
@@ -88,7 +112,7 @@ Every reviewer value is scored with the same deterministic matcher as
 the agents. Disagreements are adjudicated by both reviewers, and any
 rubric change is made in its own reviewed pull request with the
 adjudication notes. Record the reviewers, the date and the agreement in
-`DATA_PROVENANCE.md`.
+[`../DATA_PROVENANCE.md`](../DATA_PROVENANCE.md).
 
 ## 4. Held-out set
 
@@ -105,7 +129,9 @@ python3 tools/heldout_commit.py commit private/corpus.json \
 
 Publish `heldout/commitment.json`; keep the files and the salt private.
 Report held-out results next to public ones, and anyone given the files
-and salt later can confirm them with `heldout_commit.py verify`.
+and salt later can confirm them with
+`heldout_commit.py verify <commitment> --salt-file <file> --dir <dir>`
+(both `--salt-file` and `--dir` are required).
 
 ## 5. Known limits that code does not fix
 
@@ -128,10 +154,16 @@ and salt later can confirm them with `heldout_commit.py verify`.
   `SessionStart` + `UserPromptSubmit` hooks with read-only `search_memory`
   over local REST v5 (`POST /ns/{containerTag}/search`, unclipped results).
 - mem0 OSS `add()` takes no timestamp, so that arm stores messages at
-  ingest time; every other arm sees each message's recorded time.
+  ingest time. Other arms see each message's recorded time, except
+  families declared on logical clocks (`family_uses_logical_clock`:
+  recorded times implausible as conversation time are dropped for every
+  arm, `drop_timestamps=logical_clock`, recorded in the manifest as
+  `timestamp_clock`).
 - No second review and no held-out set have been published yet.
 
-## 6. Broken probes are not memory failures
+## 6. Broken probes, bundle digests and comparative pricing
+
+### 6.1 Broken probes are not memory failures
 
 A probe is **broken** when its trace ends on one of two kinds of failure
 that the memory did not cause:
@@ -195,8 +227,9 @@ sees that the bundle is valid but its arm is not comparable. The same
 `warn:` form reports legacy metrics.
 
 The audit also checks that `termination_reasons` equals the
-`termination_reason` of the probe rows, in order, and that a protocol v5+
-bundle has the list at all. An edit that leaves the bundle inconsistent
+`termination_reason` of the probe rows, in order, and that a bundle of
+protocol version 5 or later (v5+ — the threshold at which the list
+exists; the current protocol is v9) has the list at all. An edit that leaves the bundle inconsistent
 therefore fails: a single edited, deleted or reordered list, or probe rows
 that disagree with `metrics.json`.
 
@@ -213,7 +246,7 @@ Deleting `fields_total` is not blocked either. The bundle is accepted; when
 its empty traces leave fields out, the audit adds a `legacy_warnings` entry,
 and the table marks the arm `l` in any case.
 
-### Bundle digests: the external anchor
+### 6.2 Bundle digests: the external anchor
 
 Consistency is not provenance, so each published arm bundle also carries
 SHA-256 digests in a committed registry, `docs/bundle-digests.json`: the raw
@@ -239,12 +272,26 @@ exactly as before.
 The honest frame: a digest proves the files unchanged since the digest was
 published, not since the run. The cycle1 baseline entries were computed
 post-hoc (2026-12-13) from the on-disk bundles, and the registry `note`
-says so. Proxy ledgers are outside v1 scope: they live outside the arm
+says so.
+
+Registry provenance and coverage (`docs/bundle-digests.json`, 104
+entries, append-only): the 29 earlier entries are the cycle1 baseline
+(recorded post-hoc on 2026-12-13), cycle2 bundles (protocol v8), and
+cycle3 bundles (protocol v9). On 2026-12-15, 75 further entries were
+added from the published bundles of the public dataset
+`memroi/memroi-runs` (revision `v9-season1`: protocol v9, 15 arms × 5
+repeats). Coverage is now all 15 arms. The manual judge audit
+sidecars in the dataset (`analysis/`) are audit records, not part of
+the four-file bundle digest. A digest proves the files unchanged
+since publication, not since the run (the registry `note` states the
+same).
+
+Proxy ledgers are outside v1 scope: they live outside the arm
 bundle, and the shared `provider_proxy` ledger is not attributable to one
 arm. A digest is not a signature; it anchors the files to a public,
 append-only record anyone can re-check.
 
-### Automatic cache-independent comparative pricing
+### 6.3 Automatic cache-independent comparative pricing
 
 The provider cache is content-addressed inside one account, so a
 per-run `prompt_cache_key` does not isolate runs from it. The key is
@@ -265,8 +312,11 @@ as if the cache started empty for each run × arm × leg × model scope,
 and the memory leg by `simulate_memory_chains` over the metering-proxy
 ledger hash chains. Each arm row carries the result as
 `total_simulated_usd` (with `total_simulated_reason` when it is
-unavailable), built from the `agent_cache_cost` block and the
-`memory_cache_cost` block (`simulated_usd`, `no_cache_usd`,
+unavailable), built from three terms — the agent leg, the memory leg
+and the LedgerMind decision leg (`decision_reported_usd`, the reported
+decision cost recorded for that arm): `total_simulated_usd = agent +
+memory + decision_reported` (the `agent_cache_cost` and
+`memory_cache_cost` blocks carry `simulated_usd`, `no_cache_usd`,
 `actual_usd`, `complete`, `reason`); the judge's cost enters none of
 these sums. The factual provider price and the cache-hit evidence are
 disclosed automatically in the same rows, next to the simulation:

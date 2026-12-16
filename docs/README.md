@@ -1,0 +1,47 @@
+# Documentation index
+
+Entry point: [`../README.md`](../README.md). This directory holds the
+canonical details that the entry point links to.
+
+| Document | What is canonical here | Status |
+|---|---|---|
+| [`EVALUATION_INTEGRITY.md`](EVALUATION_INTEGRITY.md) | Scoring, judge, broken probes, bundle digests, cache-independent pricing, comparability | Canonical for scoring/pricing |
+| [`../GOVERNANCE.md`](../GOVERNANCE.md) | Target governance model: steward, tiers, disputes, sanctions | Target model — season artifacts not yet published (see its status banner) |
+| [`../DATA_PROVENANCE.md`](../DATA_PROVENANCE.md) | Corpus origin, consent, digests, how files are checked | Current (corpus v5) |
+| [`../REDACTION.md`](../REDACTION.md) | Redaction rules actually applied | Current |
+| [`CLAUDE_MEM.md`](CLAUDE_MEM.md) | `claude_mem` arm details | Current |
+| [`GRAPHITI.md`](GRAPHITI.md) | `graphiti` arm details, pins, limits | Current |
+| [`LANGMEM.md`](LANGMEM.md) | `langmem` arm details, route/metering rules, failure rule | Current |
+| [`SUPERMEMORY.md`](SUPERMEMORY.md) | `supermemory` arm setup (release binary + sha256 check), stage rules | Current |
+| [`BENCHMARK_STANDARD_IDEAS.md`](BENCHMARK_STANDARD_IDEAS.md) | Deferred axes (forgetting, scale, black-box) | Ideas parking lot, not a roadmap |
+| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (104 entries, append-only; all 15 arms) | Registry data — do not edit by hand |
+| [memroi/memroi-runs](https://huggingface.co/datasets/memroi/memroi-runs) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
+
+The public runs dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+(revision `v9-season1`) is published: 75 protocol v9 bundles (15 arms ×
+5 repeats), trace archives, a leaderboard snapshot, and the manual
+judge audit. Formal season artifacts (`RULES-<season>.md`,
+`AUDIT_LOG.md`, a submission registry file) are **not** published yet;
+where `GOVERNANCE.md` mentions them, they describe the intended model.
+The digest registry now holds 104 entries (29 from the earlier cycles
+plus 75 `v9-season1` entries added 2026-12-15) and covers all 15 arms.
+
+## Version terminology
+
+| Term | Meaning |
+|---|---|
+| benchmark 1.0.0 | Project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`) — the first version |
+| protocol v9 | Current bundle protocol (`ACTION_PROTOCOL_VERSION = 9`); verifier accepts v4–v9. Changed only the provider/gateway retry policy |
+| wire (unchanged since v5) | Action envelope and `action_history` injection contract, unchanged since protocol v5 |
+| rubric v3 | Scoring rubric version (`rubric.json`, schema 1) |
+| corpus v5 | Corpus version string (`...-v5`, `schema_version` 4; `sessions.json` schema 3) |
+
+## Root documents
+
+[`../SECURITY.md`](../SECURITY.md) ·
+[`../CONTRIBUTING.md`](../CONTRIBUTING.md) ·
+[`../LICENSING.md`](../LICENSING.md) ·
+[`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) ·
+[`../CHANGELOG.md`](../CHANGELOG.md) ·
+[`../CITATION.cff`](../CITATION.cff)

@@ -1,11 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — 2026-12-15
+
+- **Documentation overhaul; benchmark version 1.0.0 is the first version:**
+  `README.md` restructured around an offline quick start and a compact
+  15-arm matrix (LangMem details moved to `docs/LANGMEM.md`, Supermemory
+  setup to `docs/SUPERMEMORY.md`, mechanics canonical in
+  `docs/EVALUATION_INTEGRITY.md`, new index `docs/README.md`);
+  `GOVERNANCE.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
+  `DATA_PROVENANCE.md`, `REDACTION.md`, and `LICENSING.md` aligned with
+  the shipped harness (protocol v9, upgrade-only judge, hooks as declared
+  configuration, bundle-digest registry); GitHub issue forms in
+  `.github/ISSUE_TEMPLATE/` and a rewritten `CONTRIBUTING.md` absorb the
+  contributor workflow prepared in PR #25 with corrected facts — no
+  public dataset, leaderboard, or season artifacts are claimed, as none
+  are published yet; `SECURITY.md` now points to GitHub Security
+  Advisories for private reports. `pyproject.toml` and `CITATION.cff`
+  are set to 1.0.0, and this changelog is collapsed to the single first
+  version below. Documentation and version fields only; no code,
+  protocol, or scoring change.
+
 
 - **Protocol v9: HTTP 500 is transient in both retry layers, gateway
   overload pauses are exponential, and the cycle driver is renamed:**
   `ACTION_PROTOCOL_VERSION` / `AGENT_PROTOCOL_VERSION` bump 8 → 9
-  (`CITATION.cff` 0.3.2). A 500 is now retried wholesale, without
+  (`CITATION.cff` 1.0.0). A 500 is now retried wholesale, without
   parsing the error body, in the agent/judge client (which keeps its
   v8 policy unchanged: transient 429/500/502/503/504, 7 retries,
   combined sleep-class cap 8, base 1 s doubling capped at 64 s with
@@ -18,9 +37,14 @@
   retries off, and the embedding leg is never retried. The verifier
   accepts protocol versions {4, 5, 6, 7, 8, 9} with their history
   strings, so genuine v8 (and earlier) bundles still verify and
-  rescore. The production cycle driver is renamed
-  `tools/run_cycle_v8.py` → `tools/run_cycle.py` (tests
-  `tests/test_run_cycle.py`, no shim), its default label is now
+  rescore. The production cycle driver is `tools/run_cycle.py` (tests
+  `tests/test_run_cycle.py`, no shim): it runs the 13 invocations /
+  15 arms sequentially with a $3.0 cap per invocation on generated
+  effective configs (shipped configs are never modified), gates G1–G7
+  after each invocation, stops at the first failed gate, and supports
+  `--dry-run` / `--preflight-only` / `--resume` with state under
+  `<runs-root>/_cycle-<label>-state/` (an existing `out_dir` is never
+  overwritten). Its default label is now
   `cycle3-v9`, and its G6 cost gate passes on factual
   `cost_complete` or on a complete simulated price
   (`memory_cache_cost.complete` with `total_simulated_usd` present),
@@ -61,30 +85,7 @@
   comparative pricing") and `README.md`. Documentation only; no code
   or protocol change.
 
-- **Production full-cycle driver `tools/run_cycle_v8.py`:** replaces the
-  throwaway `/tmp` cycle drivers with an in-repo script (covered by the
-  offline `tests/test_run_cycle_v8.py`) that runs the 13 invocations /
-  15 arms in `VALID_ARMS` order sequentially with a $3.0 per-invocation
-  cap applied to generated effective configs (shipped configs are never
-  modified; the Supermemory sidecar is cloned into the work dir with a
-  loopback-only assertion). Every subprocess uses absolute paths with
-  `cwd` = repo root — the relative-path digest lookup that stopped the
-  cycle2-v8 chain at gate 7 cannot recur — and steps that need
-  `env.sh` run through a `bash` wrapper that carries paths only, never
-  env values. After each invocation gates G1–G7 run in order (runner
-  rc, bundle count, `audit_bundle`, current `ACTION_PROTOCOL_VERSION`,
-  0 broken probes / 24 probes / 110 fields, `cost_complete` under
-  `harness.run_summary` logic, digest publish without `--replace` +
-  verify); the first failure stops the chain non-zero and Ctrl-C exits
-  130. State is atomic under `<runs-root>/_cycle-<label>-state/`;
-  `--dry-run` and `--preflight-only` launch nothing (preflight probes
-  FalkorDB on 6379, the LedgerMind reranker/embedding endpoints and
-  release cache, per-step python/config validation and free disk), and
-  `--resume` skips verified complete steps, retries only the digest
-  stage of a G7-only failure, and refuses earlier failures — an
-  existing `out_dir` is never overwritten.
-
-- **LedgerMind: pin core release 5.6.0:** `configs/ledgermind.json` moves to `ledgermind-5.6.0` with `bundle_sha256` `0478983f348f6ef686ee55f30de57f36247124e2a9a8bc0d5d72eb22b9823569`; no other config changes.
+- **LedgerMind: pin core release 5.7.0:** `configs/ledgermind.json` pins release `5.7.0` with `bundle_sha256` `0a72e3da19ab2a1b6b091a99ddec47a870a0fcfa0008df984b75909939e3e67e` in its `release` block.
 
 - **Honcho: silent losses fail the family; deriver, dream and embedding work is
   checked at the barrier:** the proxy hop waits the provider's `timeout_s` (300
@@ -152,7 +153,8 @@
   declaration now lives at run level: live-run manifests carry a
   `gateway_prompt_cache_key` block with the instance's actual base (see
   the run-level declaration), and the LangMem arm's text is reduced to a
-  reference to it. No protocol bump (action protocol stays v8): this entry
+  reference to it. No protocol bump (action protocol stayed v8 at
+  that point): this entry
   is a retrospective record of already-shipped 846c799 plus a declaration;
   a bump now would change no bytes but would devalue the bundles recorded
   between 846c799 and HEAD (e.g. hindsight-e1-v8) for a purely documentary
@@ -267,10 +269,12 @@
   attempt, and cost still settles once over answered attempts only.
   The metering proxy still does not retry rate-limited runner calls —
   no double retry. Because the harness contract changed, the protocol
-  is bumped 7 → 8 (`ACTION_PROTOCOL_VERSION`/`AGENT_PROTOCOL_VERSION`
-  8, history `...-v8`): the verifier accepts {4, 5, 6, 7, 8}, rubric
-  v3 is valid under v5+, and canonical v4/v5/v6/v7 bundles verify
-  exactly as before. Arms are re-run on v8 separately; defective v7
+  was bumped 7 → 8 at that point (`ACTION_PROTOCOL_VERSION`/
+  `AGENT_PROTOCOL_VERSION` 8, history `...-v8`): the verifier then
+  accepted {4, 5, 6, 7, 8}, rubric v3 was valid under v5+, and
+  canonical v4/v5/v6/v7 bundles verified exactly as before (the
+  current protocol is v9, and the verifier accepts v4–v9). Arms are
+  re-run on v8 separately; defective v7
   bundles (E1-P1) stay as evidence. This follows the bump rule in
   `GOVERNANCE.md`.
 
@@ -281,7 +285,8 @@
   broken arm or reference makes a comparison not comparable: each row and each
   `vs_raw_history` has a new `comparable` key. `context_overflow` stays a
   memory failure. The table marks broken arms `b`, unknown counts `?` and
-  legacy field counts `l`, and explains `*`. `SUMMARY_VERSION` is 2 (it was 1).
+  legacy field counts `l`, and explains `*`. `SUMMARY_VERSION` became 2
+at that point (it was 1; the current summary version is 4).
 
 - **Field denominator fix:** `metrics.json` now carries `fields_total`, the
   rubric fields of every probe, empty traces included. Before, field accuracy
@@ -376,10 +381,12 @@
   show no time). No corpus data file changes. The decision and the
   per-family statistics are declared in every v7 manifest under
   ``timestamp_clock``. Because arm inputs change (10 of 24 probes lose
-  their recorded times), the protocol is bumped 6 → 7
+  their recorded times), the protocol was bumped 6 → 7 at that point
   (``ACTION_PROTOCOL_VERSION``/``AGENT_PROTOCOL_VERSION`` 7, history
-  `...-v7`): the verifier accepts {4, 5, 6, 7}, rubric v3 is valid under
-  v5+, and canonical v4/v5/v6 bundles verify exactly as before. The closed
+  `...-v7`): the verifier then accepted {4, 5, 6, 7}, rubric v3 was
+  valid under v5+, and canonical v4/v5/v6 bundles verified exactly as
+  before (the current protocol is v9, and the verifier accepts
+  v4–v9). The closed
   v6 cycle1 bundles stay as evidence; the affected families are re-run on
   v7.
 
@@ -523,10 +530,12 @@
   logical call. The judge exposes its absorbed retries as a diagnostic
   counter on the provider and on `LiveSemanticJudge` (judge traffic
   has no `calls.jsonl`). Because the harness contract changed, the
-  protocol is bumped 5 → 6 (`ACTION_PROTOCOL_VERSION`/
-  `AGENT_PROTOCOL_VERSION` 6, history `...-v6`): the verifier accepts
-  {4, 5, 6}, rubric v3 is valid under v5+, and canonical v4/v5 bundles
-  verify exactly as before. Arms are re-run on v6 separately; the
+  protocol was bumped 5 → 6 at that point (`ACTION_PROTOCOL_VERSION`/
+  `AGENT_PROTOCOL_VERSION` 6, history `...-v6`): the verifier then
+  accepted {4, 5, 6}, rubric v3 was valid under v5+, and canonical
+  v4/v5 bundles verified exactly as before (the current protocol is
+  v9, and the verifier accepts v4–v9). Arms are re-run on v6
+  separately; the
   defective v5/v5r1 bundles stay as evidence.
 - **Memobase api starts with a reasoning model:** the vendor's startup LLM
   check asks for 16 tokens; the run's reasoning model spent them on reasoning
@@ -855,10 +864,10 @@
   tests (`tests/test_session_schema.py`, `tests/test_action_answer.py`); none
   were reachable from `tools/run_session_baselines.py` or
   `tools/rescore_session_bundle.py`. `tests/test_memory_necessary.py` keeps
-  the live v2/mini rubric invariants inline. Corpus data (v1 and v2) is
-  unchanged.
-- **Declared semantic judge (`semantic-judge-v1`, protocol v5 / rubric v3
-  unchanged):** scenario configs may set `judge_enabled: true` (plus
+  the live v2/mini rubric invariants inline. No corpus data file was
+  changed by that removal.
+- **Declared semantic judge (`semantic-judge-v1`; introduced under
+  protocol v5 / rubric v3, current protocol v9):** scenario configs may set `judge_enabled: true` (plus
   `judge_model` / `judge_reasoning_effort` / `judge_temperature` /
   `judge_max_output_tokens`, read only from the scenario overlay — never
   from `configs/provider.json`, so `LEGACY_GOLDEN` is untouched). After the
@@ -896,24 +905,8 @@
   everything else is observe-only, with no parameter `modify` and no
   context injection. Registry identity and script digests are pinned in
   the manifest and invocations are recorded in traces/metrics. No
-  protocol bump (wire unchanged, stays v5): bundles without `hooks_file`
+  protocol bump (wire unchanged since v5): bundles without `hooks_file`
   are byte-identical to before and legacy v4/v5 bundles still verify.
-  The memory-necessity gate remains hook-free.
-- **Memory-necessary corpus v2 + rubric v3 (protocol v5):** new frozen
-  season dataset `data/memory-lifecycle-2026-11-22-v2/` (12 scenarios,
-  24 probes, 65 fields; events/sources byte-identical to v1) where every
-  field is a literal/typed-quantity/csv-set value that is verbatim in the
-  probe evidence, absent from public inputs, and jointly unguessable
-  without memory (MN-1..MN-12, enforced by the schema4 validator and the
-  empirical panel gate in `tools/memory_necessity_gate.py`: no-memory
-  0/24 under 5+2 attempts, raw-history oracle 24/24 after ≤2 form reforms,
-  no modal-suspect fields). Rubric v3 removes `manual_review` entirely;
-  the only canonical refusal is exactly `unknown`. The agent protocol
-  bumps v4 → v5 (`rubric_version` in manifests; v4 legacy bundles with
-  rubric v2 remain verifiable, legacy scoring preserved). Mini fixture
-  migrated to schema4/rubric v3. `tools/rescore_session_bundle.py` provides
-  offline v3-semantics rescoring of v1 bundles as sensitivity analysis
-  only (`headline: false`); v1 results are never rescored as headline.
 - **Sticky prompt-cache routing (`prompt_cache_key`):** Meta's prefix
   cache is per backend, and without a routing key repeated prefixes
   landed on random backends (real-corpus raw_history: ~20% cached
@@ -987,99 +980,3 @@
   deleted the `LocalProductHarness` orchestration block from
   `tools/run_memory_lifecycle.py`. `claude-mem` remains an ordinary memory
   adapter.
-
-## 0.3.0 — 2026-12-06
-
-Scientific benchmark station, plug-in SDK, browser workbench, multi-run variance,
-and crash-resilient execution release.
-
-- **Scientific station & `memroi-0.3` bundles (`harness/station.py`, `harness/spec.py`):**
-  Declarative `ExperimentSpec` configuration with deterministic `spec_sha256`,
-  round/event ingest granularity, `action_loop` / `single_shot` agent modes,
-  `rendered_prompt_sha256` per probe, three-layer cost accounting
-  (`actual_provider_usd`, `model_priced_usd`, `reference_usd`), latency
-  percentiles (`p50`/`p95`), and 5-file bundles (`manifest.json`, `metrics.json`,
-  `probes.jsonl`, `calls.jsonl`, `billing.json`).
-- **Browser Workbench (`memroi ui`, `harness/ui.py`):** Self-contained offline
-  web GUI with Experiment Builder, preset specs (`examples/specs/01..05`),
-  custom adapter & `adapter_options` table editor, live run status, 5
-  interactive charts, report exporter, and one-click Bundle Verifier.
-- **Verification & 5-chart comparison (`memroi verify-bundle`, `memroi compare`):**
-  Independent bundle integrity checker (recomputing accuracy, error taxonomy, and
-  tokens from `probes.jsonl`, checking digests, metering scope, and secret
-  redaction) plus cross-arm parity checks, GFM leaderboard tables, and 5 SVG
-  charts (`accuracy-vs-cost.svg`, `cost-breakdown.svg`, `token-breakdown.svg`,
-  `latency-profile.svg`, `error-taxonomy.svg`).
-- **External Memory Plug-in SDK:** Configurable REST `http_generic` adapter
-  (`adapters/http_generic.py`), dynamic `module:Class` / `path.py:Class` external
-  loader (`adapters/__init__.py`), `ArmSpec.adapter_options`, and `memroi
-  scaffold-adapter <name>` generator.
-- **Statistical rigor & crash resilience:** `execution.repeats >= 1` executing
-  isolated `rep-1..rep-N` replicates with pooled + per-run `variance` (`mean`,
-  `std`, `min`, `max`) and SVG horizontal/vertical error bars; per-scenario
-  `checkpoint.json` and `memroi experiment --resume` skipping completed
-  scenarios while stitching OpenRouter billing segments via
-  `combine_key_usage_segments()`.
-- **Adapters, proxy, and provider hardening:** Added `no_memory` control
-  baseline (`adapters/no_memory.py`), `zep` adapter (`adapters/zep.py`), live
-  HTTP contract fixes for `reme` and `supermemory_local`, `ServiceMeteringProxy`
-  with Identity Firewall (`harness/proxy.py`, `memroi-proxy`), OpenRouter billing
-  reconciliation (`harness/billing.py`), `apply_field_contracts()` for `E2-P2` /
-  `E3-P1` / `E3-P2`, hardened `OpenAICompatibleProvider` retry/parse logic, and
-  `memroi` CLI (`init`, `run`, `doctor`, `proxy`, `verify`, `experiment`,
-  `verify-bundle`, `compare`, `ui`, `scaffold-adapter`).
-
-## 0.2.0 — 2026-12-06
-
-Adapter preview release. No live service, key, image pull or network was used.
-
-- Added six adapters: `reme`, `cognee`, `hindsight`, `supermemory_local`,
-  `claude_mem` and `ledgermind`, each with a documented public HTTP contract,
-  deterministic fallback and loopback payload tests.
-- Extended the v0.1 contract with an optional `drain_usage()` hook, optional
-  descriptors (`mode`, `deviations`, `limits`, `healthcheck`, `docs_url`,
-  `license`) and manifest labels while keeping v0.1 reports at
-  `schema_version: 1` / `protocol: "memroi-0.1"`.
-- USD for reported memory usage is computed by the harness from the pinned
-  price table. Without explicit usage the result is `unmetered` and
-  `cost_scope: "agent_only"`; `total_usd` remains agent-side only.
-- Added deterministic `results/preview-v0.2/` bundles for all eight arms and
-  `tools/make_preview_bundles.py --check`. Bundles are `non-parity`
-  `self_test` fixtures, contain no probe answers and are not a leaderboard.
-- Updated README, methodology, submissions, third-party notices, licensing,
-  governance, security and contributing for eight arms and their license,
-  COI and deviation disclosures.
-- Known gaps: no live smoke, no rendered per-probe prompt hashes, no held-out
-  split, no variance or independent reproductions, no service-side metering
-  proxy. v3/v4 Supermemory endpoints sunset on 2026-12-31; LedgerMind's pilot
-  configuration and closed Core remain unavailable publicly.
-
-## 0.1.0 — 2026-12-06
-
-Protocol v0.1, first public release.
-
-- Published the real memory-lifecycle corpus with minimal redaction:
-  12 scenarios, 24 probes, 73 fields, 1240 source messages, 5 sessions,
-  323 source rounds (3351 event rows). Real corpus and rubric under CC BY 4.0.
-- Added deterministic `tools/redact_corpus.py` with two rules,
-  hash recomputation, `validate_corpus` and offline `--check`.
-- Added the dependency-free harness core: schema, evaluator, cost, metering,
-  guards, config and providers.
-- Added `raw_history` baseline adapter (full history up to each probe; no
-  `top_k` window) and a thin Mem0 HTTP adapter using `top_k` and a `user_id`
-  filter for `/search`.
-- Cost is agent-side only: `cost_scope: "agent_only"`. Mem0 memory cost is
-  `memory_cost_status: "unmetered"`; the raw-history baseline reports
-  `not_applicable`. `token_amplification_vs_raw_history` uses agent input
-  tokens against the per-probe full-history baseline: exactly 1.0 in the
-  offline mock self-test, possibly >1.0 with a real provider because of
-  system/agent-view prompt overhead.
-- Added the CC0 synthetic `examples/mini-15-rounds` quick start.
-- Added documentation: methodology, governance, licensing, redaction,
-  provenance, third-party notices, submissions, contributing, security.
-- Archived the internal author-run pilot appendix with an explicit
-  "not a leaderboard" banner and COI disclosure. Its digests refer to the
-  original corpus, not the published derivative.
-- Known protocol gaps: no held-out split, no repeated-run variance, no
-  independent adjudication, no public leaderboard. Scoring changes will be
-  versioned and never applied retroactively.

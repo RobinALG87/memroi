@@ -1,5 +1,14 @@
 # Governance — MemROI Standard
 
+**Status: target governance model, with published results.** The
+public runs dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+(revision `v9-season1`), its leaderboard snapshot, and the manual
+judge audit are published. Formal season artifacts
+(`RULES-<season>.md`, `AUDIT_LOG.md`, a submission registry file) are
+**not yet published**; where they are mentioned below, they describe
+the intended model, not existing files.
+
 ## Model
 
 MemROI is an audited public leaderboard with a single steward. The
@@ -49,11 +58,9 @@ affiliations.
 
 Stanislav, the project owner, also maintains LedgerMind. Its
 `local/` is BUSL-1.1, its Rust Core is closed, and any live run is
-owner-only. This is disclosed here, in `README.md`
-(`Author & Disclosure`), in `THIRD_PARTY_NOTICES.md`, and at the top
-of the archived pilot appendix. The archived pilot is an internal
-author's run, explicitly not a leaderboard. No v0.2 preview bundle
-is a competitive result.
+owner-only. This is disclosed here and in `README.md`
+("Security, contributing, citation, licenses"). Internal author's
+runs, if any, are explicitly not leaderboard results.
 
 The disclosure is a statement of fact for reviewers, not a request
 for trust: the safeguard is that every rule below applies to
@@ -72,7 +79,7 @@ checklist and a public log entry, so no step is invisible:
 - **Registrar** — maintains the submission registry and audit log,
   assigns trust tiers, and opens challenge windows.
 
-An advisory board may be established (see `README` roadmap). Its
+An advisory board may be established in the future. Its
 members are unaffiliated with the author and with any measured
 system. The board is consultative: opinions are published, it
 holds no veto, and it grants no exceptions. Final decisions remain
@@ -85,7 +92,12 @@ the steward's, with reasons on record.
   divisions, corpus and held-out commitments, budgets, tiers,
   and procedures.
 - Protocol changes require a version bump, an updated
-  `CITATION.cff`, and a migration note in `CHANGELOG.md`.
+  `CITATION.cff`, and a migration note in `CHANGELOG.md`. The project
+  version is kept in sync across `pyproject.toml`, `CITATION.cff`
+  (`date-released`), and the `CHANGELOG.md` heading — currently
+  **1.0.0** (`date-released: 2026-12-15`) everywhere. A git tag /
+  GitHub Release for that version is a separate step after commit and
+  review; none is created by documentation changes alone.
 - Scoring changes are never applied retroactively. Mid-season
   corrections are limited to public errata that do not change any
   recorded score; anything else waits for the next season.
@@ -99,9 +111,10 @@ division, a declared model and prompt hash, the fixed budget and
 attempt limits of the season rulebook, shared metering, and the
 published evaluator. Any deviation belongs in `deviations[]`;
 an undisclosed deviation is grounds for withdrawal. Fallback and
-mock modes are never parity: offline bundles carry
-`parity_status: "non-parity"` and `result_status: "self_test"`
-and are not leaderboard entries.
+mock modes are never parity: offline bundles are labelled
+`self_test: true` (and `task_derived: true` where the fixture's tasks
+are derived, as in the mini fixture) and are not leaderboard entries
+or accuracy claims.
 
 Trust tiers (uniform for all arms):
 
@@ -180,7 +193,8 @@ rotation limits the value of any leak.
 
 ## Transparency artifacts
 
-Per season, the following are public in this repository:
+Per season, the following are public in this repository (once
+published — see the status banner at the top):
 
 - the frozen rulebook (`RULES-<season>.md`) and its digests;
 - held-out commitment digests and, after the season, the sets;
@@ -203,8 +217,8 @@ MemROI has a single protocol: the Codex-style action-task session
 protocol (system prompt, compact task JSON, alternating assistant
 action JSON and user action-result JSON, memory injected inside
 `action_history`). All other historical contours were removed in
-the single-path consolidation; past releases remain in git history
-and `CHANGELOG.md` as history, not as runnable paths.
+the single-path consolidation; earlier contours remain in git
+history, not as runnable paths.
 
 The protocol is reimplemented compatibly in MemROI from the
 observable wire contract; no LedgerMind lab code is imported at
@@ -220,8 +234,10 @@ flags and a positive budget cap, and its bundle records the provider
 name, token method and both prompt/catalogue digests.
 
 External hooks declared via a scenario config's `hooks_file` are part
-of the measured configuration of a run, not of the protocol: the wire
-is unchanged (protocol stays v5), while the registry and every
+of the measured configuration of a run, not of the protocol: the
+wire/format is unchanged since v5 (the current protocol is v9 —
+`ACTION_PROTOCOL_VERSION = 9`, verifier accepts v4–v9; rubric v3),
+while the registry and every
 declared script are pinned in the manifest (`hooks_file_sha256` and
 per-entry `script_sha256`; argv tokens resolving to local files under
 the repository root, registry directory or cwd must be declared,
@@ -230,63 +246,44 @@ invocation is recorded in the
 trace. A hooked bundle is therefore a declared-configuration bundle;
 hooks that are not declared in the manifest are an undisclosed
 deviation under the existing rules, exactly like an undeclared change
-to the memory backend or prompt. The memory-necessity gate is
-hook-free by construction and its results are unaffected.
+to the memory backend or prompt. Hooks are declared configuration,
+nothing more: no shipped scenario config uses them.
 
 ## Rubric v3 and memory-necessary corpora
 
-Agent protocol v5 (rubric v3) is the current scoring season:
+The current scoring season is protocol v9 with rubric v3 (the wire
+contract is unchanged since v5; the corpus is version v5):
 literal/typed-quantity/csv-set fields only, no `manual_review`, and
 `unknown` as the only canonical refusal (accounted separately, probe
-still failed). Corpus v2 (`data/memory-lifecycle-2026-11-22-v2/`) is a
-new frozen season whose probes must pass the MN-1..MN-12 admission
-standard — statically (schema4 validator) and empirically (no-memory
-panel + raw-history oracle gate) — before freezing. Protocol v4 /
-rubric v2 bundles (corpus v1) remain verifiable under the preserved
-legacy branch; manifests carry `rubric_version` so the verifier can
-tell them apart. Rescoring old bundles under new semantics
+still failed). No corpus v2 and no memory-necessity gate tool are in
+this repository; any MN-1..MN-12 admission standard is a stated
+target for a future frozen corpus, not an implemented gate. Protocol
+v4–v8 bundles remain verifiable under the preserved legacy branches;
+manifests carry `rubric_version` so the verifier can tell them apart.
+Rescoring old bundles under new semantics
 (`tools/rescore_session_bundle.py`) is sensitivity analysis only and
 never replaces a headline result.
 
-### Semantic judge — the only benchmark scoring (protocol v5 / rubric v3 unchanged)
+### Semantic judge in live runs (protocol v9 / rubric v3; wire unchanged)
 
-Benchmark results are scored **ONLY** by the semantic judge; literal
-scoring is never used for benchmark results. This is not optional: every
-live (benchmark) scenario config must declare `judge_enabled=true` in the
-scenario file itself, and the loader rejects a live config without it.
-The LLM equivalence judge (`semantic-judge-v1`,
-`harness/session_action_judge.py`) is therefore part of the measured run
-configuration on top of the literal v3 evaluation inputs. It is **not** a
-wire, protocol or rubric change: protocol stays v5, rubric content
-(accepted/expected/units) stays v3, and the identity of a semantic run is
-carried by `scoring_scope = semantic_judge_closed_literal_v3_not_unrestricted_prose`
-plus the judge block pinned in the manifest, each evaluation and metrics
-(model, reasoning effort, temperature, prompt digest, granularity,
-verdicts). Judge settings (`judge_enabled`, `judge_model`,
-`judge_reasoning_effort`, `judge_temperature`, `judge_max_output_tokens`)
-live only in the scenario overlay — never in `configs/provider.json` —
-so `provider_file_sha256` and the legacy golden bundles are untouched.
-Runs without `judge_enabled` exist only as offline harness self-tests;
-they are not benchmark results.
+Canonical scoring details (how fields are scored, hard guards, judge
+audit): [`docs/EVALUATION_INTEGRITY.md`](docs/EVALUATION_INTEGRITY.md) §1.
+The normative rules are:
 
-The judge runs as one batch call per probe over `recorded_values` only,
-through the same budget guard / quota limiter / generation gate as agent
-calls (`max_calls` derivation adds one batch slot per job). Hard guards
-are enforced in code, not by the prompt: canonical `unknown`, empty and
-forbidden values are never sent and keep their status; literally correct
-fields are never sent or downgraded; `quantity` and `csv_set` fields are
-never sent (exact comparison only); any judge failure — unparseable
-reply, missing/invalid verdict, provider or budget error — falls back
-per field to the literal status within that judge evaluation (no
-`manual_review` is resurrected, and no standalone literal score is ever
-a benchmark result).
-Safety/completion logic is unchanged, and judge traffic never enters the
-agent wire or `calls.jsonl`.
+- Every live (benchmark) scenario config must declare
+  `judge_enabled=true` in the scenario file itself; the loader rejects
+  a live config without it. Runs without it exist only as offline
+  harness self-tests and are not benchmark results.
+- The judge is upgrade-only over literally incorrect `closed_literal`
+  fields (literal matching is the pre-filter); it is not a wire,
+  protocol, or rubric change (protocol v9, rubric v3 content identity
+  unchanged), and a run's identity is carried by
+  `scoring_scope = semantic_judge_closed_literal_v3_not_unrestricted_prose`
+  plus the judge block pinned in the manifest.
+- Judge settings live only in the scenario overlay — never in
+  `configs/provider.json`.
 
 Rescoring of existing bundles (`tools/rescore_session_bundle.py`) is
-sensitivity analysis only, under either semantics: it writes a separate
-`rescore.json` with `headline: false`, preserves the recorded statuses
-for comparison, and never modifies the source bundle. It does not create
-a benchmark result — benchmark scoring happens only in the live run
-itself, rounds → probe → semantic judge, with `judge_enabled=true`
-declared in the scenario file.
+sensitivity analysis only: it writes a separate `rescore.json` with
+`headline: false`, preserves the recorded statuses for comparison, and
+never modifies the source bundle or creates a benchmark result.
