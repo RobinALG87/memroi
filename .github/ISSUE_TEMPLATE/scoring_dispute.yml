@@ -50,7 +50,7 @@ body:
     id: run
     attributes:
       label: Run / bundle
-      placeholder: <out_dir>/<run>/<arm> (local bundle path), or bundle id from docs/bundle-digests.json; dataset revision only once a public runs dataset is published
+      placeholder: <out_dir>/<run>/<arm> @ v9-season1 (memroi/memroi-runs), or bundle id from docs/bundle-digests.json
     validations:
       required: true
   - type: textarea

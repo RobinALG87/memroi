@@ -14,14 +14,18 @@ canonical details that the entry point links to.
 | [`LANGMEM.md`](LANGMEM.md) | `langmem` arm details, route/metering rules, failure rule | Current |
 | [`SUPERMEMORY.md`](SUPERMEMORY.md) | `supermemory` arm setup (release binary + sha256 check), stage rules | Current |
 | [`BENCHMARK_STANDARD_IDEAS.md`](BENCHMARK_STANDARD_IDEAS.md) | Deferred axes (forgetting, scale, black-box) | Ideas parking lot, not a roadmap |
-| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (29 entries, append-only) | Registry data — do not edit by hand |
+| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (104 entries, append-only; all 15 arms) | Registry data — do not edit by hand |
+| [memroi/memroi-runs](https://huggingface.co/datasets/memroi/memroi-runs) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
 
-There is no public leaderboard, public runs dataset, or published
-season artifact set (`RULES-<season>.md`, `AUDIT_LOG.md`, a submission
-registry file) yet. Where `GOVERNANCE.md` mentions them, they describe
-the intended model. The digest registry currently covers 11 of the 15
-arms; `honcho`, `supermemory`, `graphiti` and `langmem` appear when
-their first cycle bundles are published.
+The public runs dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+(revision `v9-season1`) is published: 75 protocol v9 bundles (15 arms ×
+5 repeats), trace archives, a leaderboard snapshot, and the manual
+judge audit. Formal season artifacts (`RULES-<season>.md`,
+`AUDIT_LOG.md`, a submission registry file) are **not** published yet;
+where `GOVERNANCE.md` mentions them, they describe the intended model.
+The digest registry now holds 104 entries (29 from the earlier cycles
+plus 75 `v9-season1` entries added 2026-12-15) and covers all 15 arms.
 
 ## Version terminology
 

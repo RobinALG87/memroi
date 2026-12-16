@@ -5,9 +5,12 @@ of work, and does it cost less than putting the raw history into
 context?
 
 Status: **benchmark 1.0.0 (first version)**, protocol v9, rubric v3,
-corpus v5, 15 arms. There is **no public leaderboard or public runs
-dataset yet** — results are produced by gated live runs (below) and
-checked from local bundles. See [`SECURITY.md`](SECURITY.md),
+corpus v5, 15 arms. Published runs (75 protocol v9 bundles: 15 arms ×
+5 repeats), full traces, a leaderboard snapshot, and the manual judge
+audit are in the public dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+(revision `v9-season1`); results are produced by gated live runs
+(below). See [`SECURITY.md`](SECURITY.md),
 [`CONTRIBUTING.md`](CONTRIBUTING.md), the documentation index
 [`docs/README.md`](docs/README.md), and [`CITATION.cff`](CITATION.cff).
 
@@ -195,11 +198,22 @@ token files or key variables, never in a tracked file.
 
 ## Verifying and reproducing a run
 
-Everything needed to check a run is in the local bundle it produced;
-no service is required:
+Published bundles are in the public dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+(revision `v9-season1`); everything needed to check a run is in the
+bundle itself:
 
 ```bash
-# 1. The files match the published registry digest (if the bundle is listed).
+# 0. Download the published dataset (or use huggingface_hub's hf CLI).
+hf download memroi/memroi-runs --repo-type dataset \
+  --revision v9-season1 --local-dir memroi-runs
+
+# Trace archives match their published checksums.
+cd memroi-runs && sha256sum -c SHA256SUMS && cd ..
+
+# 1. The files match the published registry digest (104 entries in
+#    docs/bundle-digests.json; v9-season1 bundles are under
+#    runs/protocol-v9/<out_dir>/<run>/<arm>).
 python3 tools/bundle_digest.py verify <bundle>
 
 # 2. The score follows from the evidence: replays every probe and
@@ -221,13 +235,22 @@ not re-derive; it never calls a provider. (Bundle layout checks alone
 are not provenance — see the registry discussion in
 [`docs/EVALUATION_INTEGRITY.md`](docs/EVALUATION_INTEGRITY.md) §6.2.)
 
-Honest boundary: there is currently **no public runs dataset, no
-`traces/` archive, no `SHA256SUMS`, and no leaderboard** in this
-repository. A future public layout (a runs dataset published per
-release/season, with the digest registry in `docs/bundle-digests.json`
-as the anchor) is part of the target model in
-[`GOVERNANCE.md`](GOVERNANCE.md); until it is published, verification
-means the local checks above on bundles you produced or were given.
+Published layout in `memroi/memroi-runs` (revision `v9-season1`):
+`runs/protocol-v9/<out_dir>/<run>/<arm>/` — the 75 arm bundles
+(15 arms × 5 repeats; each holds `manifest.json`, `metrics.json`,
+`probes.jsonl`, `calls.jsonl`); `traces/protocol-v9/<out_dir>.tar.zst`
+— full run/work-directory archives with their SHA-256 checksums in
+`SHA256SUMS`; `leaderboard/` — the leaderboard snapshot
+(`leaderboard.csv`, `leaderboard.json`, `manual_judge_audit_summary.json`);
+and `analysis/` — the manual judge audit sidecars. The digest
+registry in `docs/bundle-digests.json` (104 entries, append-only) is
+the anchor tying published bundles to this repository.
+
+Boundary: there is no standalone leaderboard website, and the formal
+season artifacts (`RULES-<season>.md`, `AUDIT_LOG.md`, a submission
+registry file) are still **not published** — they remain the target
+model in [`GOVERNANCE.md`](GOVERNANCE.md). The dataset and the
+leaderboard snapshot above are published.
 
 ## Full-cycle driver
 
@@ -308,8 +331,11 @@ dispatcher: `harness/hooks.py`.
   about reliability.
 - Offline fixture results are self-tests (`self_test: true` /
   `task_derived: true` where applicable), not model evaluations.
-- No public leaderboard yet; governance for one is specified in
-  [`GOVERNANCE.md`](GOVERNANCE.md), and deferred divisions
+- A leaderboard snapshot (5 repeats per arm) is published in
+  [`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+  under `leaderboard/` (revision `v9-season1`); formal season
+  governance and season artifacts remain the target model in
+  [`GOVERNANCE.md`](GOVERNANCE.md). Deferred divisions
   (forgetting/privacy, scale/latency, black-box systems) are sketched
   in [`docs/BENCHMARK_STANDARD_IDEAS.md`](docs/BENCHMARK_STANDARD_IDEAS.md).
 - `total_usd` is agent-side cost; memory-side service cost is not

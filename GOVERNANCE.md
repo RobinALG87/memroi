@@ -1,10 +1,13 @@
 # Governance — MemROI Standard
 
-**Status: target governance model.** Season artifacts
-(`RULES-<season>.md`, `AUDIT_LOG.md`, a submission registry file, a
-published leaderboard/dataset) are **not yet published**; where they
-are mentioned below, they describe the intended model, not existing
-files.
+**Status: target governance model, with published results.** The
+public runs dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+(revision `v9-season1`), its leaderboard snapshot, and the manual
+judge audit are published. Formal season artifacts
+(`RULES-<season>.md`, `AUDIT_LOG.md`, a submission registry file) are
+**not yet published**; where they are mentioned below, they describe
+the intended model, not existing files.
 
 ## Model
 

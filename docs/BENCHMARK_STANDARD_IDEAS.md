@@ -5,8 +5,10 @@ roadmap.** The benchmark contour itself now exists and has run:
 live runs through the canonical action-task protocol, presets and
 provider wiring are in place, and full cycles 1–3 have been produced
 (see `../CHANGELOG.md`). The axes sketched below (forgetting/privacy,
-scale, black-box) and leaderboard machinery remain **deferred — not
-implemented**. This file exists so the thinking is not lost.
+scale, black-box) and formal season leaderboard machinery remain
+**deferred — not implemented** (a leaderboard snapshot for
+`v9-season1` is published in the `memroi/memroi-runs` dataset). This
+file exists so the thinking is not lost.
 
 One historical note: the "deterministic scoring without an LLM judge"
 frame in the sketches below predates the declared semantic judge

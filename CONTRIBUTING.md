@@ -4,9 +4,11 @@ MemROI measures memory systems for coding agents. The people best placed
 to check it are the developers of those systems, and their reports are
 the main way the benchmark gets better. This file says how to report a
 problem, how to send a fix for your own arm, and what happens to the
-results afterwards. (There is no public leaderboard or runs dataset
-yet; where this file describes one, it describes the target model in
-`GOVERNANCE.md`.)
+results afterwards. (The public runs dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs),
+revision `v9-season1`, and its leaderboard snapshot are published;
+formal season artifacts and the full governance model remain the
+target model in `GOVERNANCE.md`.)
 
 Disclosure: the maintainer also develops LedgerMind, one of the arms
 (`GOVERNANCE.md`, "Conflict of interest"). Everything below applies to
@@ -82,17 +84,18 @@ baselines block is `all-baselines.json`; the rest are `all-<arm>.json`).
 A fix is reviewed against the rules above, not against its effect on
 the score.
 
-## What happens to published results (target model)
+## What happens to published results
 
-- A merged fix changes `main`, not published results. Once results are
-  published, their bundles and dataset tag stay as they are; nothing is
-  rescored retroactively (`GOVERNANCE.md`, "Seasons and the rulebook" —
-  a target model; no season artifacts are published yet).
-- Under that model, the affected arm would be rerun with the same
-  number of runs as the other arms, its new bundles and digests
-  published under a new dataset tag (only once a public runs dataset
-  exists), and the next leaderboard release would list the new row with
-  the tag it came from. The old row stays in history.
+- A merged fix changes `main`, not published results. The published
+  revision `v9-season1` in `memroi/memroi-runs` stays as it is;
+  nothing is rescored retroactively (`GOVERNANCE.md`, "Seasons and the
+  rulebook" — the season-artifact parts remain a target model; no
+  season artifacts are published yet).
+- For future releases the same logic applies: the affected arm is
+  rerun with the same number of runs as the other arms, its new
+  bundles and digests are published under a new dataset tag, and the
+  next leaderboard release lists the new row with the tag it came
+  from. The old row stays in history.
 - A fix to the rubric or the gold answers is a new protocol version,
   and every arm is rerun under it.
 - A harness fix that affects several arms is handled the same way: every
@@ -100,14 +103,17 @@ the score.
 
 ## Reproducing a result
 
-Anyone can reproduce a result from its local bundle (see "Verifying
-and reproducing a run" in `README.md`). Under the target governance
-model, an independent reproduction by someone other than the submitter
-is what moves an arm from Silver to Gold (`GOVERNANCE.md`, "Submissions
-and trust tiers"). When a public runs dataset exists, share bundles
-there (the planned upload flow is a pull request to that dataset) or
-as a dataset of your own, and open an issue that links them; until
-then, attach or link the local bundle you produced.
+Anyone can reproduce a result from its published bundle: download it
+from `memroi/memroi-runs` (revision `v9-season1`) or take a local
+bundle, then verify it (see "Verifying and reproducing a run" in
+`README.md`). Under the target governance model, an independent
+reproduction by someone other than the submitter is what moves an arm
+from Silver to Gold (`GOVERNANCE.md`, "Submissions and trust tiers") —
+publication alone does not assign a tier. To share a reproduction,
+open a pull-request upload to the dataset (for example
+`hf upload memroi/memroi-runs <path> --repo-type dataset --revision v9-season1 --create-pr`)
+or publish a dataset of your own, and open an issue that links it; a
+local bundle you produced also works.
 
 ## Rules for code changes
 
@@ -135,7 +141,7 @@ then, attach or link the local bundle you produced.
 - Hooks are declared configuration, not protocol: a scenario `hooks_file`
   is pinned in the manifest (`harness/hooks.py`); undeclared hooks are
   an undisclosed deviation.
-- Published bundle digests live in `docs/bundle-digests.json` (29
+- Published bundle digests live in `docs/bundle-digests.json` (104
   entries, append-only).
 
 ## Checklist for a pull request

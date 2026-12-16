@@ -274,17 +274,17 @@ published, not since the run. The cycle1 baseline entries were computed
 post-hoc (2026-12-13) from the on-disk bundles, and the registry `note`
 says so.
 
-Registry provenance and coverage (as of the 1.0.0 documentation
-revision; `docs/bundle-digests.json`, 29 entries, append-only): the
-cycle1 baseline was recorded post-hoc on 2026-12-13, cycle2 bundles are
-protocol v8 and cycle3 bundles protocol v9. Coverage is 11 of the 15
-arms (`no_memory`, `raw_history`, `sqlite_fts5`, `mem0_oss`,
-`ledgermind`, `reme`, `hindsight` three entries each; `cognee`,
-`memobase`, `letta`, `claude_mem` two each); `honcho`, `supermemory`,
-`graphiti` and `langmem` have no entries in this registry yet — they
-appear when their first cycle bundles are published, not before. A
-digest proves the files unchanged since publication, not since the run
-(the registry `note` states the same).
+Registry provenance and coverage (`docs/bundle-digests.json`, 104
+entries, append-only): the 29 earlier entries are the cycle1 baseline
+(recorded post-hoc on 2026-12-13), cycle2 bundles (protocol v8), and
+cycle3 bundles (protocol v9). On 2026-12-15, 75 further entries were
+added from the published bundles of the public dataset
+`memroi/memroi-runs` (revision `v9-season1`: protocol v9, 15 arms × 5
+repeats). Coverage is now all 15 arms. The manual judge audit
+sidecars in the dataset (`analysis/`) are audit records, not part of
+the four-file bundle digest. A digest proves the files unchanged
+since publication, not since the run (the registry `note` states the
+same).
 
 Proxy ledgers are outside v1 scope: they live outside the arm
 bundle, and the shared `provider_proxy` ledger is not attributable to one
