@@ -140,7 +140,7 @@ def build_snapshot(source_dir, leaderboard=None):
         "arms_total": ARMS_TOTAL,
         "repeats_per_arm": REPEATS_PER_ARM,
         "fields_total": FIELDS_TOTAL,
-        "dataset": leaderboard.get("dataset", "memroi/memroi-runs"),
+        "dataset": leaderboard.get("dataset", "memroi/memroi-benchmark"),
         "dataset_revision": leaderboard.get("dataset_revision", "v9-season1"),
         "derived_from": "published manual-review sidecars (dataset analysis/)",
         "arms": arms,

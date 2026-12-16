@@ -44,8 +44,8 @@ body:
     id: run
     attributes:
       label: Run / bundle
-      description: Public runs dataset path/revision (memroi/memroi-runs, e.g. v9-season1), a local bundle path (<out_dir>/<run>/<arm>), or the bundle id from docs/bundle-digests.json.
-      placeholder: <out_dir>/<run>/<arm> @ v9-season1 (memroi/memroi-runs), or bundle id from docs/bundle-digests.json
+      description: Public runs dataset path/revision (memroi/memroi-benchmark, e.g. v9-season1), a local bundle path (<out_dir>/<run>/<arm>), or the bundle id from docs/bundle-digests.json.
+      placeholder: <out_dir>/<run>/<arm> @ v9-season1 (memroi/memroi-benchmark), or bundle id from docs/bundle-digests.json
     validations:
       required: true
   - type: input

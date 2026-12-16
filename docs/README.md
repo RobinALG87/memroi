@@ -15,11 +15,11 @@ canonical details that the entry point links to.
 | [`SUPERMEMORY.md`](SUPERMEMORY.md) | `supermemory` arm setup (release binary + sha256 check), stage rules | Current |
 | [`BENCHMARK_STANDARD_IDEAS.md`](BENCHMARK_STANDARD_IDEAS.md) | Deferred axes (forgetting, scale, black-box) | Ideas parking lot, not a roadmap |
 | [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (104 entries, append-only; all 15 arms) | Registry data — do not edit by hand |
-| [memroi/memroi-runs](https://huggingface.co/datasets/memroi/memroi-runs) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
+| [memroi/memroi-benchmark](https://huggingface.co/datasets/memroi/memroi-benchmark) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
 | [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard) (HF Space) | Interactive static display of the `v9-season1` snapshot (source: [`../spaces/leaderboard/`](../spaces/leaderboard/)) | Published/display — not a source of data |
 
 The public runs dataset
-[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+[`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 (revision `v9-season1`) is published: 75 protocol v9 bundles (15 arms ×
 5 repeats), trace archives, a leaderboard snapshot, and the manual
 judge audit. Formal season artifacts (`RULES-<season>.md`,

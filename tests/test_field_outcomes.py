@@ -53,7 +53,7 @@ def _write_tree(root: Path, per_arm):
 
 def _synthetic_leaderboard(arms_spec):
     return {
-        "dataset": "memroi/memroi-runs",
+        "dataset": "memroi/memroi-benchmark",
         "dataset_revision": "v9-season1",
         "arms": [
             {"arm": arm, "manual_fields_correct_mean": correct_mean}

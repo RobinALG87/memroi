@@ -2,7 +2,7 @@
 
 **Status: target governance model, with published results.** The
 public runs dataset
-[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+[`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 (revision `v9-season1`), its leaderboard snapshot, and the manual
 judge audit are published. Formal season artifacts
 (`RULES-<season>.md`, `AUDIT_LOG.md`, a submission registry file) are

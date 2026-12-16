@@ -5,7 +5,7 @@ to check it are the developers of those systems, and their reports are
 the main way the benchmark gets better. This file says how to report a
 problem, how to send a fix for your own arm, and what happens to the
 results afterwards. (The public runs dataset
-[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs),
+[`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark),
 revision `v9-season1`, and its leaderboard snapshot are published;
 formal season artifacts and the full governance model remain the
 target model in `GOVERNANCE.md`.)
@@ -87,7 +87,7 @@ the score.
 ## What happens to published results
 
 - A merged fix changes `main`, not published results. The published
-  revision `v9-season1` in `memroi/memroi-runs` stays as it is;
+  revision `v9-season1` in `memroi/memroi-benchmark` stays as it is;
   nothing is rescored retroactively (`GOVERNANCE.md`, "Seasons and the
   rulebook" — the season-artifact parts remain a target model; no
   season artifacts are published yet).
@@ -110,14 +110,14 @@ the score.
 ## Reproducing a result
 
 Anyone can reproduce a result from its published bundle: download it
-from `memroi/memroi-runs` (revision `v9-season1`) or take a local
+from `memroi/memroi-benchmark` (revision `v9-season1`) or take a local
 bundle, then verify it (see "Verifying and reproducing a run" in
 `README.md`). Under the target governance model, an independent
 reproduction by someone other than the submitter is what moves an arm
 from Silver to Gold (`GOVERNANCE.md`, "Submissions and trust tiers") —
 publication alone does not assign a tier. To share a reproduction,
 open a pull-request upload to the dataset (for example
-`hf upload memroi/memroi-runs <path> --repo-type dataset --revision v9-season1 --create-pr`)
+`hf upload memroi/memroi-benchmark <path> --repo-type dataset --revision v9-season1 --create-pr`)
 or publish a dataset of your own, and open an issue that links it; a
 local bundle you produced also works.
 

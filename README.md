@@ -8,7 +8,7 @@ Status: **benchmark 1.0.0 (first version)**, protocol v9, rubric v3,
 corpus v5, 15 arms. Published runs (75 protocol v9 bundles: 15 arms ×
 5 repeats), full traces, a leaderboard snapshot, and the manual judge
 audit are in the public dataset
-[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+[`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 (revision `v9-season1`); results are produced by gated live runs
 (below). The published snapshot also has a public interactive display —
 the static leaderboard Space
@@ -203,13 +203,13 @@ token files or key variables, never in a tracked file.
 ## Verifying and reproducing a run
 
 Published bundles are in the public dataset
-[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+[`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 (revision `v9-season1`); everything needed to check a run is in the
 bundle itself:
 
 ```bash
 # 0. Download the published dataset (or use huggingface_hub's hf CLI).
-hf download memroi/memroi-runs --repo-type dataset \
+hf download memroi/memroi-benchmark --repo-type dataset \
   --revision v9-season1 --local-dir memroi-runs
 
 # Trace archives match their published checksums.
@@ -239,7 +239,7 @@ not re-derive; it never calls a provider. (Bundle layout checks alone
 are not provenance — see the registry discussion in
 [`docs/EVALUATION_INTEGRITY.md`](docs/EVALUATION_INTEGRITY.md) §6.2.)
 
-Published layout in `memroi/memroi-runs` (revision `v9-season1`):
+Published layout in `memroi/memroi-benchmark` (revision `v9-season1`):
 `runs/protocol-v9/<out_dir>/<run>/<arm>/` — the 75 arm bundles
 (15 arms × 5 repeats; each holds `manifest.json`, `metrics.json`,
 `probes.jsonl`, `calls.jsonl`); `traces/protocol-v9/<out_dir>.tar.zst`
@@ -254,7 +254,7 @@ Boundary: the interactive display of the snapshot is a static Space,
 [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
 (source: `spaces/leaderboard/`); it shows the published revision only
 and never recomputes results — the dataset
-[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+[`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 remains the source of truth. The formal season artifacts
 (`RULES-<season>.md`, `AUDIT_LOG.md`, a submission registry file) are
 still **not published** — they remain the target model in
@@ -319,7 +319,7 @@ dispatcher: `harness/hooks.py`.
 - `docs/` — canonical details; start at [`docs/README.md`](docs/README.md).
 - `spaces/leaderboard/` — static source of the public leaderboard Space
   [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
-  (display of the published snapshot in `memroi/memroi-runs`).
+  (display of the published snapshot in `memroi/memroi-benchmark`).
 
 ## Limitations
 
@@ -344,7 +344,7 @@ dispatcher: `harness/hooks.py`.
 - Offline fixture results are self-tests (`self_test: true` /
   `task_derived: true` where applicable), not model evaluations.
 - A leaderboard snapshot (5 repeats per arm) is published in
-  [`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+  [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
   under `leaderboard/` (revision `v9-season1`); the leaderboard Space
   displays that published snapshot only, never new results. Formal
   season governance and season artifacts remain the target model in

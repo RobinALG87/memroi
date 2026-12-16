@@ -279,7 +279,7 @@ entries, append-only): the 29 earlier entries are the cycle1 baseline
 (recorded post-hoc on 2026-12-13), cycle2 bundles (protocol v8), and
 cycle3 bundles (protocol v9). On 2026-12-15, 75 further entries were
 added from the published bundles of the public dataset
-`memroi/memroi-runs` (revision `v9-season1`: protocol v9, 15 arms × 5
+`memroi/memroi-benchmark` (revision `v9-season1`: protocol v9, 15 arms × 5
 repeats). Coverage is now all 15 arms. The manual judge audit
 sidecars in the dataset (`analysis/`) are audit records, not part of
 the four-file bundle digest. A digest proves the files unchanged

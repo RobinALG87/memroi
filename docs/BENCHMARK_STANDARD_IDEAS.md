@@ -7,7 +7,7 @@ provider wiring are in place, and full cycles 1–3 have been produced
 (see `../CHANGELOG.md`). The axes sketched below (forgetting/privacy,
 scale, black-box) and formal season leaderboard machinery remain
 **deferred — not implemented** (a leaderboard snapshot for
-`v9-season1` is published in the `memroi/memroi-runs` dataset). This
+`v9-season1` is published in the `memroi/memroi-benchmark` dataset). This
 file exists so the thinking is not lost.
 
 One historical note: the "deterministic scoring without an LLM judge"

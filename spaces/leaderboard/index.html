@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MemROI Leaderboard — ROI of agent memory</title>
-<meta name="description" content="Interactive ROI leaderboard for the MemROI agent-memory benchmark: return on investment of each arm against reusing the raw history, from manually verified fields, with wrong fields penalised at λ× an unknown field. Snapshot of dataset revision v9-season1.">
+<meta name="description" content="Interactive ROI leaderboard for the MemROI agent-memory benchmark: return on investment of each arm against reusing the raw history, from independently reviewed field outcomes, with wrong fields penalised at λ× an unknown field. Snapshot of dataset revision v9-season1.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23FAF7EF'/%3E%3Crect x='5' y='19' width='5' height='8' fill='hsl(210 80% 38%%)'/%3E%3Crect x='13' y='12' width='5' height='15' fill='hsl(18 85% 50%%)'/%3E%3Crect x='21' y='5' width='5' height='22' fill='hsl(354 80% 42%%)'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -42,7 +42,7 @@
         <span id="theme-toggle-label">☀ Light</span>
       </button>
       <a href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener">GitHub</a>
-      <a href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset</a>
+      <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener">Dataset</a>
     </div>
   </div>
   <div class="colorbar" id="colorbar" aria-hidden="true"></div>
@@ -53,25 +53,25 @@
     <div class="hero-main">
       <p class="eyebrow" id="hero-badge">Benchmark snapshot</p>
       <h1 id="page-title">MemROI <em>Leaderboard</em></h1>
-      <p class="subtitle">Does agent memory pay for itself? ROI of each arm against reusing the raw history, from manually verified fields, with wrong fields penalised at λ× an unknown field.</p>
+      <p class="subtitle">Does agent memory pay for itself? ROI of each arm against reusing the raw history, from independently reviewed field outcomes, with wrong fields penalised at λ× an unknown field.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#efficiency">View the board</a>
         <a class="btn" href="data/leaderboard.csv" download>Download snapshot CSV</a>
-        <a class="btn btn-text" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
+        <a class="btn btn-text" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
       </div>
       <p class="snapshot-line" id="hero-snapshot-line"></p>
       <div class="notice" id="load-error" role="alert" hidden>
         <strong>Could not load <code>data/leaderboard.json</code>.</strong>
         The canonical file is in the dataset:
-        <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">leaderboard.json</a>
+        <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">leaderboard.json</a>
         ·
-        <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">leaderboard.csv</a>
+        <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">leaderboard.csv</a>
       </div>
       <div class="notice" id="field-outcomes-error" role="alert" hidden>
         <strong>Could not load <code>data/field-outcomes.json</code>.</strong>
         The error-penalty view needs the correct/wrong/unknown breakdown;
         the canonical material is in the dataset:
-        <a href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/analysis" target="_blank" rel="noopener">analysis</a>
+        <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/analysis" target="_blank" rel="noopener">analysis</a>
       </div>
       <noscript>
         <div class="notice" role="note">
@@ -81,8 +81,8 @@
           <a href="data/leaderboard.json">leaderboard.json</a> ·
           <a href="data/field-outcomes.json">field-outcomes.json</a> ·
           canonical copies in the dataset:
-          <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">CSV</a>,
-          <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">JSON</a>.
+          <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">CSV</a>,
+          <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">JSON</a>.
         </div>
       </noscript>
     </div>
@@ -102,7 +102,7 @@
         <div><dt>Benchmark</dt><dd id="sp-benchmark">1.0.0</dd></div>
         <div><dt>Snapshot</dt><dd id="sp-generated">2026-12-15</dd></div>
         <div><dt>Revision</dt><dd id="sp-revision">v9-season1</dd></div>
-        <div><dt>Source</dt><dd id="sp-dataset">memroi/memroi-runs</dd></div>
+        <div><dt>Source</dt><dd id="sp-dataset">memroi/memroi-benchmark</dd></div>
       </dl>
     </aside>
   </section>
@@ -152,7 +152,7 @@
       </div>
       <button type="button" id="view-csv-btn" class="btn controls-download">Download this view as CSV</button>
     </div>
-    <p class="caption">The horizon N, error penalty λ and filter apply to the ROI bars in §01 and to the §04 Memory arms table. Agent price × k applies to every cost and ROI block on the page (the strips, ROI bars, §02 Cost, §03 Economics, the table and the CSV); C_build is not scaled. §02 Performance does not depend on N, λ, k or the filter, and §02 Cost depends only on k; §03 shows all arms and ignores the filter. λ = 10 is an assumption for illustration, not a measurement — try 1 / 2 / 5 / 20. All accuracy on this page comes solely from manual verification, averaged over 5 repeats.</p>
+    <p class="caption">The horizon N, error penalty λ and filter apply to the ROI bars in §01 and to the §04 Memory arms table. Agent price × k applies to every cost and ROI block on the page (the strips, ROI bars, §02 Cost, §03 Economics, the table and the CSV); C_build is not scaled. §02 Performance does not depend on N, λ, k or the filter, and §02 Cost depends only on k; §03 shows all arms and ignores the filter. λ = 10 is an assumption for illustration, not a measurement — try 1 / 2 / 5 / 20. All accuracy on this page comes solely from the independent rubric review of recorded values (reviewer: opencode/deepseek-v4.1-flash, 2026-12-15), averaged over 5 repeats.</p>
 
     <div id="baseline-strip" class="reference-strip" aria-label="Baseline: raw_history"></div>
 
@@ -316,7 +316,7 @@
     <h2 id="method-title"><span class="sec-no">05</span>Method</h2>
     <ul class="method-list">
       <li><strong>Protocol <span class="js-protocol">v9</span>:</strong> one wire action per step. The memory system under test is injected into <code>action_history</code> after <code>initial_observation</code>; everything else (agent loop, model, budget guard) is identical across arms.</li>
-      <li><strong>Three outcomes:</strong> every field was manually verified as <em>correct</em>, <em>wrong</em> or <em>unknown</em>. The derived snapshot <code>field-outcomes.json</code> (Space copy) carries the means and per-repeat counts of the three outcomes for all 15 arms × 5 repeats × 110 fields, derived from the published manual-review sidecars in the dataset. <code>P = correct_mean</code>, <code>W = wrong_mean</code>, <code>U = unknown_mean</code>, with <code>P + W + U = 110</code>; P is cross-checked against <code>manual_fields_correct_mean</code> in the snapshot. <code>A = P / F</code> is shown for display only.</li>
+      <li><strong>Three outcomes:</strong> literal matching decides non-judged fields; the judged rows were independently reviewed by a language model against the rubric's field definitions and accepted values (reviewer: <code>opencode/deepseek-v4.1-flash</code>, 2026-12-15; scope: all 75 bundles, 658 judged field rows — 451 judge upgrades and 207 judge refusals); every field is <em>correct</em>, <em>wrong</em> or <em>unknown</em>. The derived snapshot <code>field-outcomes.json</code> (Space copy) carries the means and per-repeat counts of the three outcomes for all 15 arms × 5 repeats × 110 fields, derived from the published judge-audit sidecars in the dataset — it is a derived snapshot, not a separate measurement. <code>P = correct_mean</code>, <code>W = wrong_mean</code>, <code>U = unknown_mean</code>, with <code>P + W + U = 110</code>; P is cross-checked against <code>manual_fields_correct_mean</code> in the snapshot (the JSON key keeps its original name). <code>A = P / F</code> is shown for display only.</li>
       <li><strong>Baseline <code>raw_history</code>:</strong> 110 correct · 0 wrong · 0 unknown, so Q = 110 at any λ; <code>C_R0 = $0.1236</code> of agent cost per run at k = 1, no build cost. This is the choice “reuse the raw history instead of a memory system”; every ROI is relative to it. The normalization price of one field is fixed by it: <code>V(k) = C_R(k) / F</code> with <code>C_R(k) = k · C_R0</code> — a baseline scaling, not a business price of a field.</li>
       <li><strong>Calibration <code>no_memory</code>:</strong> 0 correct · 0 wrong · 110 unknown, so Q = 0; <code>$0.0098</code> of agent cost per run at k = 1. Without memory the fields cannot be guessed, which is why this arm anchors the scale; it is not ranked and is not labelled destructive — the calibration role takes precedence.</li>
       <li><strong>Agent price × (k):</strong> a scenario what-if for a different agent token price on the same arms. It uniformly scales the agent token price for every arm and the baseline: <code>C_agent(k) = k · cost_agent_usd_mean</code>, <code>C_R(k) = k · C_R0</code>, <code>V(k) = C_R(k) / F</code>, while <code>C_build</code> is fixed and is not scaled. It assumes unchanged token-usage patterns and unchanged accuracy; it is not a re-run of the benchmark, and the built memory is not rebuilt or re-priced. Default k = 1; presets 0.5 / 1 / 2 / 5 / 10. Relative indicators do not depend on k: <code>C_agent(k) / C_R(k) = agent0 / C_R0</code> and <code>Δ correct = P − 110</code>.</li>
@@ -332,7 +332,7 @@
       <a href="https://github.com/sl4m3/memroi/blob/main/docs/EVALUATION_INTEGRITY.md" target="_blank" rel="noopener">Evaluation integrity (§1, §6) ↗</a>
       · <a href="https://github.com/sl4m3/memroi/blob/main/GOVERNANCE.md" target="_blank" rel="noopener">Governance ↗</a>
       · <a href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener">Repository ↗</a>
-      · <a href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
+      · <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
     </p>
     <p class="method-links">
       Economic model sources:
@@ -354,24 +354,24 @@
         <li>Per-repeat build/agent/total cost ranges are a derived spread normalized to the snapshot means, not separately measured per-repeat bills; the third-party scoring component is removed by normalization. Read them as a sensitivity band, not exact per-repeat accounting.</li>
         <li>Latency is not measured on this page (the <code>λ_L</code> term is set to 0), and there is no discounting — no NPV. N is a reuse model at constant cost and quality, not a forecast.</li>
         <li>Fields are not independent tasks: a task-level metric, where one wrong field can fail the whole task, could rank arms differently and is separate work.</li>
-        <li>The outcome statuses come from manual verification of the reviewed rows, not a full re-review of every field on the page.</li>
+        <li>The judged rows were reviewed by a language model (opencode/deepseek-v4.1-flash, 2026-12-15), not by a human; a separate human judge audit has not been conducted, and there is no second full review of every field.</li>
       </ul>
     </div>
   </section>
 
   <section id="data" aria-labelledby="data-title">
     <h2 id="data-title"><span class="sec-no">06</span>Data &amp; links</h2>
-    <p class="section-intro">Canonical files live in the dataset; the leaderboard copies under <code>data/</code> on this Space are byte-identical snapshots of revision <code>v9-season1</code>, and <code>field-outcomes.json</code> is a derived snapshot of the same revision.</p>
+    <p class="section-intro">Canonical files live in the dataset; the leaderboard copies under <code>data/</code> on this Space are byte-identical snapshots of revision <code>v9-season1</code>, and <code>field-outcomes.json</code> is a derived snapshot of the same revision. The snapshots keep the historical field <code>"dataset": "memroi/memroi-runs"</code>; the canonical URL is now <code>memroi/memroi-benchmark</code>, and old links redirect.</p>
     <div class="data-grid">
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener"><strong>Dataset — revision v9-season1</strong><span>Full tree of the published snapshot</span></a>
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/runs" target="_blank" rel="noopener"><strong>Runs</strong><span>Published run bundles</span></a>
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/traces" target="_blank" rel="noopener"><strong>Traces + SHA256SUMS</strong><span>Recorded traces and their digests</span></a>
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/analysis" target="_blank" rel="noopener"><strong>Analysis</strong><span>Published analysis files for this snapshot</span></a>
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener"><strong>leaderboard.json (canonical)</strong><span>Source of all numbers on this page</span></a>
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener"><strong>leaderboard.csv (canonical)</strong><span>Same snapshot as CSV, in the dataset</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener"><strong>Dataset — revision v9-season1</strong><span>Full tree of the published snapshot</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/runs" target="_blank" rel="noopener"><strong>Runs</strong><span>Published run bundles</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/traces" target="_blank" rel="noopener"><strong>Traces + SHA256SUMS</strong><span>Recorded traces and their digests</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/analysis" target="_blank" rel="noopener"><strong>Analysis</strong><span>Published analysis files for this snapshot</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener"><strong>leaderboard.json (canonical)</strong><span>Source of all numbers on this page</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener"><strong>leaderboard.csv (canonical)</strong><span>Same snapshot as CSV, in the dataset</span></a>
       <a class="data-card" href="data/leaderboard.json" download><strong>leaderboard.json (Space copy)</strong><span>Byte-identical snapshot served by this Space</span></a>
       <a class="data-card" href="data/leaderboard.csv" download><strong>leaderboard.csv (Space copy)</strong><span>Download the board as CSV</span></a>
-      <a class="data-card" href="data/field-outcomes.json" download><strong>field-outcomes.json (Space copy)</strong><span>correct / wrong / unknown per arm and repeat, derived from the published manual-review sidecars</span></a>
+      <a class="data-card" href="data/field-outcomes.json" download><strong>field-outcomes.json (Space copy)</strong><span>correct / wrong / unknown per arm and repeat, derived from the published judge-audit sidecars</span></a>
       <a class="data-card" href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener"><strong>GitHub repository</strong><span>Code, harness, configs and docs</span></a>
       <a class="data-card" href="https://github.com/sl4m3/memroi/blob/main/docs/README.md" target="_blank" rel="noopener"><strong>Docs index</strong><span>Where everything is documented</span></a>
       <a class="data-card" href="https://github.com/sl4m3/memroi/blob/main/CITATION.cff" target="_blank" rel="noopener"><strong>CITATION.cff</strong><span>How to cite MemROI</span></a>

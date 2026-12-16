@@ -1,15 +1,22 @@
 "use strict";
 /* MemROI Leaderboard: renders data/leaderboard.json (snapshot of dataset
-   memroi/memroi-runs @ v9-season1) plus the derived data/field-outcomes.json
+   memroi/memroi-benchmark @ v9-season1) plus the derived data/field-outcomes.json
    snapshot with the three field outcomes (correct / wrong / unknown).
    All numbers come from the JSON files or from the ROI model in deriveArm;
    ARM_META below carries only display metadata (group, kind, hue, lightL, doc).
-   Accuracy comes solely from manual verification: P = correct_mean,
+   Accuracy comes solely from the independent rubric review (reviewer:
+   opencode/deepseek-v4.1-flash): P = correct_mean,
    W = incorrect_mean, U = unknown_mean (means over 5 repeats), with P
    cross-checked against manual_fields_correct_mean from the snapshot. */
 
 const GH = "https://github.com/sl4m3/memroi";
-const HF_DATASET = "https://huggingface.co/datasets/memroi/memroi-runs";
+const HF_DATASET = "https://huggingface.co/datasets/memroi/memroi-benchmark";
+const CANONICAL_DATASET = "memroi/memroi-benchmark";
+/* data/leaderboard.json is a byte-identical snapshot of v9-season1 and keeps
+   the historical "dataset": "memroi/memroi-runs"; display the canonical id. */
+function canonicalDataset(id) {
+  return id === "memroi/memroi-runs" ? CANONICAL_DATASET : (id || CANONICAL_DATASET);
+}
 
 /* kindLabel/blurb from the Arms table in the repo README.
    hue: permanent color slot per arm — the only place arm colors are defined.
@@ -523,9 +530,10 @@ function renderHero(d) {
   document.getElementById("sp-benchmark").textContent = String(d.benchmark_version);
   document.getElementById("sp-generated").textContent = String(d.generated_at);
   document.getElementById("sp-revision").textContent = String(d.dataset_revision);
-  document.getElementById("sp-dataset").textContent = String(d.dataset);
+  const datasetId = canonicalDataset(d.dataset);
+  document.getElementById("sp-dataset").textContent = datasetId;
   document.getElementById("hero-snapshot-line").textContent =
-    "Snapshot generated " + d.generated_at + " from " + d.dataset + " @ " + d.dataset_revision +
+    "Snapshot generated " + d.generated_at + " from " + datasetId + " @ " + d.dataset_revision +
     ". Source of truth is the dataset, not this page.";
   document.getElementById("footer-meta").innerHTML =
     "MemROI benchmark " + esc(d.benchmark_version) + " · dataset revision " + esc(d.dataset_revision) +
