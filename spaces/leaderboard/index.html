@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MemROI Leaderboard — agent-memory benchmark snapshot</title>
-<meta name="description" content="Interactive leaderboard for the MemROI agent-memory benchmark: 15 arms, performance and cost bars, Pareto frontier, manual judge audit. Snapshot of dataset revision v9-season1.">
+<title>MemROI Leaderboard — ROI of agent memory</title>
+<meta name="description" content="Interactive ROI leaderboard for the MemROI agent-memory benchmark: return on investment of each arm against reusing the raw history, from manually verified fields. Snapshot of dataset revision v9-season1.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23FAF7EF'/%3E%3Crect x='5' y='19' width='5' height='8' fill='hsl(210 80% 38%%)'/%3E%3Crect x='13' y='12' width='5' height='15' fill='hsl(18 85% 50%%)'/%3E%3Crect x='21' y='5' width='5' height='22' fill='hsl(354 80% 42%%)'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,8 +31,7 @@
     </a>
     <nav class="masthead-nav" aria-label="Page sections">
       <a href="#leaderboard">Leaderboard</a>
-      <a href="#pareto">Pareto</a>
-      <a href="#manual-audit">Manual audit</a>
+      <a href="#economics">Economics</a>
       <a href="#method">Method</a>
       <a href="#data">Data</a>
     </nav>
@@ -52,10 +51,10 @@
     <div class="hero-main">
       <p class="eyebrow" id="hero-badge">Benchmark snapshot</p>
       <h1 id="page-title">MemROI <em>Leaderboard</em></h1>
-      <p class="subtitle">Which agent-memory system preserves the current state of work at lower cost?</p>
+      <p class="subtitle">Does agent memory pay for itself? ROI of each arm against reusing the raw history, from manually verified fields.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#leaderboard">View the board</a>
-        <a class="btn" href="data/leaderboard.csv" download>Download CSV</a>
+        <a class="btn" href="data/leaderboard.csv" download>Download snapshot CSV</a>
         <a class="btn btn-text" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
       </div>
       <p class="snapshot-line" id="hero-snapshot-line"></p>
@@ -86,7 +85,7 @@
       <dl class="spec-rows">
         <div><dt>Arms</dt><dd id="sp-arms">15</dd></div>
         <div><dt>Repeats / arm</dt><dd id="sp-repeats">5</dd></div>
-        <div><dt>Probes</dt><dd id="sp-probes">24</dd></div>
+        <div><dt>Scenarios</dt><dd>12 scenarios</dd></div>
         <div><dt>Fields</dt><dd id="sp-fields">110</dd></div>
         <div><dt>Protocol</dt><dd id="sp-protocol">v9</dd></div>
         <div><dt>Rubric</dt><dd id="sp-rubric">v3</dd></div>
@@ -102,45 +101,41 @@
   <section id="leaderboard" aria-labelledby="leaderboard-title">
     <h2 id="leaderboard-title"><span class="sec-no">01</span>Leaderboard</h2>
 
-    <div class="panels">
-      <article class="panel" aria-labelledby="perf-title">
-        <div class="panel-head">
-          <h3 id="perf-title">Performance</h3>
-          <div class="segmented" role="group" aria-label="Performance metric">
-            <button type="button" data-perf="judged" aria-pressed="true">Judged (headline)</button>
-            <button type="button" data-perf="manual" aria-pressed="false">Manual audit</button>
-          </div>
+    <div class="board-controls">
+      <div class="horizon-controls">
+        <label for="horizon-n">Reuses of the built memory (N)</label>
+        <input type="number" id="horizon-n" class="horizon-input" min="1" step="1" value="10" inputmode="numeric">
+        <div class="segmented" role="group" aria-label="Reuse horizon presets">
+          <button type="button" data-horizon-preset="5" aria-pressed="false">5</button>
+          <button type="button" data-horizon-preset="10" aria-pressed="true">10</button>
+          <button type="button" data-horizon-preset="15" aria-pressed="false">15</button>
+          <button type="button" data-horizon-preset="20" aria-pressed="false">20</button>
         </div>
-        <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
-          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
-        <div id="perf-bars" class="bars" aria-label="Performance bars by arm"></div>
-        <p class="caption">Mean correct fields out of 110 over 5 repeats. In Manual-audit mode the small <code>Δ</code> is the mean manual-minus-judged delta.</p>
-      </article>
-
-      <article class="panel" aria-labelledby="cost-title">
-        <div class="panel-head">
-          <h3 id="cost-title">Cost</h3>
-          <div class="segmented" role="group" aria-label="Cost mode">
-            <button type="button" data-costmode="run" aria-pressed="true">Cost per run</button>
-            <button type="button" data-costmode="field" aria-pressed="false">Cost per correct field</button>
-          </div>
-        </div>
-        <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
-          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
-        <div id="cost-bars" class="bars" aria-label="Cost bars by arm"></div>
-        <div id="cost-ticks" aria-hidden="true"></div>
-        <p class="caption">Mean USD over 5 repeats; <strong>log scale</strong>. Ticks are powers of ten.</p>
-      </article>
+      </div>
+      <div class="segmented" role="group" aria-label="Arm group filter">
+        <button type="button" data-filter="all" aria-pressed="true">All (<span id="count-all">13</span>)</button>
+        <button type="button" data-filter="built-in" aria-pressed="false">Built-in (<span id="count-builtin">1</span>)</button>
+        <button type="button" data-filter="external" aria-pressed="false">External (<span id="count-external">12</span>)</button>
+      </div>
+      <button type="button" id="view-csv-btn" class="btn controls-download">Download this view as CSV</button>
     </div>
+    <p class="caption">The horizon and filter apply to this section only; §02 Economics always shows every arm. All accuracy on this page comes solely from manual verification, averaged over 5 repeats.</p>
+
+    <div id="baseline-strip" class="reference-strip" aria-label="Baseline: raw_history"></div>
+
+    <article class="panel" aria-labelledby="roi-title">
+      <div class="panel-head">
+        <h3 id="roi-title">ROI@<span class="js-roi-n">10</span></h3>
+      </div>
+      <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
+        <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
+      <div id="roi-bars" class="bars" aria-label="ROI bars by arm"></div>
+      <p class="caption">Diverging bars from the zero axis: the baseline is <code>raw_history</code> at 0%. Values are ROI at the current horizon N.</p>
+    </article>
 
     <div class="board-block">
       <div class="panel-head table-head">
-        <h3>All arms</h3>
-        <div class="segmented" role="group" aria-label="Arm group filter">
-          <button type="button" data-filter="all" aria-pressed="true">All (<span id="count-all">15</span>)</button>
-          <button type="button" data-filter="built-in" aria-pressed="false">Built-in (<span id="count-builtin">3</span>)</button>
-          <button type="button" data-filter="external" aria-pressed="false">External (<span id="count-external">12</span>)</button>
-        </div>
+        <h3>Memory arms</h3>
       </div>
       <p class="caption" id="board-count"></p>
       <div class="table-scroll">
@@ -149,78 +144,62 @@
             <tr>
               <th scope="col" data-sort="rank" aria-sort="ascending"><button type="button" data-sortbtn="rank">Rank <span class="sort-arrow" aria-hidden="true">▲</span></button></th>
               <th scope="col" data-sort="arm"><button type="button" data-sortbtn="arm">Arm <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="judged"><button type="button" data-sortbtn="judged">Judged fields <span class="sort-arrow" aria-hidden="true"></span></button></th>
               <th scope="col" data-sort="manual"><button type="button" data-sortbtn="manual">Manual fields <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="probes"><button type="button" data-sortbtn="probes">Probes passed <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="upgrades"><button type="button" data-sortbtn="upgrades">Judge upgrades <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="cost"><button type="button" data-sortbtn="cost">Cost USD mean <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="memorycost"><button type="button" data-sortbtn="memorycost">Memory cost <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="perfield"><button type="button" data-sortbtn="perfield">Cost / correct field <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="build"><button type="button" data-sortbtn="build">C_build <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="agent"><button type="button" data-sortbtn="agent">C_agent <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="total"><button type="button" data-sortbtn="total">C_total <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="nstar"><button type="button" data-sortbtn="nstar">N* <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="roi"><button type="button" data-sortbtn="roi">ROI@<span class="js-roi-n">10</span> <span class="sort-arrow" aria-hidden="true"></span></button></th>
             </tr>
           </thead>
           <tbody id="board-body"></tbody>
         </table>
       </div>
-      <p class="caption">Click a column header to sort. Click an arm name to expand all 5 repeats. Ranks follow the headline judged metric.</p>
+      <p class="caption">Click a column header to sort. Click an arm name to expand all 5 repeats. Means are over 5 repeats; a null / not metered C_build counts as $0 in the formulas, and per-repeat agent cost is not in the snapshot, so it is not shown.</p>
+      <div id="calibration-strip" class="reference-strip" aria-label="Calibration: no_memory"></div>
     </div>
   </section>
 
-  <section id="pareto" aria-labelledby="pareto-title">
-    <h2 id="pareto-title"><span class="sec-no">02</span>Pareto frontier</h2>
-    <p class="section-intro">Up and to the left is better: higher field accuracy at lower cost. The stepped line joins the non-dominated arms for the selected metrics (computed from the snapshot data, not hard-coded).</p>
-    <div class="panel-head pareto-controls">
-      <div class="segmented" role="group" aria-label="Pareto accuracy metric">
-        <button type="button" data-pareto-acc="judged" aria-pressed="true">Judged accuracy</button>
-        <button type="button" data-pareto-acc="manual" aria-pressed="false">Manual accuracy</button>
-      </div>
-      <div class="segmented" role="group" aria-label="Pareto cost metric">
-        <button type="button" data-pareto-cost="run" aria-pressed="true">Cost per run</button>
-        <button type="button" data-pareto-cost="field" aria-pressed="false">Cost per correct field</button>
-      </div>
-    </div>
-    <article class="panel">
-      <div id="pareto-chart" class="pareto-chart" aria-label="Pareto frontier chart"></div>
-      <p class="shape-legend pareto-legend">
-        <span class="legend-item"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external arm</span>
-        <span class="legend-item"><span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in arm</span>
-        <span class="legend-item"><span class="front-swatch" id="pareto-legend-front" aria-hidden="true"></span> Pareto frontier</span>
-      </p>
-      <p class="caption" id="pareto-note"></p>
-    </article>
-  </section>
-
-  <section id="manual-audit" aria-labelledby="audit-title">
-    <h2 id="audit-title"><span class="sec-no">03</span>Manual audit</h2>
-    <p class="section-intro">An independent manual review re-scored every judged field row against the rubric. The Manual columns on this page are the judged verdicts corrected by that review.</p>
-    <div class="audit-grid" id="audit-cards"></div>
-    <div class="audit-lower">
-      <article class="panel">
-        <h3>Judge vs. manual review (confusion)</h3>
-        <table class="confusion-table">
-          <thead>
-            <tr><th scope="col">Manual \\ Judge</th><th scope="col">Judge: correct</th><th scope="col">Judge: incorrect</th></tr>
-          </thead>
-          <tbody id="confusion-body"></tbody>
-        </table>
-        <p class="caption">Rows are the manual verdict, columns the judge verdict, over the labeled rows.</p>
+  <section id="economics" aria-labelledby="economics-title">
+    <h2 id="economics-title"><span class="sec-no">02</span>Economics</h2>
+    <p class="section-intro">What one run costs today, and how the return changes as the built memory is reused. The filter in §01 does not apply here: both panels cover the ranked memory arms, and the cost panel also shows the baseline and calibration arms.</p>
+    <div class="econ-panels">
+      <article class="panel" aria-labelledby="cost-stack-title">
+        <div class="panel-head">
+          <h3 id="cost-stack-title">What a run costs</h3>
+        </div>
+        <p class="shape-legend">
+          <span class="legend-swatch legend-build" style="--h:210" aria-hidden="true"></span> C_build
+          <span class="legend-swatch legend-agent" style="--h:210" aria-hidden="true"></span> C_agent (45%)
+          <span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
+          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)
+        </p>
+        <div id="cost-stack" class="bars" aria-label="Stacked cost bars by arm"></div>
+        <p class="caption">C_total = C_build + C_agent (one build + one agent run), sorted by C_total descending; all 15 arms are shown. A zero-length build segment means the build cost is not metered in the snapshot ($0 in the formulas) — a limitation, not free memory.</p>
       </article>
-      <article class="panel">
-        <h3>What the audit changes</h3>
-        <p>Manual columns are the judged verdicts corrected by this independent review of the recorded values; the judge only upgrades literally-incorrect <code>closed_literal</code> fields.</p>
-        <p id="audit-note" class="caption"></p>
-        <p><a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/analysis/manual_judge_audit_summary.json" target="_blank" rel="noopener">Full audit summary in the dataset ↗</a></p>
+
+      <article class="panel" aria-labelledby="roi-curves-title">
+        <div class="panel-head">
+          <h3 id="roi-curves-title">ROI as memory is reused</h3>
+        </div>
+        <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
+          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
+        <div id="roi-curves" class="roi-chart" aria-label="ROI curves by arm"></div>
+        <p class="caption" id="roi-note"></p>
       </article>
     </div>
   </section>
 
   <section id="method" aria-labelledby="method-title">
-    <h2 id="method-title"><span class="sec-no">04</span>Method</h2>
+    <h2 id="method-title"><span class="sec-no">03</span>Method</h2>
     <ul class="method-list">
       <li><strong>Protocol <span class="js-protocol">v9</span>:</strong> one wire action per step. The memory system under test is injected into <code>action_history</code> after <code>initial_observation</code>; everything else (agent loop, model, budget guard) is identical across arms.</li>
-      <li><strong>Scoring:</strong> deterministic <code>canonical-v1</code> literal pre-filter first, then the judge may only upgrade literally-incorrect <code>closed_literal</code> fields that carry a real recorded value. <code>quantity</code> and <code>csv_set</code> fields are never shown to the judge.</li>
-      <li><strong>Judge:</strong> by default the judge model is the agent model (<code>muse-ember-1.1</code>, temperature 0) — which is exactly why the manual audit above matters. Headline metric: <code>judged_fields_correct_mean</code>.</li>
-      <li><strong>Cost</strong> is agent + judge + metered memory, in USD. Memory metering differs by arm: <code>metered_proxy</code>, <code>metered_gateway_decision_telemetry</code> and <code>metered_generation_gate</code> statuses are declared per arm; built-in arms report no memory cost (<code>not_applicable</code>). Cost axis here is a log scale because run costs span roughly 100×.</li>
-      <li><strong>Repeats:</strong> each arm ran 5 times; bars and tables show means with min–max ranges. One run is one sample — treat small gaps cautiously.</li>
+      <li><strong>Accuracy:</strong> accuracy on this page comes solely from manual verification. <code>P = manual_fields_correct_mean</code> is the mean of manually verified correct fields over 5 repeats; <code>A = P / F</code> is shown for display, never as an input to the formulas. Per-repeat values appear in the expanded rows.</li>
+      <li><strong>Baseline <code>raw_history</code>:</strong> 110/110 fields, $0.1236 of agent cost per run, no build cost. This is the choice “reuse the raw history instead of a memory system”; every ROI is relative to it, and the price of one correct field is fixed by it: CPCF_R ≈ $0.001124 per field.</li>
+      <li><strong>Calibration <code>no_memory</code>:</strong> 0/110 fields, $0.0098 of agent cost per run. Without memory the fields cannot be guessed, which is why this arm anchors the scale; it is not ranked.</li>
+      <li><strong>Formulas</strong> (F = 110 fields, N = reuses):<span class="formula-line"><code>CPCF_arm(N) = (C_build / N + C_agent) / P</code></span><span class="formula-line"><code>ROI(N) = CPCF_R / CPCF_arm(N) − 1</code></span><span class="formula-line"><code>D = P * CPCF_R − C_agent; &nbsp; N* = C_build / D if D &gt; 0, else never</code></span><span class="formula-line"><code>Δ$(N) = N * D − C_build</code></span></li>
+      <li><strong>Costs:</strong> <code>C_build = memory_cost_usd_mean</code> from the snapshot; a null / not-applicable value counts as $0 in the formulas and is shown as “—”. Local computation and storage are not metered, and metering statuses differ by arm. <code>C_agent = cost_agent_usd_mean</code>; <code>C_total = C_build + C_agent</code>.</li>
+      <li><strong>Horizon assumption:</strong> N models reusing a memory built once, N times, at constant agent cost and constant accuracy. It is a model of reuse, not a measurement. Five repeats are averaged throughout; treat small gaps cautiously.</li>
     </ul>
     <p class="method-links">
       <a href="https://github.com/sl4m3/memroi/blob/main/docs/EVALUATION_INTEGRITY.md" target="_blank" rel="noopener">Evaluation integrity (§1, §6) ↗</a>
@@ -235,20 +214,20 @@
         <li>The corpus is a development set, not a held-out test set — results can overfit it.</li>
         <li>Gold labels come from a single reviewer; no second review is published.</li>
         <li>5 repeats per arm is a small sample for strong claims.</li>
-        <li>The published manifests record 4 different git heads and 53/75 bundles with <code>git.dirty</code> — frozen evidence, not rewritten after the fact. Manifests also contain author-local paths.</li>
-        <li>Memory-side cost is not claimed for built-in arms; cross-arm cost comparisons inherit the per-arm metering differences above.</li>
+        <li>The published manifests record 4 different git heads and 53/75 bundles with <code>git.dirty</code> — frozen evidence, not rewritten after the fact.</li>
+        <li>Built-in arms have no metered build cost, so their ROI is optimistic: read <code>sqlite_fts5</code> as an upper bound, not as free memory. Memory-side cost is not claimed for built-in arms, and cross-arm cost comparisons inherit the per-arm metering differences.</li>
       </ul>
     </div>
   </section>
 
   <section id="data" aria-labelledby="data-title">
-    <h2 id="data-title"><span class="sec-no">05</span>Data &amp; links</h2>
+    <h2 id="data-title"><span class="sec-no">04</span>Data &amp; links</h2>
     <p class="section-intro">Canonical files live in the dataset; the copies under <code>data/</code> on this Space are byte-identical snapshots of revision <code>v9-season1</code>.</p>
     <div class="data-grid">
       <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener"><strong>Dataset — revision v9-season1</strong><span>Full tree of the published snapshot</span></a>
       <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/runs" target="_blank" rel="noopener"><strong>Runs</strong><span>Published run bundles</span></a>
       <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/traces" target="_blank" rel="noopener"><strong>Traces + SHA256SUMS</strong><span>Recorded traces and their digests</span></a>
-      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/analysis" target="_blank" rel="noopener"><strong>Analysis</strong><span>Including the manual judge audit summary</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/analysis" target="_blank" rel="noopener"><strong>Analysis</strong><span>Published analysis files for this snapshot</span></a>
       <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener"><strong>leaderboard.json (canonical)</strong><span>Source of all numbers on this page</span></a>
       <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener"><strong>leaderboard.csv (canonical)</strong><span>Same snapshot as CSV, in the dataset</span></a>
       <a class="data-card" href="data/leaderboard.json" download><strong>leaderboard.json (Space copy)</strong><span>Byte-identical snapshot served by this Space</span></a>

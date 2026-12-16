@@ -1,15 +1,17 @@
 "use strict";
 /* MemROI Leaderboard: renders data/leaderboard.json (snapshot of dataset
-   memroi/memroi-runs @ v9-season1). All numbers come from the JSON;
-   ARM_META below carries only display metadata (group, kind, hue, doc). */
+   memroi/memroi-runs @ v9-season1). All numbers come from the JSON or from
+   the ROI model in deriveArm; ARM_META below carries only display metadata
+   (group, kind, hue, doc). Accuracy comes solely from manual verification:
+   P = manual_fields_correct_mean (mean over 5 repeats of the snapshot). */
 
 const GH = "https://github.com/sl4m3/memroi";
 const HF_DATASET = "https://huggingface.co/datasets/memroi/memroi-runs";
 
 /* kindLabel/blurb from the Arms table in the repo README.
-   hue: permanent color slot per arm (plan §4) — the only place arm
-   colors are defined. hasConfig: configs/<arm>.json exists in the repo
-   (the 3 built-in arms ship no per-arm config file). */
+   hue: permanent color slot per arm — the only place arm colors are defined.
+   hasConfig: configs/<arm>.json exists in the repo (the 3 built-in arms
+   ship no per-arm config file). */
 const ARM_META = {
   no_memory:    { group: "built-in", kindLabel: "offline control",       blurb: "Lower-bound control, no injection",                  hue: 42,  hasConfig: false },
   raw_history:  { group: "built-in", kindLabel: "offline",               blurb: "Whole event prefix, bounded by context window",      hue: 210, hasConfig: false },
@@ -31,30 +33,27 @@ for (const arm of Object.keys(ARM_META)) {
   const m = ARM_META[arm];
   m.shape = m.group === "built-in" ? "diamond-hatched" : "circle";
 }
-/* Pareto label nudges for the dense top cluster (dx/dy in px from the point). */
-const PT_LABEL_OFFSET = {
-  claude_mem: { dx: 12, dy: -13 },
-  ledgermind: { dx: 12, dy: 17 },
-  langmem: { dx: 12, dy: 18 },
-  honcho: { dx: 12, dy: -12 },
-  hindsight: { dx: -12, dy: 5 },
-};
 const FALLBACK_META = { group: "external", kindLabel: "external", blurb: "", hue: 0, hasConfig: false, shape: "circle" };
 function meta(arm) { return ARM_META[arm] || FALLBACK_META; }
 function isBuiltin(arm) { return meta(arm).group === "built-in"; }
 function markerClass(arm) { return isBuiltin(arm) ? "marker marker-builtin" : "marker marker-ext"; }
+function roleOf(arm) {
+  if (arm === "raw_history") return "baseline";
+  if (arm === "no_memory") return "calibration";
+  return "memory";
+}
 
 const state = {
   data: null,
-  perf: "judged",        // judged | manual
-  costMode: "run",       // run | field
-  paretoAcc: "judged",   // judged | manual
-  paretoCost: "run",     // run | field
-  filter: "all",         // all | built-in | external
+  base: null,
+  rows: [],
+  horizon: 10,
+  filter: "all",         // all | built-in | external (memory arms only)
   sortKey: "rank",
   sortDir: 1,
   expanded: new Set(),
 };
+state.horizon = storedHorizon();
 
 /* ---------- formatting ---------- */
 function esc(s) {
@@ -62,29 +61,44 @@ function esc(s) {
 }
 function fmt1(v) { return v == null ? "—" : Number(v).toFixed(1); }
 function fmtPct(frac) { return frac == null ? "—" : (Number(frac) * 100).toFixed(2) + "%"; }
-function fmtMoney(v) { return v == null ? "n/a" : "$" + Number(v).toFixed(4); }
+function fmtPctInt(frac) { return frac == null ? "—" : Number(frac * 100).toFixed(0) + "%"; }
+function fmtFields(v) {
+  if (v == null) return "—";
+  return Number.isInteger(Number(v)) ? String(Number(v)) : fmt1(v);
+}
+function fmtMoney(v) { return v == null ? "—" : "$" + Number(v).toFixed(4); }
 function fmtPerField(v) {
-  if (v == null) return "n/a";
+  if (v == null) return "—";
   let s = Number(v).toFixed(6).replace(/0+$/, "").replace(/\.$/, ".0");
   return "$" + s;
 }
-function fmtSigned(v) {
-  if (v == null) return "—";
-  const s = (v > 0 ? "+" : "") + Number(v).toFixed(1);
-  return s.replace("-", "−");
+function fmtROIValue(roi) {
+  if (roi == null) return "−100%";
+  const pct = Number(roi) * 100;
+  const s = pct.toFixed(1);
+  if (s === "0.0" || s === "-0.0") return "0%";
+  return (pct > 0 ? "+" + s : s.replace("-", "−")) + "%";
 }
-function fmtRange(lo, hi, money) {
-  const f = money ? fmtMoney : (x) => String(x);
-  return esc(f(lo)) + " – " + esc(f(hi));
+function fmtROI(row) { return row ? fmtROIValue(row.roi) : "—"; }
+function fmtNStar(row) {
+  if (!row || row.nstarKind === "baseline") return "—";
+  if (row.nstarKind === "never") return "never";
+  const v = row.nstarValue;
+  if (v == null) return "never";
+  if (v === 0) return "0";
+  if (v < 1) return v.toFixed(2);
+  return v.toFixed(1);
+}
+function fmtDeltaMoney(v) {
+  if (v == null) return "—";
+  const n = Number(v);
+  if (n > 0) return "$+" + n.toFixed(4);
+  if (n < 0) return "$−" + Math.abs(n).toFixed(4);
+  return "$0.0000";
 }
 function corpusShort(v) {
   const m = /v(\d+)$/.exec(String(v || ""));
   return m ? "v" + m[1] : String(v || "");
-}
-function tickLabel(v) {
-  if (v >= 1) return "$" + String(Math.round(v));
-  const k = Math.round(-Math.log10(v));
-  return "$0." + "0".repeat(Math.max(0, k - 1)) + "1";
 }
 
 /* ---------- tooltip ---------- */
@@ -131,6 +145,118 @@ document.addEventListener("focusout", (e) => {
   if (t && t === tipTarget) hideTip();
 });
 
+/* ---------- ROI model (plan §3) ---------- */
+function buildCostUsed(arm) {
+  const reported = arm.memory_cost_usd_mean;
+  if (reported == null) return 0;
+  const status = arm.memory_cost_status || [];
+  if (status.indexOf("not_applicable") !== -1) return 0;
+  return Number(reported);
+}
+function baselineOf(d) {
+  const raw = (d.arms || []).find((a) => a.arm === "raw_history");
+  if (!raw) return null;
+  const F = Number(d.fields_total) || 110;
+  const C_R = Number(raw.cost_agent_usd_mean);
+  if (!(C_R > 0)) return null;
+  return { F: F, C_R: C_R, CPCF_R: C_R / F };
+}
+function manualRange(arm) {
+  const per = arm.manual_fields_correct_per_repeat || [];
+  if (!per.length) return null;
+  return [Math.min.apply(null, per), Math.max.apply(null, per)];
+}
+function roiAtN(P, buildUsed, agent, n, base) {
+  if (!(P > 0)) return null;
+  const cpcf = (buildUsed / n + agent) / P;
+  if (!(cpcf > 0)) return null;
+  return base.CPCF_R / cpcf - 1;
+}
+function deriveArm(arm, base, N) {
+  const m = meta(arm.arm);
+  const F = base.F;
+  // P is the mean from the snapshot; A is only its display share P/F.
+  const P = Number(arm.manual_fields_correct_mean);
+  const A = F > 0 ? P / F : 0;
+  const buildReported = arm.memory_cost_usd_mean == null ? null : Number(arm.memory_cost_usd_mean);
+  const buildUsed = buildCostUsed(arm);
+  const agent = Number(arm.cost_agent_usd_mean);
+  const total = buildUsed + agent;
+  const role = roleOf(arm.arm);
+  const cpcfAtN = P > 0 ? (buildUsed / N + agent) / P : null;
+  const roi = P > 0 ? (role === "baseline" ? 0 : base.CPCF_R / cpcfAtN - 1) : null;
+  const roiForSort = roi == null ? -1 : roi;
+  const D = P * base.CPCF_R - agent;
+  const deltaAtN = N * D - buildUsed;
+  let nstarKind, nstarValue, nstarForSort;
+  if (role === "baseline") {
+    nstarKind = "baseline"; nstarValue = null; nstarForSort = Infinity;
+  } else if (!(D > 0)) {
+    nstarKind = "never"; nstarValue = null; nstarForSort = Infinity;
+  } else if (buildUsed === 0) {
+    nstarKind = "value"; nstarValue = 0; nstarForSort = 0;
+  } else {
+    nstarKind = "value"; nstarValue = buildUsed / D; nstarForSort = nstarValue;
+  }
+  return {
+    arm: arm.arm, group: m.group, kindLabel: m.kindLabel, blurb: m.blurb,
+    hue: m.hue, hasConfig: m.hasConfig, doc: m.doc || null,
+    repeats: Number(arm.repeats) || 5, role: role, rank: null,
+    P: P, A: A, F: F,
+    buildReported: buildReported, buildUsed: buildUsed, agent: agent, total: total,
+    cpcfAtN: cpcfAtN, roi: roi, roiForSort: roiForSort,
+    D: D, deltaAtN: deltaAtN,
+    nstarKind: nstarKind, nstarValue: nstarValue, nstarForSort: nstarForSort,
+    range: manualRange(arm),
+    perRepeatManual: arm.manual_fields_correct_per_repeat || [],
+    perRepeatMemoryCost: arm.memory_cost_usd_per_repeat || [],
+    memoryStatus: (arm.memory_cost_status || []).join(", "),
+  };
+}
+function deriveArms(d, N) {
+  const base = baselineOf(d);
+  if (!base) return [];
+  const rows = d.arms.map((a) => deriveArm(a, base, N));
+  const memory = rows.filter((r) => r.role === "memory").slice().sort((a, b) =>
+    (b.roiForSort - a.roiForSort) || (b.P - a.P) || a.arm.localeCompare(b.arm));
+  memory.forEach((r, i) => { r.rank = i + 1; });
+  return rows;
+}
+function refreshDerived() {
+  if (!state.data || !state.base) { state.rows = []; return; }
+  state.rows = deriveArms(state.data, state.horizon);
+  document.querySelectorAll(".js-roi-n").forEach((el) => { el.textContent = String(state.horizon); });
+}
+function clampHorizon(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1) return null;
+  return n;
+}
+function storedHorizon() {
+  try {
+    const n = clampHorizon(localStorage.getItem("memroi-roi-n"));
+    return n == null ? 10 : n;
+  } catch (e) { return 10; }
+}
+function visibleRows() {
+  return state.rows.filter((r) => {
+    if (r.role !== "memory") return false;
+    if (state.filter === "all") return true;
+    return r.group === state.filter;
+  });
+}
+function buildText(row) {
+  return row.buildReported == null ? "— (not metered; $0 in formulas)" : fmtMoney(row.buildReported);
+}
+function roiTip(row) {
+  return "ROI@" + state.horizon + ": " + fmtROI(row) +
+    "\nC_build: " + buildText(row) + "\nC_agent: " + fmtMoney(row.agent) +
+    "\nN*: " + fmtNStar(row) + "\nManual fields: " + fmt1(row.P) + " / " + row.F;
+}
+
 /* ---------- hero / footer / method versions ---------- */
 function renderHero(d) {
   document.getElementById("hero-badge").textContent = "v" + d.benchmark_version + " · " + d.dataset_revision;
@@ -138,7 +264,6 @@ function renderHero(d) {
     "Benchmark " + d.benchmark_version + " · " + String(d.dataset_revision).toUpperCase();
   document.getElementById("sp-arms").textContent = String(d.arms_total);
   document.getElementById("sp-repeats").textContent = String(d.repeats_per_arm);
-  document.getElementById("sp-probes").textContent = String(d.probes_total);
   document.getElementById("sp-fields").textContent = String(d.fields_total);
   document.getElementById("sp-protocol").textContent = "v" + d.protocol_version;
   document.getElementById("sp-rubric").textContent = "v" + d.rubric_version;
@@ -157,265 +282,309 @@ function renderHero(d) {
   document.querySelectorAll(".js-protocol").forEach((el) => { el.textContent = "v" + d.protocol_version; });
   document.querySelectorAll(".js-rubric").forEach((el) => { el.textContent = "v" + d.rubric_version; });
   document.querySelectorAll(".js-corpus").forEach((el) => { el.textContent = corpusShort(d.corpus_version); });
-  const cAll = d.arms.length, cB = d.arms.filter((a) => isBuiltin(a.arm)).length;
-  document.getElementById("count-all").textContent = String(cAll);
+  const memoryArms = d.arms.filter((a) => roleOf(a.arm) === "memory");
+  const cB = memoryArms.filter((a) => isBuiltin(a.arm)).length;
+  document.getElementById("count-all").textContent = String(memoryArms.length);
   document.getElementById("count-builtin").textContent = String(cB);
-  document.getElementById("count-external").textContent = String(cAll - cB);
+  document.getElementById("count-external").textContent = String(memoryArms.length - cB);
 }
 
-/* ---------- performance bars ---------- */
-function renderPerfBars(d) {
-  const wrap = document.getElementById("perf-bars");
-  const judged = state.perf === "judged";
-  const key = judged ? "judged_fields_correct_mean" : "manual_fields_correct_mean";
-  const accKey = judged ? "judged_field_accuracy" : "manual_field_accuracy";
-  const total = d.fields_total || 110;
-  const rows = [...d.arms].sort((a, b) => (b[key] - a[key]) || (a.rank - b.rank));
-  wrap.innerHTML = rows.map((a) => {
-    const m = meta(a.arm), v = a[key];
-    const tip = (judged
-      ? "Judged fields (mean): " + fmt1(v) + " / " + total + "\nAccuracy: " + fmtPct(a[accKey]) +
-        "\nRange: " + (judged ? a.judged_fields_correct_min + "–" + a.judged_fields_correct_max : "") +
-        "\nCost per run: " + fmtMoney(a.cost_usd_mean) + " · Rank " + a.rank
-      : "Manual fields (mean): " + fmt1(v) + " / " + total + "\nAccuracy: " + fmtPct(a[accKey]) +
-        "\nΔ manual−judged: " + fmtSigned(a.manual_delta_fields_mean) +
-        "\nJudged (headline): " + fmt1(a.judged_fields_correct_mean) + " · Rank " + a.rank);
-    const delta = judged ? "" : ' <span class="delta">Δ ' + esc(fmtSigned(a.manual_delta_fields_mean)) + "</span>";
-    return '<div class="bar-row" tabindex="0" role="img" data-arm="' + esc(a.arm) + '" data-tip="' + esc(tip) + '"' +
-      ' aria-label="' + esc(a.arm + ": " + fmt1(v) + " of " + total + " fields") + '">' +
-      '<span class="bar-label" title="' + esc(a.arm) + '">' + esc(a.arm) + "</span>" +
-      '<span class="bar-track"><span class="bar-fill arm-fill' + (isBuiltin(a.arm) ? " hatch" : "") +
-      '" style="--h:' + m.hue + ";width:" + Math.max(0.8, (v / total) * 100).toFixed(2) + '%"></span></span>' +
-      '<span class="bar-value">' + esc(fmt1(v)) + " · " + esc(fmtPct(a[accKey])) + delta + "</span></div>";
-  }).join("");
+/* ---------- reference strips (baseline / calibration) ---------- */
+function refStripHtml(row, badge, caption) {
+  const m = meta(row.arm);
+  return '<div class="ref-top">' +
+    '<span class="' + markerClass(row.arm) + (isBuiltin(row.arm) ? " hatch" : "") + '" style="--h:' + m.hue + '" aria-hidden="true"></span>' +
+    '<span class="arm-id">' + esc(row.arm) + '</span>' +
+    '<span class="arm-badge">' + esc(badge) + "</span></div>" +
+    '<div class="ref-stats">' +
+    "<span><b>" + esc(fmtFields(row.P)) + "/" + row.F + " · " + esc(fmtPctInt(row.A)) + "</b></span>" +
+    "<span>C_build <b>" + (row.buildReported == null ? "—" : esc(fmtMoney(row.buildReported))) + "</b> ($0 in formulas)</span>" +
+    "<span>C_agent <b>" + esc(fmtMoney(row.agent)) + "</b></span>" +
+    "<span>C_total <b>" + esc(fmtMoney(row.total)) + "</b></span>" +
+    "<span>N* <b>" + esc(fmtNStar(row)) + "</b></span>" +
+    "<span>ROI <b>" + esc(fmtROI(row)) + "</b></span>" +
+    "</div>" +
+    '<p class="caption">' + esc(caption) + "</p>";
+}
+function renderReferences(rows) {
+  const base = rows.find((r) => r.arm === "raw_history");
+  const calib = rows.find((r) => r.arm === "no_memory");
+  const baseEl = document.getElementById("baseline-strip");
+  const calibEl = document.getElementById("calibration-strip");
+  if (base) {
+    baseEl.style.setProperty("--h", base.hue);
+    baseEl.innerHTML = refStripHtml(base, "baseline",
+      "Baseline: reuse the raw history instead of a memory system — all ROI is relative to this.");
+  }
+  if (calib) {
+    calibEl.style.setProperty("--h", calib.hue);
+    // Calibration ROI is the −100% sentinel; its N* follows the formula (never).
+    const calibRow = Object.assign({}, calib, { roi: null });
+    calibEl.innerHTML = refStripHtml(calibRow, "calibration",
+      "Calibration: the fields cannot be guessed without memory; not ranked. ROI shown is the −100% reference.");
+  }
 }
 
-/* ---------- cost bars (log scale) ---------- */
-function logDomain(values) {
-  const logs = values.filter((v) => v != null && v > 0).map((v) => Math.log10(v));
-  let lo = Math.min(...logs), hi = Math.max(...logs);
-  const pad = Math.max(0.05, (hi - lo) * 0.07);
+/* ---------- ROI diverging bars (13 memory arms) ---------- */
+function renderRoiBars(rows) {
+  const wrap = document.getElementById("roi-bars");
+  const visible = rows.slice().sort((a, b) =>
+    (b.roiForSort - a.roiForSort) || (b.P - a.P) || a.arm.localeCompare(b.arm));
+  if (!visible.length) { wrap.innerHTML = '<p class="caption">No arms in this view.</p>'; return; }
+  let lo = Math.min(0, ...visible.map((r) => r.roiForSort));
+  let hi = Math.max(0, ...visible.map((r) => r.roiForSort));
+  if (!(hi > lo)) { hi = lo + 1; }
+  const pad = (hi - lo) * 0.05;
   lo -= pad; hi += pad;
-  if (hi - lo < 0.2) { hi += 0.1; lo -= 0.1; }
-  return [lo, hi];
-}
-function renderCostBars(d) {
-  const wrap = document.getElementById("cost-bars");
-  const ticksEl = document.getElementById("cost-ticks");
-  const perField = state.costMode === "field";
-  const key = perField ? "cost_per_correct_field_usd" : "cost_usd_mean";
-  const valid = d.arms.filter((a) => a[key] != null);
-  const na = d.arms.filter((a) => a[key] == null);
-  const rows = [...valid].sort((a, b) => (a[key] - b[key]) || (a.rank - b.rank)).concat(na);
-  const [lo, hi] = logDomain(rows.map((a) => a[key]));
-  const pctOf = (v) => ((Math.log10(v) - lo) / (hi - lo)) * 100;
-  wrap.innerHTML = rows.map((a) => {
-    const m = meta(a.arm), v = a[key];
-    let valueText, fill, tip;
-    if (v == null) {
-      valueText = a.judged_fields_correct_mean === 0 ? "n/a (0 correct fields)" : "n/a";
-      fill = '<span class="bar-fill arm-na hatch" style="--h:' + m.hue + ';width:100%"></span>';
-      tip = (perField ? "Cost per correct field: n/a (0 correct fields)" : "Cost: n/a") +
-        "\nCost per run: " + fmtMoney(a.cost_usd_mean) + "\nRank " + a.rank;
-    } else {
-      valueText = perField ? fmtPerField(v) : fmtMoney(v);
-      fill = '<span class="bar-fill arm-fill' + (isBuiltin(a.arm) ? " hatch" : "") +
-        '" style="--h:' + m.hue + ";width:" + Math.max(1.5, pctOf(v)).toFixed(2) + '%"></span>';
-      tip = (perField ? "Cost per correct field: " : "Cost per run: ") + valueText +
-        "\nRange: " + fmtMoney(a.cost_usd_min) + " – " + fmtMoney(a.cost_usd_max) +
-        (perField ? "\nCost per run: " + fmtMoney(a.cost_usd_mean) : "") +
-        "\nRank " + a.rank;
-    }
-    return '<div class="bar-row" tabindex="0" role="img" data-arm="' + esc(a.arm) + '" data-tip="' + esc(tip) + '"' +
-      ' aria-label="' + esc(a.arm + ": " + valueText) + '">' +
-      '<span class="bar-label" title="' + esc(a.arm) + '">' + esc(a.arm) + "</span>" +
-      '<span class="bar-track">' + fill + "</span>" +
-      '<span class="bar-value">' + esc(valueText) + "</span></div>";
+  const pctOf = (v) => ((v - lo) / (hi - lo)) * 100;
+  const zeroPct = pctOf(0);
+  wrap.innerHTML = visible.map((r) => {
+    const v = r.roiForSort;
+    const pv = pctOf(v);
+    const left = v >= 0 ? zeroPct : pv;
+    const width = Math.abs(pv - zeroPct);
+    const fillClass = "bar-fill roi-fill arm-fill" + (isBuiltin(r.arm) ? " hatch" : "") + (v === 0 ? " roi-fill-zero" : "");
+    return '<div class="bar-row" tabindex="0" role="img" data-arm="' + esc(r.arm) + '" data-tip="' + esc(roiTip(r)) + '"' +
+      ' aria-label="' + esc(r.arm + ": ROI at " + state.horizon + " reuses " + fmtROI(r)) + '">' +
+      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) + "</span>" +
+      '<span class="bar-track roi-track"><span class="roi-zero" style="left:' + zeroPct.toFixed(2) + '%" aria-hidden="true"></span>' +
+      '<span class="' + fillClass + '" style="--h:' + r.hue + ";left:" + left.toFixed(2) + "%;width:" + width.toFixed(2) + '%"></span></span>' +
+      '<span class="bar-value">' + esc(fmtROI(r)) + "</span></div>";
   }).join("");
-  let ticks = "";
-  for (let k = Math.ceil(lo); k <= Math.floor(hi); k++) {
-    const v = Math.pow(10, k);
-    ticks += '<span class="tick" style="left:' + pctOf(v).toFixed(2) + '%">' + esc(tickLabel(v)) + "</span>";
-  }
-  ticksEl.innerHTML = '<div class="cost-ticks-row"><span></span><div class="cost-ticks-track">' + ticks + "</div><span></span></div>";
 }
 
-/* ---------- Pareto ---------- */
-function paretoFront(points) {
-  return points.filter((p) => !points.some((q) => q !== p && q.x <= p.x && q.y >= p.y && (q.x < p.x || q.y > p.y)))
-    .sort((a, b) => a.x - b.x);
+/* ---------- stacked cost bars (all 15 arms) ---------- */
+function renderCostStack(rows) {
+  const wrap = document.getElementById("cost-stack");
+  const sorted = rows.slice().sort((a, b) => (b.total - a.total) || a.arm.localeCompare(b.arm));
+  const maxTotal = Math.max(0, ...sorted.map((r) => r.total)) || 1;
+  wrap.innerHTML = sorted.map((r) => {
+    const buildPct = (r.buildUsed / maxTotal) * 100;
+    const agentPct = (r.agent / maxTotal) * 100;
+    const hatch = isBuiltin(r.arm) ? " hatch" : "";
+    const badge = r.role === "baseline" ? ' <span class="arm-badge">baseline</span>'
+      : r.role === "calibration" ? ' <span class="arm-badge">calibration</span>' : "";
+    const tip = "C_build: " + buildText(r) + "\nC_agent: " + fmtMoney(r.agent) +
+      "\nC_total: " + fmtMoney(r.total) +
+      (r.memoryStatus ? "\nMetering: " + r.memoryStatus : "");
+    return '<div class="bar-row bar-row-cost" tabindex="0" role="img" data-arm="' + esc(r.arm) + '" data-tip="' + esc(tip) + '"' +
+      ' aria-label="' + esc(r.arm + ": total cost " + fmtMoney(r.total)) + '">' +
+      '<span class="bar-label" title="' + esc(r.arm) + '">' + esc(r.arm) + badge + "</span>" +
+      '<span class="bar-track stack-track">' +
+      '<span class="stack-seg stack-seg-build' + hatch + (r.buildUsed === 0 ? " stack-seg-zero" : "") + '" style="--h:' + r.hue + ";width:" + buildPct.toFixed(2) + '%"></span>' +
+      '<span class="stack-seg stack-seg-agent' + hatch + '" style="--h:' + r.hue + ";width:" + agentPct.toFixed(2) + '%"></span>' +
+      "</span>" +
+      '<span class="bar-value">' + esc(fmtMoney(r.total)) + "</span></div>";
+  }).join("");
 }
-function renderPareto(d) {
-  const wrap = document.getElementById("pareto-chart");
-  const note = document.getElementById("pareto-note");
-  const byManual = state.paretoAcc === "manual";
-  const perField = state.paretoCost === "field";
-  const accKey = byManual ? "manual_fields_correct_mean" : "judged_fields_correct_mean";
-  const accPctKey = byManual ? "manual_field_accuracy" : "judged_field_accuracy";
-  const costKey = perField ? "cost_per_correct_field_usd" : "cost_usd_mean";
-  const total = d.fields_total || 110;
-  const points = [], excluded = [];
-  for (const a of d.arms) {
-    if (a[costKey] == null) { excluded.push(a.arm); continue; }
-    points.push({ arm: a.arm, x: a[costKey], y: a[accKey], acc: a[accPctKey], rank: a.rank, raw: a });
-  }
-  const front = paretoFront(points);
-  const [lo, hi] = logDomain(points.map((p) => p.x));
-  const W = 760, H = 440, mg = { l: 58, r: 20, t: 18, b: 54 };
-  const iw = W - mg.l - mg.r, ih = H - mg.t - mg.b;
-  const X = (v) => mg.l + ((Math.log10(v) - lo) / (hi - lo)) * iw;
-  const Y = (v) => mg.t + ih - (v / total) * ih;
-  let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Pareto frontier: ' +
-    esc((byManual ? "manual" : "judged") + " accuracy vs " + (perField ? "cost per correct field" : "cost per run")) + '">';
-  s += '<defs><pattern id="hatchPat" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">' +
-    '<rect width="2.4" height="6" fill="rgba(255,255,255,.38)"/></pattern></defs>';
-  for (const gy of [0, 25, 50, 75, 100, total]) {
-    if (gy > total) continue;
-    s += '<line class="gridline" x1="' + mg.l + '" y1="' + Y(gy).toFixed(1) + '" x2="' + (W - mg.r) + '" y2="' + Y(gy).toFixed(1) + '"/>' +
-      '<text class="axis-label" x="' + (mg.l - 8) + '" y="' + (Y(gy) + 4).toFixed(1) + '" text-anchor="end">' + gy + "</text>";
-  }
-  let xticks = "";
-  for (let k = Math.ceil(lo); k <= Math.floor(hi); k++) {
-    const v = Math.pow(10, k), x = X(v);
-    xticks += '<text class="axis-label" x="' + x.toFixed(1) + '" y="' + (H - mg.b + 18) + '" text-anchor="middle">' + esc(tickLabel(v)) + "</text>" +
-      '<line class="gridline" x1="' + x.toFixed(1) + '" y1="' + mg.t + '" x2="' + x.toFixed(1) + '" y2="' + (mg.t + ih) + '"/>';
-  }
-  s += xticks;
-  s += '<text class="axis-title" x="' + (mg.l + iw / 2) + '" y="' + (H - 8) + '" text-anchor="middle">' +
-    (perField ? "Cost USD per correct field (log scale)" : "Cost USD per run (log scale)") + "</text>";
-  s += '<text class="axis-title" transform="rotate(-90 18 ' + (mg.t + ih / 2) + ')" x="18" y="' + (mg.t + ih / 2) +
-    '" text-anchor="middle">Correct fields, mean / ' + total + " (" + (byManual ? "manual" : "judged") + ")</text>";
-  for (let i = 1; i < front.length; i++) {
-    const p0 = front[i - 1], p1 = front[i];
-    s += '<path d="M ' + X(p0.x).toFixed(1) + " " + Y(p0.y).toFixed(1) + " H " + X(p1.x).toFixed(1) +
-      " V " + Y(p1.y).toFixed(1) + '" fill="none" stroke-width="3" stroke-linejoin="round" class="svg-stroke" style="--h:' + meta(p1.arm).hue + '"/>';
-  }
-  for (const p of points) {
-    const x = X(p.x), y = Y(p.y), m = meta(p.arm);
-    const tip = (byManual ? "Manual accuracy: " : "Judged accuracy: ") + fmt1(p.y) + " / " + total + " (" + fmtPct(p.acc) + ")\n" +
-      (perField ? "Cost per correct field: " : "Cost per run: ") + (perField ? fmtPerField(p.x) : fmtMoney(p.x)) +
-      "\nRank " + p.rank + " · " + m.group;
-    const label = p.arm + ": " + fmt1(p.y) + " fields at " + (perField ? fmtPerField(p.x) : fmtMoney(p.x)) + ", rank " + p.rank;
-    const flip = x > W - 180;
-    const off = PT_LABEL_OFFSET[p.arm];
-    const lx = off ? x + off.dx : (flip ? x - 12 : x + 12);
-    const ly = y + (off ? off.dy : -9);
-    const anch = off ? (off.dx < 0 ? "end" : "start") : (flip ? "end" : "start");
-    s += '<g class="pt" tabindex="0" role="img" aria-label="' + esc(label) + '" data-arm="' + esc(p.arm) +
-      '" data-tip="' + esc(tip) + '" style="--h:' + m.hue + '">';
-    s += '<circle class="focus-ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="15"/>';
-    if (isBuiltin(p.arm)) {
-      s += '<circle class="svg-stroke" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="11" fill="none" stroke-width="1.6" opacity=".85"/>';
-      const pts = x.toFixed(1) + "," + (y - 8).toFixed(1) + " " + (x + 8).toFixed(1) + "," + y.toFixed(1) + " " +
-        x.toFixed(1) + "," + (y + 8).toFixed(1) + " " + (x - 8).toFixed(1) + "," + y.toFixed(1);
-      s += '<polygon class="svg-fill" points="' + pts + '" style="stroke:var(--surface);stroke-width:1.2"/>' +
-        '<polygon points="' + pts + '" fill="url(#hatchPat)"/>';
-    } else {
-      s += '<circle class="svg-fill" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="6.5" style="stroke:var(--surface);stroke-width:1.5"/>';
+
+/* ---------- ROI curves SVG (13 memory arms, N = 1..20) ---------- */
+function niceTicks(lo, hi) {
+  const rawStep = (hi - lo) / 5;
+  if (!(rawStep > 0)) return [lo, hi];
+  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const norm = rawStep / mag;
+  const step = (norm >= 5 ? 10 : norm >= 2 ? 5 : norm >= 1 ? 2 : 1) * mag;
+  const ticks = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) ticks.push(v);
+  if (!ticks.some((v) => Math.abs(v) < 1e-12)) ticks.push(0);
+  return ticks.sort((a, b) => a - b);
+}
+function fmtTickPct(v) {
+  const pct = v * 100;
+  const s = Number.isInteger(pct) ? String(pct) : pct.toFixed(1);
+  return s.replace("-", "−") + "%";
+}
+function renderRoiCurves(rows) {
+  const wrap = document.getElementById("roi-curves");
+  const note = document.getElementById("roi-note");
+  const base = state.base;
+  if (!base) { wrap.innerHTML = ""; return; }
+  const memory = rows.filter((r) => r.role === "memory");
+  const series = new Map();
+  const allVals = [0];
+  for (const r of memory) {
+    const pts = [];
+    for (let n = 1; n <= 20; n++) {
+      const v = roiAtN(r.P, r.buildUsed, r.agent, n, base);
+      pts.push(v);
+      if (v != null) allVals.push(v);
     }
-    s += '<text class="pt-label" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) +
-      '" text-anchor="' + anch + '">' + esc(p.arm) + "</text></g>";
+    series.set(r.arm, pts);
+  }
+  let lo = Math.min(...allVals), hi = Math.max(...allVals);
+  if (!(hi > lo)) { hi = lo + 1; }
+  const pad = (hi - lo) * 0.08;
+  lo -= pad; hi += pad;
+  const W = 760, H = 440, mg = { l: 66, r: 132, t: 20, b: 52 };
+  const iw = W - mg.l - mg.r, ih = H - mg.t - mg.b;
+  const X = (n) => mg.l + ((n - 1) / 19) * iw;
+  const Y = (v) => mg.t + ih - ((v - lo) / (hi - lo)) * ih;
+  const N = state.horizon;
+  const inRange = N >= 1 && N <= 20;
+  let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="ROI curves for 1 to 20 reuses, 13 memory arms; baseline raw_history is 0%">';
+  for (const gy of niceTicks(lo, hi)) {
+    const y = Y(gy);
+    s += '<line class="gridline" x1="' + mg.l + '" y1="' + y.toFixed(1) + '" x2="' + (W - mg.r) + '" y2="' + y.toFixed(1) + '"/>' +
+      '<text class="axis-label" x="' + (mg.l - 8) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end">' + esc(fmtTickPct(gy)) + "</text>";
+  }
+  for (const gx of [1, 5, 10, 15, 20]) {
+    s += '<line class="gridline" x1="' + X(gx).toFixed(1) + '" y1="' + mg.t + '" x2="' + X(gx).toFixed(1) + '" y2="' + (mg.t + ih) + '"/>' +
+      '<text class="axis-label" x="' + X(gx).toFixed(1) + '" y="' + (H - mg.b + 18) + '" text-anchor="middle">' + gx + "</text>";
+  }
+  s += '<text class="axis-title" x="' + (mg.l + iw / 2) + '" y="' + (H - 8) + '" text-anchor="middle">Reuses of the built memory (N)</text>';
+  s += '<text class="axis-title" transform="rotate(-90 18 ' + (mg.t + ih / 2) + ')" x="18" y="' + (mg.t + ih / 2) + '" text-anchor="middle">ROI vs raw_history</text>';
+  const y0 = Y(0);
+  s += '<line class="zero-line" x1="' + mg.l + '" y1="' + y0.toFixed(1) + '" x2="' + (W - mg.r) + '" y2="' + y0.toFixed(1) + '"/>' +
+    '<text class="axis-label" x="' + (mg.l + 6) + '" y="' + (y0 - 7).toFixed(1) + '">baseline 0%</text>';
+  if (inRange) {
+    s += '<line class="now-line" x1="' + X(N).toFixed(1) + '" y1="' + mg.t + '" x2="' + X(N).toFixed(1) + '" y2="' + (mg.t + ih) + '"/>' +
+      '<text class="axis-label" x="' + (X(N) + 5).toFixed(1) + '" y="' + (mg.t + 12).toFixed(1) + '">N=' + N + "</text>";
+  }
+  // Curves.
+  for (const r of memory) {
+    const pts = series.get(r.arm);
+    const d = pts.map((v, i) => (i === 0 ? "M " : " L ") + X(i + 1).toFixed(1) + " " + Y(v).toFixed(1)).join("");
+    s += '<path d="' + d + '" fill="none" stroke-width="2" stroke-linejoin="round" class="svg-stroke" style="--h:' + r.hue + '"/>';
+  }
+  // Focusable points at the current horizon.
+  if (inRange) {
+    for (const r of memory) {
+      const v = roiAtN(r.P, r.buildUsed, r.agent, N, base);
+      if (v == null) continue;
+      const x = X(N), y = Y(v);
+      const label = r.arm + ": ROI at " + N + " reuses " + fmtROIValue(v);
+      let shape;
+      if (isBuiltin(r.arm)) {
+        const pts = x.toFixed(1) + "," + (y - 6).toFixed(1) + " " + (x + 6).toFixed(1) + "," + y.toFixed(1) + " " +
+          x.toFixed(1) + "," + (y + 6).toFixed(1) + " " + (x - 6).toFixed(1) + "," + y.toFixed(1);
+        shape = '<polygon class="svg-fill" points="' + pts + '" style="stroke:var(--surface);stroke-width:1.2"/>';
+      } else {
+        shape = '<circle class="svg-fill" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4.5" style="stroke:var(--surface);stroke-width:1.2"/>';
+      }
+      s += '<g class="pt" tabindex="0" role="img" aria-label="' + esc(label) + '" data-arm="' + esc(r.arm) +
+        '" data-tip="' + esc(roiTip(r)) + '" style="--h:' + r.hue + '">' +
+        '<circle class="focus-ring" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="11"/>' + shape + "</g>";
+    }
+  }
+  // End labels with anti-collision (min 11px step, sorted by Y).
+  const labels = memory.map((r) => {
+    const yEnd = Y(roiAtN(r.P, r.buildUsed, r.agent, 20, base));
+    return { arm: r.arm, hue: r.hue, y: yEnd, adj: yEnd };
+  }).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) {
+    if (labels[i].adj < labels[i - 1].adj + 11) labels[i].adj = labels[i - 1].adj + 11;
+  }
+  const maxY = mg.t + ih - 2;
+  if (labels.length && labels[labels.length - 1].adj > maxY) {
+    labels[labels.length - 1].adj = maxY;
+    for (let i = labels.length - 2; i >= 0; i--) {
+      if (labels[i].adj > labels[i + 1].adj - 11) labels[i].adj = labels[i + 1].adj - 11;
+    }
+  }
+  for (const L of labels) {
+    const lx = W - mg.r + 10;
+    if (Math.abs(L.adj - L.y) > 1.5) {
+      s += '<line class="curve-leader" x1="' + (W - mg.r + 1).toFixed(1) + '" y1="' + L.y.toFixed(1) +
+        '" x2="' + (lx - 4).toFixed(1) + '" y2="' + L.adj.toFixed(1) + '"/>';
+    }
+    s += '<text class="curve-label" x="' + lx + '" y="' + (L.adj + 4).toFixed(1) + '">' + esc(L.arm) + "</text>";
   }
   s += "</svg>";
   wrap.innerHTML = s;
-  /* legend swatch stays flat accent (CSS); segments themselves carry arm hues */
-  let noteText = "Pareto frontier: " + front.map((p) => p.arm).join(" → ") +
-    " · " + points.length + " arms plotted.";
-  if (excluded.length) noteText += " " + excluded.join(", ") + " excluded: cost per correct field is n/a.";
-  note.textContent = noteText;
+  note.textContent = "Lines are ROI(N) for N = 1…20 reuses of the 13 memory arms; raw_history is the 0% line and no_memory (calibration) has no curve. " +
+    (inRange ? "The dashed marker is the current horizon N = " + N + "." : "Current N outside chart range — no marker is drawn.");
 }
 
 /* ---------- table ---------- */
 const SORT_KEYS = {
-  rank: (a) => a.rank,
-  arm: (a) => a.arm,
-  judged: (a) => a.judged_fields_correct_mean,
-  manual: (a) => a.manual_fields_correct_mean,
-  probes: (a) => a.judged_probes_passed_mean,
-  upgrades: (a) => a.judge_upgraded_mean,
-  cost: (a) => a.cost_usd_mean,
-  memorycost: (a) => a.memory_cost_usd_mean,
-  perfield: (a) => a.cost_per_correct_field_usd,
+  rank: (r) => r.rank,
+  arm: (r) => r.arm,
+  manual: (r) => r.P,
+  build: (r) => r.buildUsed,
+  agent: (r) => r.agent,
+  total: (r) => r.total,
+  nstar: (r) => r.nstarForSort,
+  roi: (r) => r.roiForSort,
 };
-function sortArms(arms) {
-  const get = SORT_KEYS[state.sortKey], dir = state.sortDir;
-  return [...arms].sort((a, b) => {
-    const va = get(a), vb = get(b);
-    if (va == null && vb == null) return a.rank - b.rank;
+function getSortValue(row, key) {
+  const get = SORT_KEYS[key];
+  return get ? get(row) : row.rank;
+}
+function sortArms(rows) {
+  const dir = state.sortDir;
+  return rows.slice().sort((a, b) => {
+    const va = getSortValue(a, state.sortKey), vb = getSortValue(b, state.sortKey);
+    if (va == null && vb == null) return (a.rank || 0) - (b.rank || 0);
     if (va == null) return 1;
     if (vb == null) return -1;
-    let c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
-    if (c === 0) c = a.rank - b.rank;
+    let c = 0;
+    if (va !== vb) c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+    if (c === 0) c = (a.rank || 0) - (b.rank || 0);
     return c * dir;
   });
 }
-function detailHtml(a, d) {
-  const m = meta(a.arm), total = d.fields_total || 110, probes = d.probes_total || 24;
-  const mem = a.memory_cost_usd_per_repeat || [];
-  const memStatus = (a.memory_cost_status || []).join(", ");
+function detailHtml(row) {
+  const m = meta(row.arm);
   let cards = "";
-  for (let i = 0; i < a.repeats; i++) {
-    const j = a.judged_fields_correct_per_repeat[i], man = a.manual_fields_correct_per_repeat[i];
+  for (let i = 0; i < row.repeats; i++) {
+    const man = row.perRepeatManual[i];
+    const mem = row.perRepeatMemoryCost[i];
     cards += '<div class="repeat-card"><strong>Repeat ' + (i + 1) + "</strong>" +
-      '<div class="sub">Judged ' + esc(fmt1(j)) + '</div><div class="mini-track"><div class="mini-fill" style="width:' +
-      ((j / total) * 100).toFixed(1) + '%"></div></div>' +
-      '<div class="sub">Manual ' + esc(fmt1(man)) + '</div><div class="mini-track"><div class="mini-fill mini-fill-manual" style="width:' +
-      ((man / total) * 100).toFixed(1) + '%"></div></div>' +
-      '<div>Probes judged/manual: ' + esc(a.judged_probes_passed_per_repeat[i]) + " / " + esc(a.manual_probes_passed_per_repeat[i]) +
-      ' <span class="sub">of ' + probes + " probes</span></div>" +
-      "<div>Cost: " + esc(fmtMoney(a.cost_usd_per_repeat[i])) + "</div>" +
-      "<div>Memory cost: " + (mem[i] == null ? "—" : esc(fmtMoney(mem[i]))) + "</div></div>";
+      '<div class="sub">Manual fields ' + esc(fmt1(man)) + " / " + row.F + '</div>' +
+      '<div class="mini-track"><div class="mini-fill" style="width:' +
+      (man == null ? 0 : Math.max(0, (man / row.F) * 100)).toFixed(1) + '%"></div></div>' +
+      "<div>Memory cost: " + (mem == null ? "—" : esc(fmtMoney(mem))) + "</div></div>";
   }
   let links = "";
   if (m.doc) links += '<a href="' + GH + "/blob/main/docs/" + esc(m.doc) + '.md" target="_blank" rel="noopener">docs/' + esc(m.doc) + ".md ↗</a>";
-  if (m.hasConfig) links += '<a href="' + GH + "/blob/main/configs/" + esc(a.arm) + '.json" target="_blank" rel="noopener">configs/' + esc(a.arm) + ".json ↗</a>";
+  if (m.hasConfig) links += '<a href="' + GH + "/blob/main/configs/" + esc(row.arm) + '.json" target="_blank" rel="noopener">configs/' + esc(row.arm) + ".json ↗</a>";
   return '<div class="detail-card">' +
-    '<h4><span class="' + markerClass(a.arm) + '" style="--h:' + m.hue + '" aria-hidden="true"></span>' +
-    '<span class="arm-id">' + esc(a.arm) + "</span>" +
-    '<span class="arm-badge" style="--h:' + m.hue + '">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span></h4>" +
-    '<p class="small" style="margin:0">' + esc(m.blurb) + " · Rank " + a.rank + " · " + esc(memStatus) + "</p>" +
+    '<h4><span class="' + markerClass(row.arm) + '" style="--h:' + row.hue + '" aria-hidden="true"></span>' +
+    '<span class="arm-id">' + esc(row.arm) + "</span>" +
+    '<span class="arm-badge" style="--h:' + row.hue + '">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span></h4>" +
+    '<p class="small" style="margin:0">' + esc(m.blurb) + " · ROI rank " + row.rank + " · " + esc(row.memoryStatus) + "</p>" +
+    '<p class="small" style="margin:10px 0 0">A <strong>' + esc(fmtPct(row.A)) + "</strong> · P <strong>" +
+    esc(fmt1(row.P)) + " / " + row.F + "</strong> · CPCF@" + state.horizon + " <strong>" + esc(fmtPerField(row.cpcfAtN)) +
+    "</strong> · N* <strong>" + esc(fmtNStar(row)) + "</strong> · Δ$@" + state.horizon + " <strong>" +
+    esc(fmtDeltaMoney(row.deltaAtN)) + "</strong> · ROI@" + state.horizon + " <strong>" + esc(fmtROI(row)) + "</strong></p>" +
     '<div class="repeats">' + cards + "</div>" +
-    '<p style="margin:12px 0 0">Δ manual−judged (mean): <strong>' + esc(fmtSigned(a.manual_delta_fields_mean)) + " fields</strong></p>" +
     (links ? '<div class="detail-links">' + links + "</div>" : "") +
     "</div>";
 }
-function renderTable(d) {
+function renderTable() {
   const tbody = document.getElementById("board-body");
-  let arms = d.arms;
-  if (state.filter !== "all") arms = arms.filter((a) => meta(a.arm).group === state.filter);
-  arms = sortArms(arms);
+  const rows = sortArms(visibleRows());
+  const memoryTotal = state.rows.filter((r) => r.role === "memory").length;
   document.getElementById("board-count").textContent =
-    "Showing " + arms.length + " of " + d.arms.length + " arms" +
+    "Showing " + rows.length + " of " + memoryTotal + " memory arms" +
     (state.filter === "all" ? "" : " (" + state.filter + ")") +
-    " · sorted by " + state.sortKey + (state.sortDir === 1 ? " ascending" : " descending") + ".";
-  tbody.innerHTML = arms.map((a) => {
-    const m = meta(a.arm);
-    const memText = a.memory_cost_usd_mean == null ? "—" : fmtMoney(a.memory_cost_usd_mean);
-    const expanded = state.expanded.has(a.arm);
-    let row = '<tr class="arm-row" style="--h:' + m.hue + '">' +
-      '<td class="mono">' + a.rank + "</td>" +
+    " · sorted by " + state.sortKey + (state.sortDir === 1 ? " ascending" : " descending") +
+    " · ROI at N = " + state.horizon + ".";
+  tbody.innerHTML = rows.map((r) => {
+    const m = meta(r.arm);
+    const expanded = state.expanded.has(r.arm);
+    const rangeText = r.range ? r.range[0] + " – " + r.range[1] : "—";
+    let row = '<tr class="arm-row" style="--h:' + r.hue + '">' +
+      '<td class="mono">' + r.rank + "</td>" +
       '<td><div class="arm-cell">' +
-      '<button type="button" class="expand-btn" data-expand="' + esc(a.arm) + '" aria-expanded="' + expanded +
-      '" aria-label="' + (expanded ? "Hide" : "Show") + " details for " + esc(a.arm) + '">' +
-      '<span class="' + markerClass(a.arm) + '" style="--h:' + m.hue + '" aria-hidden="true"></span>' +
-      '<span class="arm-id">' + esc(a.arm) + '</span><span aria-hidden="true">' + (expanded ? "▾" : "▸") + "</span></button>" +
+      '<button type="button" class="expand-btn" data-expand="' + esc(r.arm) + '" aria-expanded="' + expanded +
+      '" aria-label="' + (expanded ? "Hide" : "Show") + " details for " + esc(r.arm) + '">' +
+      '<span class="' + markerClass(r.arm) + '" style="--h:' + r.hue + '" aria-hidden="true"></span>' +
+      '<span class="arm-id">' + esc(r.arm) + '</span><span aria-hidden="true">' + (expanded ? "▾" : "▸") + "</span></button>" +
       '<span class="arm-badge">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span></div></td>" +
-      "<td><span class=\"num-main\">" + esc(fmt1(a.judged_fields_correct_mean)) + " · " + esc(fmtPct(a.judged_field_accuracy)) +
-      '</span><span class="sub">' + esc(a.judged_fields_correct_min) + " – " + esc(a.judged_fields_correct_max) + "</span></td>" +
-      "<td><span class=\"num-main\">" + esc(fmt1(a.manual_fields_correct_mean)) + " · " + esc(fmtPct(a.manual_field_accuracy)) +
-      '</span><span class="sub">Δ ' + esc(fmtSigned(a.manual_delta_fields_mean)) + "</span></td>" +
-      "<td><span class=\"num-main\">" + esc(fmt1(a.judged_probes_passed_mean)) +
-      '</span><span class="sub">of ' + esc(d.probes_total) + " probes</span></td>" +
-      "<td><span class=\"num-main\">" + esc(fmt1(a.judge_upgraded_mean)) +
-      '</span><span class="sub">literal ' + esc(fmt1(a.literal_fields_correct_mean)) + "</span></td>" +
-      "<td><span class=\"num-main\">" + esc(fmtMoney(a.cost_usd_mean)) +
-      '</span><span class="sub">' + esc(fmtMoney(a.cost_usd_min)) + " – " + esc(fmtMoney(a.cost_usd_max)) + "</span></td>" +
-      "<td><span class=\"num-main\">" + esc(memText) +
-      '</span><span class="sub">' + esc((a.memory_cost_status || []).join(", ")) + "</span></td>" +
-      "<td><span class=\"num-main\">" + esc(fmtPerField(a.cost_per_correct_field_usd)) + "</span></td></tr>";
+      "<td><span class=\"num-main\">" + esc(fmt1(r.P)) + " · " + esc(fmtPct(r.A)) +
+      '</span><span class="sub">' + esc(rangeText) + " fields</span></td>" +
+      "<td><span class=\"num-main\">" + (r.buildReported == null ? "—" : esc(fmtMoney(r.buildReported))) +
+      '</span><span class="sub">' + esc(r.memoryStatus) + "</span></td>" +
+      "<td><span class=\"num-main\">" + esc(fmtMoney(r.agent)) + "</span></td>" +
+      "<td><span class=\"num-main\">" + esc(fmtMoney(r.total)) + "</span></td>" +
+      "<td><span class=\"num-main\">" + esc(fmtNStar(r)) + "</span></td>" +
+      "<td><span class=\"num-main\">" + esc(fmtROI(r)) +
+      '</span><span class="sub">Δ$@' + state.horizon + ": " + esc(fmtDeltaMoney(r.deltaAtN)) + "</span></td></tr>";
     if (expanded) {
-      row += '<tr class="detail-row" style="--h:' + m.hue + '" id="detail-' + esc(a.arm) + '"><td colspan="9">' +
-        detailHtml(a, d) + "</td></tr>";
+      row += '<tr class="detail-row" style="--h:' + r.hue + '" id="detail-' + esc(r.arm) + '"><td colspan="8">' +
+        detailHtml(r) + "</td></tr>";
     }
     return row;
   }).join("");
@@ -430,35 +599,67 @@ function updateSortHeaders() {
   });
 }
 
-/* ---------- manual audit ---------- */
-function renderAudit(d) {
-  const bar = (d.manual_audit && d.manual_audit.score) || {};
-  const scope = (d.manual_audit && d.manual_audit.scope) || "";
-  const mScope = /(\d+) judge upgrades \+ (\d+) judge refusals/.exec(scope);
-  const cardsEl = document.getElementById("audit-cards");
-  const cards = [
-    { v: fmtPct(bar.agreement), l: "Agreement with manual review", c: "" },
-    { v: bar.cohen_kappa == null ? "—" : Number(bar.cohen_kappa).toFixed(4), l: "Cohen's κ", c: "" },
-    { v: fmtPct(bar.upgrade_precision), l: "Upgrade precision (judge upgrades that hold up)", c: "good" },
-    {
-      v: bar.labeled == null ? "—" : String(bar.labeled),
-      l: mScope ? "Labeled rows (" + mScope[1] + " upgrades + " + mScope[2] + " refusals)" : "Labeled judge rows",
-      c: "",
-    },
-  ];
-  cardsEl.innerHTML = cards.map((c) =>
-    '<article class="card stat-card"><div class="stat-value ' + c.c + '">' + esc(c.v) +
-    '</div><div class="stat-label">' + esc(c.l) + "</div></article>").join("");
-  const cf = bar.confusion || {};
-  const cell = (v) => '<td>' + esc(v == null ? "—" : v) + "</td>";
-  const bad = cf.human_incorrect__judge_correct;
-  document.getElementById("confusion-body").innerHTML =
-    '<tr><th scope="row">Manual: correct</th>' + cell(cf.human_correct__judge_correct) + cell(cf.human_correct__judge_incorrect) + "</tr>" +
-    '<tr><th scope="row">Manual: incorrect</th><td' + (bad ? ' style="color:var(--warn)" title="Judge upgraded a field the review rejects"' : "") +
-    ">" + esc(bad == null ? "—" : bad) + "</td>" + cell(cf.human_incorrect__judge_incorrect) + "</tr>";
-  const ma = d.manual_audit || {};
-  document.getElementById("audit-note").textContent =
-    "Reviewer: " + (ma.reviewer || "—") + " · reviewed " + (ma.reviewed_at || "—") + ". Scope: " + scope;
+/* ---------- view CSV ---------- */
+function csvCell(v) {
+  const s = v == null ? "" : String(v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function downloadViewCsv() {
+  const rows = sortArms(visibleRows());
+  const header = ["rank_roi", "arm", "group", "manual_fields_mean", "manual_accuracy_percent",
+    "c_build_usd_used", "c_build_usd_reported", "c_agent_usd_mean", "c_total_usd",
+    "n_star", "roi_at_n", "delta_usd_at_n", "cpcf_at_n"];
+  const lines = [header.join(",")];
+  for (const r of rows) {
+    const nstar = r.nstarKind === "value" ? r.nstarValue : r.nstarKind;
+    lines.push([
+      r.rank, r.arm, r.group, r.P, Number((r.A * 100).toFixed(4)),
+      r.buildUsed, r.buildReported == null ? "" : r.buildReported,
+      r.agent, r.total, nstar,
+      r.roi == null ? "" : r.roi, r.deltaAtN, r.cpcfAtN == null ? "" : r.cpcfAtN,
+    ].map(csvCell).join(","));
+  }
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "memroi-roi-at-n" + state.horizon + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ---------- horizon controls ---------- */
+function syncHorizonControls(opts) {
+  const o = opts || {};
+  const input = document.getElementById("horizon-n");
+  if (o.updateInput !== false && input) input.value = String(state.horizon);
+  if (o.updateInput !== false && input) input.removeAttribute("aria-invalid");
+  document.querySelectorAll("[data-horizon-preset]").forEach((btn) => {
+    const pressed = o.syncPresets !== false && Number(btn.getAttribute("data-horizon-preset")) === state.horizon;
+    btn.setAttribute("aria-pressed", String(pressed));
+  });
+}
+function applyHorizon(n, opts) {
+  const o = opts || {};
+  state.horizon = n;
+  try { localStorage.setItem("memroi-roi-n", String(n)); } catch (e) { /* storage unavailable */ }
+  refreshDerived();
+  if (state.data) {
+    renderRoiBars(visibleRows());
+    renderTable();
+    renderRoiCurves(state.rows);
+    renderReferences(state.rows);
+  }
+  syncHorizonControls(o);
+}
+function revertHorizonInput() {
+  const input = document.getElementById("horizon-n");
+  if (input) {
+    input.value = String(state.horizon);
+    input.removeAttribute("aria-invalid");
+  }
 }
 
 /* ---------- controls ---------- */
@@ -479,11 +680,31 @@ function syncThemeBtn() {
   btn.setAttribute("aria-label", isLight ? "Switch to dark theme" : "Switch to light theme");
 }
 function initControls() {
-  wireSegmented("perf", (v) => { state.perf = v; if (state.data) renderPerfBars(state.data); });
-  wireSegmented("costmode", (v) => { state.costMode = v; if (state.data) renderCostBars(state.data); });
-  wireSegmented("pareto-acc", (v) => { state.paretoAcc = v; if (state.data) renderPareto(state.data); });
-  wireSegmented("pareto-cost", (v) => { state.paretoCost = v; if (state.data) renderPareto(state.data); });
-  wireSegmented("filter", (v) => { state.filter = v; if (state.data) renderTable(state.data); });
+  wireSegmented("filter", (v) => {
+    state.filter = v;
+    if (state.data) { renderRoiBars(visibleRows()); renderTable(); }
+  });
+  wireSegmented("horizon-preset", (v) => {
+    const n = clampHorizon(v);
+    if (n != null) applyHorizon(n, {});
+  });
+  const input = document.getElementById("horizon-n");
+  input.addEventListener("input", () => {
+    const n = clampHorizon(input.value);
+    if (n == null) { input.setAttribute("aria-invalid", "true"); return; }
+    input.removeAttribute("aria-invalid");
+    applyHorizon(n, { updateInput: false, syncPresets: false });
+  });
+  input.addEventListener("change", () => {
+    if (clampHorizon(input.value) == null) revertHorizonInput();
+    else syncHorizonControls({ updateInput: false, syncPresets: false });
+  });
+  input.addEventListener("blur", () => {
+    if (clampHorizon(input.value) == null) revertHorizonInput();
+  });
+  document.getElementById("view-csv-btn").addEventListener("click", () => {
+    if (state.data) downloadViewCsv();
+  });
   document.getElementById("theme-toggle").addEventListener("click", () => {
     const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", next);
@@ -491,13 +712,14 @@ function initControls() {
     syncThemeBtn();
   });
   syncThemeBtn();
+  syncHorizonControls({});
   document.querySelectorAll("[data-sortbtn]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-sortbtn");
       if (state.sortKey === key) state.sortDir = state.sortDir === 1 ? -1 : 1;
       else { state.sortKey = key; state.sortDir = 1; }
       updateSortHeaders();
-      if (state.data) renderTable(state.data);
+      if (state.data) renderTable();
     });
   });
   document.getElementById("board-body").addEventListener("click", (e) => {
@@ -505,32 +727,45 @@ function initControls() {
     if (!btn || !state.data) return;
     const arm = btn.getAttribute("data-expand");
     if (state.expanded.has(arm)) state.expanded.delete(arm); else state.expanded.add(arm);
-    renderTable(state.data);
+    renderTable();
     const again = document.querySelector('[data-expand="' + arm + '"]');
     if (again) again.focus();
   });
 }
 
 /* ---------- init ---------- */
-/* Flat 15-segment color bar under the masthead: one segment per arm,
-   hues from ARM_META, ordered by headline rank (decorative). */
-const ARM_RANK_ORDER = ["raw_history", "claude_mem", "ledgermind", "langmem", "honcho",
-  "hindsight", "reme", "graphiti", "sqlite_fts5", "mem0_oss", "cognee", "letta",
-  "supermemory", "memobase", "no_memory"];
-document.getElementById("colorbar").innerHTML = ARM_RANK_ORDER.map(
-  (arm) => '<span class="cb-seg" style="--h:' + meta(arm).hue + '"></span>').join("");
+/* Flat 15-segment color bar under the masthead: stable ARM_META order
+   (decorative; never re-sorted by the current horizon). */
+function renderColorbar(rows) {
+  const names = Object.keys(ARM_META);
+  if (rows) {
+    for (const r of rows) {
+      const name = typeof r === "string" ? r : r.arm;
+      if (name && names.indexOf(name) === -1) names.push(name);
+    }
+  }
+  document.getElementById("colorbar").innerHTML = names.map(
+    (arm) => '<span class="cb-seg" style="--h:' + meta(arm).hue + '"></span>').join("");
+}
+renderColorbar();
 initControls();
 updateSortHeaders();
 fetch("data/leaderboard.json")
   .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
   .then((d) => {
+    const base = baselineOf(d);
+    if (!base) throw new Error("missing baseline");
     state.data = d;
+    state.base = base;
     renderHero(d);
-    renderPerfBars(d);
-    renderCostBars(d);
-    renderPareto(d);
-    renderTable(d);
-    renderAudit(d);
+    refreshDerived();
+    renderColorbar(state.rows);
+    renderReferences(state.rows);
+    renderRoiBars(visibleRows());
+    renderCostStack(state.rows);
+    renderRoiCurves(state.rows);
+    renderTable();
+    syncHorizonControls({});
   })
   .catch(() => {
     document.getElementById("load-error").hidden = false;
