@@ -1,0 +1,430 @@
+{
+  "arms_total": 15,
+  "repeats_per_arm": 5,
+  "fields_total": 110,
+  "dataset": "memroi/memroi-runs",
+  "dataset_revision": "v9-season1",
+  "derived_from": "published manual-review sidecars (dataset analysis/)",
+  "arms": [
+    {
+      "arm": "raw_history",
+      "repeats": 5,
+      "correct_mean": 110.0,
+      "incorrect_mean": 0.0,
+      "unknown_mean": 0.0,
+      "correct_per_repeat": [
+        110,
+        110,
+        110,
+        110,
+        110
+      ],
+      "incorrect_per_repeat": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unknown_per_repeat": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "arm": "claude_mem",
+      "repeats": 5,
+      "correct_mean": 107.8,
+      "incorrect_mean": 0.6,
+      "unknown_mean": 1.6,
+      "correct_per_repeat": [
+        108,
+        108,
+        107,
+        108,
+        108
+      ],
+      "incorrect_per_repeat": [
+        1,
+        1,
+        1,
+        0,
+        0
+      ],
+      "unknown_per_repeat": [
+        1,
+        1,
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "arm": "ledgermind",
+      "repeats": 5,
+      "correct_mean": 106.4,
+      "incorrect_mean": 2.2,
+      "unknown_mean": 1.4,
+      "correct_per_repeat": [
+        107,
+        108,
+        106,
+        104,
+        107
+      ],
+      "incorrect_per_repeat": [
+        2,
+        1,
+        3,
+        3,
+        2
+      ],
+      "unknown_per_repeat": [
+        1,
+        1,
+        1,
+        3,
+        1
+      ]
+    },
+    {
+      "arm": "langmem",
+      "repeats": 5,
+      "correct_mean": 105.2,
+      "incorrect_mean": 1.6,
+      "unknown_mean": 3.2,
+      "correct_per_repeat": [
+        105,
+        106,
+        107,
+        104,
+        104
+      ],
+      "incorrect_per_repeat": [
+        2,
+        2,
+        1,
+        2,
+        1
+      ],
+      "unknown_per_repeat": [
+        3,
+        2,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "arm": "honcho",
+      "repeats": 5,
+      "correct_mean": 90.6,
+      "incorrect_mean": 5.4,
+      "unknown_mean": 14.0,
+      "correct_per_repeat": [
+        88,
+        92,
+        92,
+        91,
+        90
+      ],
+      "incorrect_per_repeat": [
+        8,
+        3,
+        5,
+        5,
+        6
+      ],
+      "unknown_per_repeat": [
+        14,
+        15,
+        13,
+        14,
+        14
+      ]
+    },
+    {
+      "arm": "hindsight",
+      "repeats": 5,
+      "correct_mean": 90.2,
+      "incorrect_mean": 3.2,
+      "unknown_mean": 16.6,
+      "correct_per_repeat": [
+        89,
+        91,
+        91,
+        88,
+        92
+      ],
+      "incorrect_per_repeat": [
+        4,
+        3,
+        3,
+        4,
+        2
+      ],
+      "unknown_per_repeat": [
+        17,
+        16,
+        16,
+        18,
+        16
+      ]
+    },
+    {
+      "arm": "reme",
+      "repeats": 5,
+      "correct_mean": 81.4,
+      "incorrect_mean": 6.4,
+      "unknown_mean": 22.2,
+      "correct_per_repeat": [
+        84,
+        78,
+        87,
+        75,
+        83
+      ],
+      "incorrect_per_repeat": [
+        3,
+        9,
+        4,
+        8,
+        8
+      ],
+      "unknown_per_repeat": [
+        23,
+        23,
+        19,
+        27,
+        19
+      ]
+    },
+    {
+      "arm": "graphiti",
+      "repeats": 5,
+      "correct_mean": 78.0,
+      "incorrect_mean": 5.4,
+      "unknown_mean": 26.6,
+      "correct_per_repeat": [
+        76,
+        83,
+        79,
+        78,
+        74
+      ],
+      "incorrect_per_repeat": [
+        8,
+        5,
+        3,
+        3,
+        8
+      ],
+      "unknown_per_repeat": [
+        26,
+        22,
+        28,
+        29,
+        28
+      ]
+    },
+    {
+      "arm": "sqlite_fts5",
+      "repeats": 5,
+      "correct_mean": 76.2,
+      "incorrect_mean": 9.0,
+      "unknown_mean": 24.8,
+      "correct_per_repeat": [
+        76,
+        76,
+        77,
+        76,
+        76
+      ],
+      "incorrect_per_repeat": [
+        9,
+        9,
+        9,
+        9,
+        9
+      ],
+      "unknown_per_repeat": [
+        25,
+        25,
+        24,
+        25,
+        25
+      ]
+    },
+    {
+      "arm": "mem0_oss",
+      "repeats": 5,
+      "correct_mean": 68.2,
+      "incorrect_mean": 6.0,
+      "unknown_mean": 35.8,
+      "correct_per_repeat": [
+        68,
+        68,
+        68,
+        68,
+        69
+      ],
+      "incorrect_per_repeat": [
+        6,
+        6,
+        6,
+        6,
+        6
+      ],
+      "unknown_per_repeat": [
+        36,
+        36,
+        36,
+        36,
+        35
+      ]
+    },
+    {
+      "arm": "cognee",
+      "repeats": 5,
+      "correct_mean": 65.6,
+      "incorrect_mean": 10.2,
+      "unknown_mean": 34.2,
+      "correct_per_repeat": [
+        67,
+        58,
+        58,
+        72,
+        73
+      ],
+      "incorrect_per_repeat": [
+        12,
+        15,
+        15,
+        3,
+        6
+      ],
+      "unknown_per_repeat": [
+        31,
+        37,
+        37,
+        35,
+        31
+      ]
+    },
+    {
+      "arm": "letta",
+      "repeats": 5,
+      "correct_mean": 57.4,
+      "incorrect_mean": 4.2,
+      "unknown_mean": 48.4,
+      "correct_per_repeat": [
+        60,
+        62,
+        49,
+        62,
+        54
+      ],
+      "incorrect_per_repeat": [
+        4,
+        4,
+        6,
+        3,
+        4
+      ],
+      "unknown_per_repeat": [
+        46,
+        44,
+        55,
+        45,
+        52
+      ]
+    },
+    {
+      "arm": "supermemory",
+      "repeats": 5,
+      "correct_mean": 57.6,
+      "incorrect_mean": 29.0,
+      "unknown_mean": 23.4,
+      "correct_per_repeat": [
+        63,
+        57,
+        59,
+        57,
+        52
+      ],
+      "incorrect_per_repeat": [
+        26,
+        24,
+        33,
+        32,
+        30
+      ],
+      "unknown_per_repeat": [
+        21,
+        29,
+        18,
+        21,
+        28
+      ]
+    },
+    {
+      "arm": "memobase",
+      "repeats": 5,
+      "correct_mean": 23.6,
+      "incorrect_mean": 2.8,
+      "unknown_mean": 83.6,
+      "correct_per_repeat": [
+        33,
+        13,
+        25,
+        21,
+        26
+      ],
+      "incorrect_per_repeat": [
+        3,
+        0,
+        6,
+        2,
+        3
+      ],
+      "unknown_per_repeat": [
+        74,
+        97,
+        79,
+        87,
+        81
+      ]
+    },
+    {
+      "arm": "no_memory",
+      "repeats": 5,
+      "correct_mean": 0.0,
+      "incorrect_mean": 0.0,
+      "unknown_mean": 110.0,
+      "correct_per_repeat": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "incorrect_per_repeat": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unknown_per_repeat": [
+        110,
+        110,
+        110,
+        110,
+        110
+      ]
+    }
+  ]
+}

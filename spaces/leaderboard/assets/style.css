@@ -266,6 +266,12 @@ h3 { font-size: 1.02rem; font-weight: 600; margin: 0 0 10px; }
 .roi-fill { position: absolute; top: 0; height: 100%; transition: left .35s ease, width .35s ease; }
 .roi-fill-zero { min-width: 0; width: 0; }
 
+/* destructive arms (Q <= 0): empty hatched track, warn-coloured value */
+.roi-destructive-track { background: var(--surface2); }
+.bar-value.destructive { color: var(--warn); font-weight: 600; }
+.num-main.destructive, .destructive { color: var(--warn); }
+.control-hint { font-family: var(--mono); font-size: .78rem; color: var(--muted); }
+
 /* stacked cost segments */
 .stack-track { display: flex; overflow: hidden; }
 .stack-seg { display: block; height: 100%; min-width: 0; }
@@ -303,7 +309,7 @@ h3 { font-size: 1.02rem; font-weight: 600; margin: 0 0 10px; }
   overflow: auto; max-height: 70vh;
   border: 1px solid var(--line); background: var(--surface); border-radius: 2px;
 }
-#board-table { min-width: 920px; width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+#board-table { min-width: 980px; width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
 #board-table th, #board-table td { padding: 9px 12px; text-align: left; vertical-align: top; }
 #board-table thead th {
   position: sticky; top: 0; z-index: 2;
@@ -406,8 +412,8 @@ h3 { font-size: 1.02rem; font-weight: 600; margin: 0 0 10px; }
   .panel { padding: 16px; }
   section { margin-top: 48px; }
 }
-@media (min-width: 1024px) {
-  /* wide enough that the 920px table never needs horizontal scroll:
+@media (min-width: 1080px) {
+  /* wide enough that the 980px table never needs horizontal scroll:
      let the page scroll instead, header sticks below the masthead */
   .table-scroll { overflow: visible; max-height: none; }
   #board-table thead th { top: 57px; }
