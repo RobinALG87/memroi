@@ -14,13 +14,24 @@ tags:
 
 # MemROI Leaderboard
 
-Public display of the published MemROI benchmark snapshot: 15 agent-memory
-arms (3 built-in, 12 external), 5 repeats each, scored over 110 fields by
-independent rubric review. The page presents three dimensionless MemROI
-indices — `S_build`, `S_agent` and their geometric aggregate `I_final` — and
-two independent efficiency planes.
+Public display of the published MemROI benchmark snapshot (`v9-season1`):
+15 agent-memory arms (3 built-in, 12 external), 5 repeats each, scored over
+110 fields by independent rubric review. The Space has two static pages:
 
-Accuracy on this page comes solely from the independent rubric review of
+- **`index.html` — the leaderboard** (main page): compact hero, λ/w controls,
+  §01 Main ranking — MemROI Index and §02 Two independent planes — Build and
+  Agent efficiency.
+- **`details.html` — Method & calculations** (details page): §03 Method,
+  §04 Data & links, snapshot specification, raw simulated-cost table and the
+  data cards. The details page has no controls or charts and reads the saved
+  λ and w from `localStorage` (defaults λ=10, w=0.5) only to render its raw
+  table; it works independently of the main page.
+
+The leaderboard presents three dimensionless MemROI indices — `S_build`,
+`S_agent` and their geometric aggregate `I_final` — and two independent
+efficiency planes.
+
+Accuracy on this Space comes solely from the independent rubric review of
 recorded values (reviewer model: `opencode/deepseek-v4.1-flash`, 2026-12-15),
 averaged over the 5 repeats. The judged rows were reviewed by a language
 model against the rubric's field definitions and accepted values (scope:
@@ -33,6 +44,8 @@ derived from the published judge-audit sidecars in the dataset; the JSON
 key `manual_fields_correct_mean` keeps its original name).
 
 ## Page structure
+
+**Main page (`index.html`)**
 
 1. **01 Main ranking — MemROI Index** — three dimensionless indices over
    the 13 memory arms at the current λ and w: `S_build` (Build Efficiency),
@@ -50,15 +63,14 @@ key `manual_fields_correct_mean` keeps its original name).
    (I_final)`, `Build Index (S_build)`, `Agent Index (S_agent)`, `Accuracy %`,
    `Errors %`, `Unknown %`, `Q %`, `Build (×median)`, `Agent (×median)` and
    `% of raw` (Agent % of raw_history = `C_agent / C_agent(raw_history) ×
-   100%`). There are no visible absolute dollars on the first screen:
+   100%`). There are no visible absolute dollar amounts on the main screen:
    `$C_build`, `$C_agent`, `P/W/U`, medians, formulas and per-repeat arrays
-   are in tooltips, aria labels and the collapsed `<details id="index-raw">`
-   “Raw data (simulated costs, 5 repeats)”. `local build (no API charge)`
-   is kept for `sqlite_fts5`. Reference anchors `raw_history` (baseline)
-   and `no_memory` (calibration) sit in a muted `#index-references` block,
-   are not ranked and are excluded from the medians. Fixed at simulated
-   empty-cache mean fields (5 repeats, cold-start prefix-cache simulation,
-   judge excluded); reactive to λ and w.
+   are in tooltips, aria labels and on `details.html#data` in the raw block.
+   `local build (no API charge)` is kept for `sqlite_fts5`. Reference anchors
+   `raw_history` (baseline) and `no_memory` (calibration) sit in a muted
+   `#index-references` block, are not ranked and are excluded from the
+   medians. The main page has no Method, Limitations, specification sheet or
+   data grid; those live on `details.html`.
 2. **02 Two independent planes — Build and Agent efficiency** — two
    compact vertical charts side by side, `Build Efficiency — S_build` and
    `Agent Efficiency — S_agent`, for the same 13 memory arms. Each plane is
@@ -73,14 +85,10 @@ key `manual_fields_correct_mean` keeps its original name).
    and in §01; leaving removes the highlight. Both planes react live to λ
    and w (w changes `I_final` only, not the S_build/S_agent values or plane
    orders).
-3. **03 Method** — protocol, three outcomes, formulas of the three indices,
-   λ/w assumptions, cold-start prefix-cache simulation source/provenance,
-   per-repeat whiskers and limitations.
-4. **04 Data & links** — canonical dataset files, derived Space snapshots
-   and links.
 
-The sticky controls panel sits directly after the Hero (sticky on wide
-screens, in flow on narrow screens). **Controls:** λ (presets
+The sticky controls panel sits directly after the Hero on `index.html`
+(sticky on wide screens, in flow on narrow screens), followed by a short
+caption linking to `details.html#method`. **Controls:** λ (presets
 `2 / 5 / 10 / 20`, default `10`; custom input accepts λ ≥ 1; readout
 `t = 1 − 1/λ`, so λ=10 gives `t = 90%` and λ=1 gives `t = 0%`) and w
 (index weight of S_agent in I_final; presets `Balanced 50/50` (w=0.5,
@@ -88,10 +96,27 @@ default), `Expensive agent 25/75` (w=0.75) and `Build-heavy 75/25`
 (w=0.25)). Values persist in `localStorage` under `memroi-index-lambda`
 and `memroi-index-w`; the legacy key `memroi-roi-lambda` is read only once
 during initialization when the new key is absent, then the value is stored
-under the new key. Both λ and w update §01–§02 live. All calculations use
+under the new key (an invalid new key resets to 10 and the legacy key is
+not read). Both λ and w update §01–§02 live. All calculations use
 simulated empty-cache prices from `data/cost-simulated.json`; the static
 `data/leaderboard.csv` is a dataset snapshot offered for download, not an
-export of the current view.
+export of the current view. Legacy `index.html#method` and
+`index.html#data` anchors redirect to `details.html#method` and
+`details.html#data`.
+
+**Details page (`details.html`)**
+
+- **03 Method** — protocol, three outcomes, formulas of the three indices,
+  λ/w assumptions, per-repeat whiskers, sorting rules, reference anchors,
+  cold-start prefix-cache simulation source/provenance, full chart and
+  controls definitions, and limitations.
+- **04 Data & links** — canonical dataset files, derived Space snapshots,
+  the historical dataset field note, the snapshot specification sheet, the
+  collapsed **Raw data (simulated costs, 5 repeats)** table computed with
+  `assets/model.js` at the saved λ and w (defaults λ=10, w=0.5) and 14 data
+  cards. The raw table is closed by default and contains simulated dollar
+  amounts (`$`). On data errors the matching notice is shown, the raw block
+  is cleared and hidden, and the static Method/Data sections stay visible.
 
 ## Cost model, formulas and assumptions
 
@@ -104,15 +129,16 @@ prefix-cache simulation**: an empty prompt cache on every run × arm × leg
 decision API reported cost; agent = simulated agent leg; the judge is
 excluded. The file carries per-repeat arrays, repeat ids, relative
 source-run paths and provenance (`generated_by`, `cost_model`,
-`derived_from`, `dataset_revision`, `source_tree`). Regenerate with
-`python3 tools/cost_snapshot.py --source <runs dir>`; verify with
-`python3 tools/cost_snapshot.py --check`. The snapshot is comparable and
-reproducible across arms (an empty cache for every run, judge excluded).
-It is not a transcribed table and does not update automatically. Means and 5-repeat min–max whiskers
-are computed over the 5 published repeats. Local computation and storage
-are not billed as an API charge: `sqlite_fts5` (and the other built-in
-arms) have a local build (no API charge) priced at $0, and that $0 enters
-the formulas as its `C_build`.
+`derived_from`, `dataset_revision`, `source_tree`, `source_runs`,
+`repeat_ids`). Regenerate with `python3 tools/cost_snapshot.py --source
+<runs dir>`; verify with `python3 tools/cost_snapshot.py --check`. The
+snapshot is comparable and reproducible across arms (an empty cache for
+every run, judge excluded). It is not a transcribed table and does not
+update automatically. Means and 5-repeat min–max whiskers are computed
+over the 5 published repeats. Local computation and storage are not
+billed as an API charge: `sqlite_fts5` (and the other built-in arms) have
+a local build (no API charge) priced at $0, and that $0 enters the
+formulas as its `C_build`.
 
 ## Three indices (§01–§02): S_build, S_agent, I_final
 
@@ -166,18 +192,35 @@ When `Q < 0` the sign-safe formula keeps `S_build`, `S_agent` and
 `I_final` negative; at `Q = 0` `I_final` is defined as 0. The baseline
 `raw_history` (110 correct · 0 wrong · 0 unknown, Q = 1, no build cost)
 and calibration `no_memory` (0 correct · 0 wrong · 110 unknown, Q = 0,
-I_final = 0) are reference anchors only.
+I_final = 0) are reference anchors only. The simulated empty-cache prices
+are a deterministic cold-start simulation model result, not a provider
+bill; latency is not measured. Limitations are listed in §03 on
+`details.html`.
 
 The light theme uses per-arm lightness values chosen to stay at least
 3:1 against the light backgrounds; the dark theme keeps its palette.
 Tables use `table-layout: fixed` with `colgroup` and internal horizontal
 scroll on narrow screens (the 390px layout scrolls the wide tables and
-charts inside their wrappers, not the page). The control panel is
-sticky only on wide screens.
+charts inside their wrappers, not the page). The control panel is sticky
+only on wide screens of `index.html`; `details.html` has a sticky masthead
+only and no sticky-control scroll offset.
+
+## Error states
+
+Both pages load three JSON snapshots with `Promise.allSettled` and show a
+page-specific notice if a file is missing, malformed or fails validation:
+`#load-error`, `#field-outcomes-error`, `#cost-simulated-error` on
+`index.html`; `#details-load-error`, `#details-outcomes-error`,
+`#details-cost-simulated-error` on `details.html`. On the main page the
+dynamic §01/§02 containers are cleared and no unhandled exceptions escape;
+on the details page the raw block is cleared and hidden while Method and
+Data remain visible (the specification sheet keeps its static fallback
+values if `leaderboard.json` failed). Controls, theme toggle and
+navigation continue to work in error states.
 
 ## Source of truth
 
-**Source of truth is the dataset**, not this page:
+**Source of truth is the dataset**, not this site:
 [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 at revision
 [`v9-season1`](https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1).
@@ -196,6 +239,29 @@ dataset revision.
 - Dataset: <https://huggingface.co/datasets/memroi/memroi-benchmark>
 - Generator for the simulated snapshot: `tools/cost_snapshot.py`
 - Scoring protocol: `docs/EVALUATION_INTEGRITY.md` in the repository
+- Governance: `GOVERNANCE.md` in the repository
 
 Licensing: the Space code is Apache-2.0; the benchmark data follows the
 dataset card (CC BY 4.0).
+
+## Local preview and checks
+
+Serve the Space directory locally (both pages and relative paths work
+from the Space root):
+
+```bash
+python3 -m http.server 8765 --directory spaces/leaderboard
+# open http://127.0.0.1:8765/index.html and http://127.0.0.1:8765/details.html
+```
+
+Static and model checks:
+
+```bash
+node --check spaces/leaderboard/assets/app.js
+node --check spaces/leaderboard/assets/details.js
+node --check spaces/leaderboard/assets/model.js
+node tests/test_leaderboard_model.js
+pytest tests/test_leaderboard_space.py -q
+python3 tools/cost_snapshot.py --check
+python3 tools/check_data.py
+```

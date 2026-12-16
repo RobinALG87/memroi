@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Method &amp; calculations — MemROI Leaderboard</title>
+<meta name="description" content="MemROI Leaderboard method and calculations: protocol, three outcomes, formulas Q/D/S/I, error penalty λ, index weight w, per-repeat 5-repeat min–max whiskers, sorting rules, cold-start prefix-cache simulation provenance, limitations, snapshot specification, raw simulated costs and data links.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23FAF7EF'/%3E%3Crect x='5' y='19' width='5' height='8' fill='hsl(210 80% 38%%)'/%3E%3Crect x='13' y='12' width='5' height='15' fill='hsl(18 85% 50%%)'/%3E%3Crect x='21' y='5' width='5' height='22' fill='hsl(354 80% 42%%)'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<script>
+(function () {
+  try {
+    var saved = localStorage.getItem("memroi-theme");
+    var theme = saved || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
+  } catch (e) {
+    document.documentElement.setAttribute("data-theme", "dark");
+  }
+})();
+</script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body data-page="details">
+<header class="masthead">
+  <div class="container masthead-inner">
+    <a class="brand" href="index.html#top" aria-label="MemROI — leaderboard">
+      <span class="brand-name">MEMROI</span>
+      <span class="brand-meta" id="masthead-meta">Benchmark 1.0.0 · V9-Season1</span>
+    </a>
+    <nav class="masthead-nav" aria-label="Pages and sections">
+      <a href="index.html">Leaderboard</a>
+      <a href="index.html#memroi-index">Index</a>
+      <a href="index.html#verdict">Planes</a>
+      <a href="#method">Method</a>
+      <a href="#data">Data</a>
+    </nav>
+    <div class="masthead-actions">
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-pressed="false" aria-label="Switch to light theme">
+        <span id="theme-toggle-label">☀ Light</span>
+      </button>
+      <a href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener">Dataset</a>
+    </div>
+  </div>
+</header>
+
+<main id="top" class="container">
+  <section class="hero hero-details" aria-labelledby="page-title">
+    <div class="hero-main">
+      <p class="eyebrow">MemROI Leaderboard · Details</p>
+      <h1 id="page-title">Method &amp; <em>calculations</em></h1>
+      <p class="subtitle">Definitions, formulas, assumptions, provenance, limitations, snapshot specification and raw simulated costs behind the <a href="index.html">leaderboard</a>.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="index.html">← Back to leaderboard</a>
+        <a class="btn" href="#method">Method &amp; limitations</a>
+        <a class="btn" href="#data">Data &amp; links</a>
+      </div>
+      <p class="snapshot-line" id="details-snapshot-line"></p>
+      <div class="notice" id="details-load-error" role="alert" hidden>
+        <strong>Could not load <code>data/leaderboard.json</code>.</strong>
+        The canonical file is in the dataset:
+        <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">leaderboard.json</a>
+        ·
+        <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">leaderboard.csv</a>
+      </div>
+      <div class="notice" id="details-outcomes-error" role="alert" hidden>
+        <strong>Could not load <code>data/field-outcomes.json</code>.</strong>
+        The correct / wrong / unknown breakdown is required for the MemROI Index and the raw data table;
+        the canonical material is in the dataset:
+        <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/analysis" target="_blank" rel="noopener">analysis</a>
+      </div>
+      <div class="notice" id="details-cost-simulated-error" role="alert" hidden>
+        <strong>Could not load or validate <code>data/cost-simulated.json</code>.</strong>
+        Simulated prices are required for all calculations; no substitute price source is shown.
+        Canonical source: dataset revision v9-season1
+        (<a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener">dataset</a>)
+        · regenerate with
+        <a href="https://github.com/sl4m3/memroi/blob/main/tools/cost_snapshot.py" target="_blank" rel="noopener">tools/cost_snapshot.py</a>.
+      </div>
+      <noscript>
+        <div class="notice" role="note">
+          <strong>JavaScript is disabled.</strong> Method and data links are static; dynamic snapshot metadata
+          and the raw simulated-cost table need JavaScript. The data is available directly:
+          <a href="data/leaderboard.csv">leaderboard.csv</a> ·
+          <a href="data/leaderboard.json">leaderboard.json</a> ·
+          <a href="data/field-outcomes.json">field-outcomes.json</a> ·
+          <a href="data/cost-simulated.json">cost-simulated.json</a> ·
+          <a href="index.html">leaderboard page</a> ·
+          canonical copies in the dataset:
+          <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">CSV</a>,
+          <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">JSON</a>.
+        </div>
+      </noscript>
+    </div>
+  </section>
+
+  <section id="method" aria-labelledby="method-title">
+    <h2 id="method-title"><span class="sec-no">03</span>Method</h2>
+    <p class="section-intro">Model definitions, assumptions, provenance, formulas, sorting rules and limitations for the MemROI Leaderboard (<a href="index.html">index.html</a>).</p>
+    <p class="layer-fixed" id="index-assumptions"><strong>Model:</strong> Q = (F − U − λ·W)/F; D_build = 1 + C_build/M_build and D_agent = 1 + C_agent/M_agent, with M_build and M_agent the medians of C_build and C_agent over the 13 <code>role === "memory"</code> arms only (mean fields; raw_history and no_memory anchors excluded); S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build, S_agent the same with D_agent; I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w. Per-repeat S_build_r, S_agent_r and I_final_r use the same fixed medians from the mean fields; headline values are computed from the mean fields (not the mean of repeats). Whisker = 5-repeat min–max (not a confidence interval). F = 110 fields; simulated empty-cache prices; judge excluded.</p>
+    <p class="layer-fixed" id="verdict-assumptions"><strong>Current planes:</strong> λ = <span class="js-index-lambda">10</span>, w = <span class="js-index-w">0.5</span>, t = <span class="js-index-t">90%</span>; simulated empty-cache prices from the cold-start prefix-cache simulation, mean of 5 repeats, judge excluded. S_build and S_agent are sign-safe median-normalised scores (D_build = 1 + C_build/M_build, D_agent = 1 + C_agent/M_agent); anchors raw_history and no_memory are not ranked and not drawn as ranked columns. Negative values below the visual floor are capped with a break marker and the exact value is in the tooltip/aria label. Each plane is sorted by its own index descending (best left first); w shapes I_final only and does not change the S_build/S_agent values or plane orders.</p>
+    <ul class="method-list">
+      <li><strong>Protocol <span class="js-protocol">v9</span>:</strong> one wire action per step. The memory system under test is injected into <code>action_history</code> after <code>initial_observation</code>; everything else (agent loop, model, budget guard) is identical across arms.</li>
+      <li><strong>Three outcomes:</strong> literal matching decides non-judged fields; the judged rows were independently reviewed by a language model against the rubric's field definitions and accepted values (reviewer: <code>opencode/deepseek-v4.1-flash</code>, 2026-12-15; scope: all 75 bundles, 658 judged field rows — 451 judge upgrades and 207 judge refusals); every field is <em>correct</em>, <em>wrong</em> or <em>unknown</em>, and this is not a human judge audit. The derived snapshot <code>field-outcomes.json</code> (Space copy) carries the means and per-repeat counts of the three outcomes for all 15 arms × 5 repeats × 110 fields, derived from the published judge-audit sidecars in the dataset — it is a derived snapshot, not a separate measurement. <code>P = correct_mean</code>, <code>W = incorrect_mean</code>, <code>U = unknown_mean</code>, with <code>P + W + U = 110</code>; P is cross-checked against <code>manual_fields_correct_mean</code> in the snapshot (the JSON key keeps its original name). The accuracy share <code>P / F</code> is shown as a percentage in §01, and the index uses the normalised effective-field fraction <code>Q = (F − U − λ·W)/F</code>.</li>
+      <li><strong>Baseline <code>raw_history</code>:</strong> 110 correct · 0 wrong · 0 unknown, so Q = 1 at any λ; it has no build cost and is the reference anchor, not ranked and excluded from the medians. Its simulated empty-cache agent cost is the reference for <code>% of raw</code> in §01.</li>
+      <li><strong>Calibration <code>no_memory</code>:</strong> 0 correct · 0 wrong · 110 unknown, so Q = 0 and I_final = 0; it uses the agent with no memory built or injected and is a reference anchor, not ranked and excluded from the medians.</li>
+      <li><strong>Costs / simulated price source (cold-start prefix-cache simulation):</strong> <code>C_build = memory_usd_mean</code> and <code>C_agent = agent_usd_mean</code> from the derived snapshot <code>data/cost-simulated.json</code>. The cost model is a <strong>cold-start prefix-cache simulation</strong> (<code>harness/cache_cost_sim.py</code> via <code>summarize_run</code>, summary v4): an empty prompt cache on every run × arm × leg × model, deterministic (no sampling), with memory = simulated memory leg + decision API reported cost; agent = simulated agent leg; the judge is excluded. The snapshot is generated by <code>tools/cost_snapshot.py</code> from the 5 published <code>summary.json</code> v4 files per arm — 5 repeats per arm, means and 5-repeat min–max whiskers over those repeats — with provenance fields (<code>generated_by</code>, <code>cost_model</code>, <code>derived_from</code>, <code>dataset_revision</code>, <code>source_tree</code>, <code>source_runs</code>, <code>repeat_ids</code>) and per-repeat values. Regenerate with <code>python3 tools/cost_snapshot.py --source &lt;runs dir&gt;</code>; verify with <code>python3 tools/cost_snapshot.py --check</code>; it is not a transcribed table and is not auto-updated. Simulated empty-cache prices, judge excluded. Local computation and storage are not billed as an API charge: <code>sqlite_fts5</code> has a local build (no API charge) at $0, which enters the formulas as its C_build; the built-in arms have a local build.</li>
+      <li><strong>Error penalty λ:</strong> with P, W, U the three means from the outcomes snapshot, a wrong field costs λ× an unknown field. The main presets are <strong>2 / 5 / 10 / 20</strong> (default <strong>λ = 10</strong>), with a custom input that accepts λ ≥ 1 (custom λ = 1 is allowed and gives t = 0%). The readout shows <code>t = 1 − 1/λ</code>, equivalently <code>λ = 1/(1−t)</code> (λ = 10 → t = 90%; λ = 1 → t = 0%). The default λ = 10 is an editorial assumption for a coding-agent use case, not a measurement: a wrong identifier, path or API answer costs much more than an explicit “unknown” or abstention. It is not universal; the controls recompute §01–§02 live. When Q &lt; 0 the sign-safe formulas keep S_build, S_agent and I_final negative; Q = 0 gives I_final = 0.</li>
+      <li><strong>Index weight w:</strong> the weight of S_agent in the geometric aggregate <code>I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w</code>. Default w = 0.5; presets Balanced 50/50 (0.5), Expensive agent 25/75 (0.75) and Build-heavy 75/25 (0.25). w is an editorial choice, not a measurement; it changes I_final and the §01 order, while S_build and S_agent (and their §02 plane orders) do not depend on w.</li>
+      <li><strong>Formulas</strong> (F = 110 fields, λ = error penalty, w = index weight):<span class="formula-line"><code>Q = (F − U − λ·W)/F; &nbsp; Q % = 100·Q</code></span><span class="formula-line"><code>M_build = median(C_build); &nbsp; M_agent = median(C_agent) over the 13 role === "memory" arms only (mean fields; anchors excluded)</code></span><span class="formula-line"><code>D_build = 1 + C_build/M_build; &nbsp; D_agent = 1 + C_agent/M_agent; &nbsp; median normalisation 1 + C/median(C)</code></span><span class="formula-line"><code>S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build; &nbsp; S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent</code></span><span class="formula-line"><code>I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w; &nbsp; t = 1 − 1/λ, λ = 1/(1−t)</code></span><span class="formula-line">Median normalisation <code>1 + C/median(C)</code> is robust to outliers and zero-cost arms and is sign-safe for Q &lt; 0; I_final is the geometric aggregation of the two planes with weight w (agent share). Headline S_build, S_agent and I_final are computed from the mean fields and are not replaced by the mean of the per-repeat values.</span></li>
+      <li><strong>Per-repeat whiskers:</strong> for each repeat r the same fixed medians M_build/M_agent from the mean fields are used: <code>Q_r = (F − U_r − λ·W_r)/F</code>, <code>D_build_r = 1 + C_build_r/M_build</code>, <code>D_agent_r = 1 + C_agent_r/M_agent</code>, S_build_r and S_agent_r with the same sign-safe formulas, and <code>I_final_r</code> with the same w. The whisker over each column is the descriptive 5-repeat min–max range of I_final_r (or S_build_r, S_agent_r in §02), not a confidence interval; because the aggregation is nonlinear, the mean of the per-repeat values can differ slightly from the headline computed from the mean fields. Per-repeat arrays and simulated costs are in tooltips, aria labels and the collapsed Raw data block.</li>
+      <li><strong>Sorting rules and ranks:</strong> the §01 vertical histogram and the main table default to I_final descending (best left first); the table tie-break is I_final desc → S_build desc → S_agent desc → arm name, and the table is sortable by any column (sort state persists across λ/w changes). Ranks 1..13 are model ranks over the 13 <code>role === "memory"</code> arms only. The §02 Build Efficiency chart is sorted by S_build descending (best left first) and the Agent Efficiency chart by S_agent descending (best left first); each plane order is independent of the §01 I_final rank and of the other plane, and plane columns do not display a model rank. When a tooltip or aria label mentions an explicit I_final rank, it is the §01 model rank, not a plane rank.</li>
+      <li><strong>Reference anchors:</strong> <code>raw_history</code> (baseline) and <code>no_memory</code> (calibration) are shown in a separate muted block and in tooltips; they are not ranked and are excluded from the medians. All prices are simulated empty-cache prices from the cold-start prefix-cache simulation; the judge is excluded.</li>
+    </ul>
+    <p class="method-links">
+      <a href="https://github.com/sl4m3/memroi/blob/main/docs/EVALUATION_INTEGRITY.md" target="_blank" rel="noopener">Evaluation integrity (§1, §6) ↗</a>
+      · <a href="https://github.com/sl4m3/memroi/blob/main/GOVERNANCE.md" target="_blank" rel="noopener">Governance ↗</a>
+      · <a href="https://github.com/sl4m3/memroi/blob/main/tools/cost_snapshot.py" target="_blank" rel="noopener">cost_snapshot.py ↗</a>
+      · <a href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener">Repository ↗</a>
+      · <a href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
+    </p>
+
+    <h3>Chart definitions</h3>
+    <p class="caption details-caption" id="index-caption">Vertical columns show I_final on a signed scale (column height and direction = I_final from the zero line, colour = arm); the whisker shows the 5-repeat min–max range of I_final_r computed from per-repeat outcomes and simulated prices with fixed median normalisation anchors (descriptive range, not a confidence interval). Q = (F − U − λ·W)/F with F = 110, P = correct_mean, W = incorrect_mean, U = unknown_mean; Q % = 100·Q. M_build = median(C_build) and M_agent = median(C_agent) over the 13 memory arms only (mean fields; raw_history and no_memory excluded); D_build = 1 + C_build/M_build and D_agent = 1 + C_agent/M_agent; S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build and S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent; I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w. Median normalisation 1 + C/median(C) is sign-safe and robust to outliers and zero-cost arms; the aggregate is geometric in S_build and S_agent with weight w (w = 0.5 default, Balanced 50/50; w = 0.75 Expensive agent 25/75; w = 0.25 Build-heavy 75/25). λ = 1/(1−t) with t = 1 − 1/λ (λ = 10 → t = 90%). C_build = memory_usd_mean and C_agent = agent_usd_mean from cost-simulated.json (cold-start prefix-cache simulation: simulated empty-cache prices, deterministic, mean of 5 repeats, judge excluded). Local computation and storage are not billed as an API charge; sqlite_fts5 has a local build (no API charge), so its C_build = 0 enters the formulas as C_build. Headline S_build, S_agent and I_final are computed from the mean fields and are not replaced by the mean of the per-repeat values; per-repeat values use the same fixed medians M_build/M_agent from the mean fields. When Q &lt; 0 the sign-safe formulas keep S_build and S_agent negative and I_final negative; Q = 0 gives I_final = 0. The white-space gaps between the −10 visual floor and extreme negative values (for example cognee and supermemory at default settings) are capped with a break marker; the exact value is shown in the column label, tooltip and aria label. The table sorts by any column (default I_final descending, best left first; tie-break I_final desc → S_build desc → S_agent desc → arm name; ranks 1..13 stay model ranks). Not ranked: raw_history (baseline, 110/110 correct, Q = 1) and no_memory (calibration, 0 correct, Q = 0) — reference anchors only, shown in a separate muted block and excluded from the medians. % of raw = Agent % of raw_history = C_agent / C_agent(raw_history) × 100% (1 decimal). Raw simulated costs, per-repeat arrays and formulas are available in the tooltip, aria labels and the collapsed Raw data block; absolute dollar amounts are not shown in the main table. λ and w are editorial scenario assumptions, not measurements (see Limitations in §03).</p>
+    <p class="caption details-caption" id="plane-caption">S_build and S_agent are two independent planes of the same underlying Q = (F − U − λ·W)/F: S_build normalises by the build cost ratio D_build = 1 + C_build/M_build, S_agent by the agent cost ratio D_agent = 1 + C_agent/M_agent. Both use sign-safe formulas for Q &lt; 0 and 0 at Q = 0; per-repeat whiskers use fixed medians from the mean fields. The aggregate I_final = sign(Q)·|S_build|^(1−w)·|S_agent|^w combines the planes in §01 (w = agent share). Build Efficiency is sorted by S_build descending (best left first) and Agent Efficiency by S_agent descending (best left first), independently of the §01 I_final order and of each other; hovering or focusing an arm highlights that arm in both planes and in §01. Negative values below the visual floor (−10) are drawn capped with a break marker; exact values, C_build/C_agent, medians, D values, per-repeat arrays, formulas and 5-repeat ranges are in the tooltip and aria label. Simulated empty-cache prices from the cold-start prefix-cache simulation, judge excluded; no absolute dollar amounts are shown in the charts.</p>
+
+    <h3>Controls and assumptions</h3>
+    <p class="caption controls-caption" id="controls-caption-details">λ is the error penalty (presets 2 / 5 / 10 / 20, default 10; custom input accepts λ ≥ 1; t = 1 − 1/λ, with λ = 1/(1−t)) and w is the index weight of S_agent in I_final (presets Balanced 50/50, Expensive agent 25/75, Build-heavy 75/25; default 0.5). Both update §01–§02 live and persist in localStorage. Calculations use simulated empty-cache mean fields from the cold-start prefix-cache simulation (judge excluded, 5 repeats). Accuracy comes solely from the independent rubric review of recorded values (reviewer model <code>opencode/deepseek-v4.1-flash</code>, 2026-12-15), averaged over 5 repeats; this is not a human judge audit.</p>
+
+    <div class="limitations" aria-labelledby="limitations-title">
+      <h3 id="limitations-title">Limitations</h3>
+      <ul>
+        <li>The corpus is a development set, not a held-out test set — results can overfit it.</li>
+        <li>Gold labels come from a single reviewer; the judged rows were reviewed by a language model (<code>opencode/deepseek-v4.1-flash</code>, 2026-12-15), not by a human; a separate human judge audit has not been conducted, and there is no second full review of every field.</li>
+        <li>5 repeats per arm is a small sample for strong claims; per-repeat ranges are over the 5 published runs, not a confidence interval.</li>
+        <li>The published manifests record 4 different git heads and 53/75 bundles with <code>git.dirty</code> — frozen evidence, not rewritten after the fact.</li>
+        <li>Simulated prices are a model result from <code>harness/cache_cost_sim.py</code> (empty prompt cache on recorded token usage and provider rates), not the provider's actual bill; the decision API reported cost enters memory and the judge is excluded. Local computation and storage are not billed as an API charge: built-in arms have a local build at $0, so <code>sqlite_fts5</code> build is $0 (no API charge) and enters the formulas as its C_build; cross-arm cost comparisons inherit the price-source assumptions.</li>
+        <li><code>cost-simulated.json</code> and <code>field-outcomes.json</code> are derived snapshots of the published revision; the snapshot does not update automatically and changes only with a new dataset revision (regenerate with <code>tools/cost_snapshot.py</code>).</li>
+        <li>The error penalty λ and index weight w are editorial scenario assumptions, not measurements; a different real agent can change both quality and token consumption, and memory build cost follows the simulated empty-cache model. Latency is not measured and fields are not independent tasks.</li>
+        <li>The medians <code>M_build</code>/<code>M_agent</code> are sensitive to the median set (the 13 memory arms, mean fields); median normalisation <code>1 + C/median(C)</code> is robust to outliers and zero-cost arms, but adding or removing an arm or changing a mean can move the medians and therefore every score. The weight w in the geometric aggregate I_final is an editorial choice (presets Balanced 50/50, Expensive agent 25/75, Build-heavy 75/25), not a measurement; the controls expose λ and w live. When Q &lt; 0 the sign-safe formula keeps S_build, S_agent and I_final negative, so the geometric aggregate follows the sign of Q rather than a separate loss-aversion model; at Q = 0 I_final is defined as 0. The 5-repeat min–max whiskers are descriptive ranges over 5 published runs, not a confidence interval and not sampling-based error bars; headline values are computed from the mean fields and can differ slightly from the mean of the per-repeat values because the aggregation is nonlinear. The signed axis visually caps values below the −10 floor with a break marker and a truncated whisker; the exact value must be read from the column label, tooltip or aria label. The simulated empty-cache prices are a deterministic cold-start prefix-cache simulation model result, not a provider bill, and inherit the assumptions of the token-usage and price source (see above).</li>
+        <li>Components in tables are rounded independently to 4 decimals; derived totals use unrounded values (a small rounding difference is possible).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="data" aria-labelledby="data-title">
+    <h2 id="data-title"><span class="sec-no">04</span>Data &amp; links</h2>
+    <p class="section-intro">Canonical files live in the dataset; the <code>leaderboard.json</code> and <code>leaderboard.csv</code> copies under <code>data/</code> on this Space are byte-identical snapshots of revision <code>v9-season1</code>. <code>field-outcomes.json</code> and <code>cost-simulated.json</code> are derived snapshots of the same revision (not canonical dataset files): the first is generated from published judge-audit sidecars, the second by <code>tools/cost_snapshot.py</code> from the published summary v4 files. The immutable snapshots keep the historical field <code>"dataset": "memroi/memroi-runs"</code>; the canonical dataset name is now <code>memroi/memroi-benchmark</code> (renamed from <code>memroi/memroi-runs</code> on 2026-12-16; old URLs redirect), and this page displays the canonical name.</p>
+    <p class="section-intro">Snapshot generated 2026-12-15 from <code>memroi/memroi-benchmark</code> @ <code>v9-season1</code> (historical JSON field: <code>memroi/memroi-runs</code>; the canonical name is <code>memroi/memroi-benchmark</code>). Simulated empty-cache prices; source of truth is the dataset, not this page.</p>
+    <aside class="spec" aria-label="Snapshot specification">
+      <div class="spec-head">
+        <span>Spec sheet</span>
+        <span class="spec-ticks" aria-hidden="true"><i style="--h:210;--l:49"></i><i style="--h:18;--l:47"></i><i style="--h:354;--l:55"></i><i style="--h:42;--l:34"></i></span>
+      </div>
+      <dl class="spec-rows">
+        <div><dt>Arms</dt><dd id="sp-arms">15</dd></div>
+        <div><dt>Repeats / arm</dt><dd id="sp-repeats">5</dd></div>
+        <div><dt>Scenarios</dt><dd>12 scenarios</dd></div>
+        <div><dt>Fields</dt><dd id="sp-fields">110</dd></div>
+        <div><dt>Protocol</dt><dd id="sp-protocol">v9</dd></div>
+        <div><dt>Rubric</dt><dd id="sp-rubric">v3</dd></div>
+        <div><dt>Corpus</dt><dd id="sp-corpus">v5</dd></div>
+        <div><dt>Benchmark</dt><dd id="sp-benchmark">1.0.0</dd></div>
+        <div><dt>Snapshot</dt><dd id="sp-generated">2026-12-15</dd></div>
+        <div><dt>Revision</dt><dd id="sp-revision">v9-season1</dd></div>
+        <div><dt>Source</dt><dd id="sp-dataset">memroi/memroi-benchmark</dd></div>
+        <div><dt>MemROI Index</dt><dd>I_final · S_build · S_agent (median-normalised)</dd></div>
+        <div><dt>Index defaults</dt><dd>λ=10 · w=0.5 · t=90%</dd></div>
+        <div><dt>Price source</dt><dd id="sp-price-source">Cold-start prefix-cache simulation (empty cache; judge excluded)</dd></div>
+      </dl>
+    </aside>
+    <details id="index-raw" class="index-raw-details" hidden>
+      <summary>Raw data (simulated costs, 5 repeats)</summary>
+      <p class="caption index-raw-hint">Computed by <code>assets/model.js</code> from the three Space JSON snapshots at the saved λ and w from localStorage (defaults λ=10, w=0.5); collapsed by default.</p>
+      <div id="index-raw-body" class="index-raw-body"></div>
+    </details>
+    <div class="data-grid">
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1" target="_blank" rel="noopener"><strong>Dataset — revision v9-season1</strong><span>Full tree of the published snapshot</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/runs" target="_blank" rel="noopener"><strong>Runs</strong><span>Published run bundles</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/traces" target="_blank" rel="noopener"><strong>Traces + SHA256SUMS</strong><span>Recorded traces and their digests</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/analysis" target="_blank" rel="noopener"><strong>Analysis</strong><span>Published analysis files for this snapshot</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener"><strong>leaderboard.json (canonical)</strong><span>Leaderboard snapshot and arm metadata</span></a>
+      <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener"><strong>leaderboard.csv (canonical)</strong><span>Same snapshot as CSV, in the dataset</span></a>
+      <a class="data-card" href="data/leaderboard.json" download><strong>leaderboard.json (Space copy)</strong><span>Byte-identical snapshot served by this Space</span></a>
+      <a class="data-card" href="data/leaderboard.csv" download><strong>leaderboard.csv (Space copy)</strong><span>Download the board as CSV</span></a>
+      <a class="data-card" href="data/field-outcomes.json" download><strong>field-outcomes.json (Space copy)</strong><span>correct / wrong / unknown per arm and repeat, derived from published judge-audit sidecars</span></a>
+      <a class="data-card" href="data/cost-simulated.json" download><strong>cost-simulated.json (Space copy)</strong><span>derived simulated empty-cache costs per arm and repeat, generated by tools/cost_snapshot.py from published summary v4; not a canonical dataset file</span></a>
+      <a class="data-card" href="https://github.com/sl4m3/memroi/blob/main/tools/cost_snapshot.py" target="_blank" rel="noopener"><strong>tools/cost_snapshot.py</strong><span>Generator for cost-simulated.json (summary v4, per-repeat provenance)</span></a>
+      <a class="data-card" href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener"><strong>GitHub repository</strong><span>Code, harness, configs and docs</span></a>
+      <a class="data-card" href="https://github.com/sl4m3/memroi/blob/main/docs/README.md" target="_blank" rel="noopener"><strong>Docs index</strong><span>Where everything is documented</span></a>
+      <a class="data-card" href="https://github.com/sl4m3/memroi/blob/main/CITATION.cff" target="_blank" rel="noopener"><strong>CITATION.cff</strong><span>How to cite MemROI</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <p>MemROI benchmark · dataset revision v9-season1 · simulated empty-cache prices · Space code Apache-2.0 · data CC BY 4.0 · source: <code>spaces/leaderboard/</code> in the GitHub repo</p>
+  </div>
+</footer>
+
+<script src="assets/model.js"></script>
+<script src="assets/details.js"></script>
+</body>
+</html>

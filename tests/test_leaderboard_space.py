@@ -67,8 +67,10 @@ def test_git_diff_check_clean():
 def _space_texts():
     paths = [
         SPACE / "index.html",
+        SPACE / "details.html",
         SPACE / "README.md",
         ASSETS / "app.js",
+        ASSETS / "details.js",
         ASSETS / "model.js",
         ASSETS / "style.css",
     ]
@@ -140,12 +142,14 @@ def test_no_old_roi_lexicon_in_space_files_or_readme():
 
 
 def test_required_space_texts_and_structure():
-    html = (SPACE / "index.html").read_text(encoding="utf-8")
+    index_html = (SPACE / "index.html").read_text(encoding="utf-8")
+    details_html = (SPACE / "details.html").read_text(encoding="utf-8")
     readme = (SPACE / "README.md").read_text(encoding="utf-8")
     app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    details_js = (ASSETS / "details.js").read_text(encoding="utf-8")
     model = (ASSETS / "model.js").read_text(encoding="utf-8")
     style = (ASSETS / "style.css").read_text(encoding="utf-8")
-    combined = "\n".join([html, readme, app, model])
+    combined = "\n".join([index_html, details_html, readme, app, details_js, model])
     required = [
         "cost-simulated.json",
         "MemROI Index",
@@ -204,6 +208,11 @@ def test_required_space_texts_and_structure():
         "sorted by S_agent descending (best left)",
         "I_final rank",
         "P + W + U = 110",
+        # two-page tokens
+        "Method & calculations",
+        "details.html",
+        "index.html",
+        "Leaderboard",
     ]
     for token in required:
         assert token.lower() in combined.lower(), token
@@ -247,85 +256,125 @@ def test_required_space_texts_and_structure():
         assert not re.search(r"\bstripes\b|\bdots\b", lowered), name
         assert not re.search(r"\biPerRepeat\b|\biRange\b", text), name
         assert ".defs" not in text, name
-    # Exactly four sections with the new numbering and headings
-    assert re.findall(r'<section id="([^"]+)"', html) == [
+    # Two pages, exactly two sections each, with the new numbering and headings
+    assert re.findall(r'<section id="([^"]+)"', index_html) == [
         "memroi-index",
         "verdict",
+    ]
+    assert re.findall(r'<section id="([^"]+)"', details_html) == [
         "method",
         "data",
     ]
     for heading in [
         '<span class="sec-no">01</span>Main ranking — MemROI Index',
         '<span class="sec-no">02</span>Two independent planes — Build and Agent efficiency',
+    ]:
+        assert heading in index_html, heading
+    for heading in [
         '<span class="sec-no">03</span>Method',
         '<span class="sec-no">04</span>Data &amp; links',
     ]:
-        assert heading in html, heading
-    # Old layers/ROI sections and controls are gone from HTML (and JS cleanup)
-    for ident in [
-        "why",
-        "robustness",
-        "layers",
-        "horizon-n",
-        "agent-price",
-        "agent-price-readout",
-        "view-csv-btn",
-        "method-example",
-        "controls-summary-03",
-        "count-all",
-        "count-builtin",
-        "count-external",
-        "triangle-body",
-        "triangle-table",
-        "perf-body",
-        "cost-body",
-        "cost-stack",
-        "roi-bars",
-        "roi-curves",
-        "lambda-body",
-        "nstar-body",
-        "spread-body",
-        "booked-body",
+        assert heading in details_html, heading
+    # Old layers/ROI sections and controls are gone from both pages (and JS cleanup)
+    for doc_name, doc in (("index.html", index_html), ("details.html", details_html)):
+        for ident in [
+            "why",
+            "robustness",
+            "layers",
+            "horizon-n",
+            "agent-price",
+            "agent-price-readout",
+            "view-csv-btn",
+            "method-example",
+            "controls-summary-03",
+            "count-all",
+            "count-builtin",
+            "count-external",
+            "triangle-body",
+            "triangle-table",
+            "perf-body",
+            "cost-body",
+            "cost-stack",
+            "roi-bars",
+            "roi-curves",
+            "lambda-body",
+            "nstar-body",
+            "spread-body",
+            "booked-body",
+        ]:
+            assert f'id="{ident}"' not in doc, f"{doc_name}: {ident}"
+        for attr in [
+            "data-filter",
+            "data-horizon-preset",
+            "data-agent-preset",
+            "data-sortbtn",
+            "data-expand",
+            'data-lambda-preset="1"',
+        ]:
+            assert attr not in doc, f"{doc_name}: {attr}"
+    # Main page is a compact leaderboard: no Method/Data/spec/raw/assumptions/prose
+    assert 'data-page="index"' in index_html
+    assert 'data-page="details"' in details_html
+    assert "details.html" in index_html
+    assert "details.html#method" in index_html and "details.html#data" in index_html
+    assert '<a href="details.html">Method &amp; data</a>' in index_html
+    for forbidden in [
+        'id="method"',
+        'id="data"',
+        'id="index-raw"',
+        'id="index-raw-body"',
+        'id="index-assumptions"',
+        'id="verdict-assumptions"',
+        'id="index-caption"',
+        'id="plane-caption"',
+        'id="sp-arms"',
+        'id="limitations-title"',
+        '<aside class="spec"',
+        'class="method-list"',
+        'class="limitations"',
+        'class="data-grid"',
+        "Canonical files live",
+        "Q = (F − U − λ·W)/F",
+        "D_build = 1 + C_build/M_build",
+        "Limitations",
     ]:
-        assert f'id="{ident}"' not in html, ident
-    for attr in [
-        "data-filter",
-        "data-horizon-preset",
-        "data-agent-preset",
-        "data-sortbtn",
-        "data-expand",
-        'data-lambda-preset="1"',
-    ]:
-        assert attr not in html, attr
-    # Visible §01/§02 markup and the first screen (hero + controls) carry no dollars
-    index_html = html[
-        html.index('<section id="memroi-index"') : html.index('<section id="verdict"')
+        assert forbidden not in index_html, forbidden
+    # Visible §01/§02 markup and the first screen (hero + controls + caption) carry no dollars
+    index_section = index_html[
+        index_html.index('<section id="memroi-index"') : index_html.index(
+            '<section id="verdict"'
+        )
     ]
-    planes_html = html[
-        html.index('<section id="verdict"') : html.index('<section id="method"')
+    planes_html = index_html[
+        index_html.index('<section id="verdict"') : index_html.index("</main>")
     ]
-    controls_html = html[
-        html.index('<div class="controls-wrap"') : html.index(
+    controls_html = index_html[
+        index_html.index('<div class="controls-wrap"') : index_html.index(
             '<section id="memroi-index"'
         )
     ]
-    hero_html = html[
-        html.index('<section class="hero"') : html.index(
-            "</section>", html.index('<section class="hero"')
+    hero_html = index_html[
+        index_html.index('<section class="hero"') : index_html.index(
+            "</section>", index_html.index('<section class="hero"')
         )
     ]
-    assert "$" not in index_html, "visible dollar in §01 markup"
+    caption_html = index_html[
+        index_html.index('id="controls-caption"') : index_html.index(
+            "</p>", index_html.index('id="controls-caption"')
+        )
+    ]
+    assert "$" not in index_section, "visible dollar in §01 markup"
     assert "$" not in planes_html, "visible dollar in §02 markup"
     assert "$" not in controls_html, "visible dollar in controls/caption"
     assert "$" not in hero_html, "visible dollar in hero"
-    assert 'id="index-raw"' in html and "Raw data (simulated costs, 5 repeats)" in html
-    assert 'id="index-raw"' in html and "<details" in html
-    # Required anchors and controls
+    assert "$" not in caption_html, "visible dollar in controls caption"
+    assert "details.html" in caption_html
+    assert "Q = (F − U − λ·W)/F" not in caption_html
+    assert "D_build" not in caption_html
+    # Required anchors, notices and controls on the main page
     for anchor in [
         'id="memroi-index"',
         'id="verdict"',
-        'id="method"',
-        'id="data"',
         'id="index-title"',
         'id="index-intro"',
         'id="index-chart"',
@@ -334,13 +383,15 @@ def test_required_space_texts_and_structure():
         'id="index-references"',
         'id="index-table"',
         'id="index-table-body"',
-        'id="index-caption"',
-        'id="index-raw"',
-        'id="index-raw-body"',
         'id="plane-build-chart"',
         'id="plane-agent-chart"',
         'id="plane-summary"',
-        'id="plane-caption"',
+        'id="plane-build-title"',
+        'id="plane-agent-title"',
+        'id="plane-build-meta"',
+        'id="plane-agent-meta"',
+        'id="verdict-title"',
+        'id="verdict-intro"',
         'id="controls-panel"',
         'id="index-w-controls"',
         'id="lambda-readout"',
@@ -348,45 +399,63 @@ def test_required_space_texts_and_structure():
         'id="error-penalty-lambda"',
         'id="controls-scenario"',
         'id="controls-caption"',
+        'id="hero-badge"',
+        'id="hero-snapshot-line"',
+        'id="load-error"',
+        'id="field-outcomes-error"',
+        'id="cost-simulated-error"',
+        'id="theme-toggle"',
+        'id="theme-toggle-label"',
+        'id="colorbar"',
+        'id="footer-meta"',
+        'id="tooltip"',
+        'id="page-title"',
+        'id="top"',
     ]:
-        assert anchor in html, anchor
+        assert anchor in index_html, anchor
     for href in [
         'href="#memroi-index"',
         'href="#verdict"',
-        'href="#method"',
-        'href="#data"',
+        'href="details.html"',
+        'href="details.html#method"',
+        'href="details.html#data"',
+        'href="#top"',
     ]:
-        assert href in html, href
-    assert 'href="#why"' not in html and 'href="#robustness"' not in html
-    nav_match = re.search(r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', html, re.S)
-    assert nav_match, "masthead nav missing"
-    nav = nav_match.group(1)
-    nav_order = [
-        'href="#memroi-index"',
-        'href="#verdict"',
+        assert href in index_html, href
+    for absent in [
         'href="#method"',
         'href="#data"',
-    ]
+        'href="#why"',
+        'href="#robustness"',
+    ]:
+        assert absent not in index_html, absent
+    # Main navigation order and labels
+    nav_match = re.search(
+        r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', index_html, re.S
+    )
+    assert nav_match, "main masthead nav missing"
+    nav = nav_match.group(1)
+    nav_order = ['href="#memroi-index"', 'href="#verdict"', 'href="details.html"']
     positions = [nav.index(item) for item in nav_order]
-    assert positions == sorted(positions), "nav order"
-    for label in [">Index<", ">Planes<", ">Method<", ">Data<"]:
+    assert positions == sorted(positions), "main nav order"
+    for label in [">Index<", ">Planes<", ">Method &amp; data<"]:
         assert label in nav, label
     assert ">Why<" not in nav and ">Robustness<" not in nav
     assert ">Verdict<" not in nav
     # Plane chart containers declare independent descending sort
     assert (
         'id="plane-build-chart" class="plane-chart" role="list" data-sort-key="S_build" data-sort-dir="desc"'
-        in html
+        in index_html
     )
     assert (
         'id="plane-agent-chart" class="plane-chart" role="list" data-sort-key="S_agent" data-sort-dir="desc"'
-        in html
+        in index_html
     )
-    assert "sorted by S_build descending (best left)" in html
-    assert "sorted by S_agent descending (best left)" in html
+    assert "sorted by S_build descending (best left)" in index_html
+    assert "sorted by S_agent descending (best left)" in index_html
     # Main table columns in exact order
-    table_start = html.index('<table id="index-table"')
-    table_head = html[table_start : html.index("</thead>", table_start)]
+    table_start = index_html.index('<table id="index-table"')
+    table_head = index_html[table_start : index_html.index("</thead>", table_start)]
     columns = [
         "Rank",
         "Arm",
@@ -406,20 +475,20 @@ def test_required_space_texts_and_structure():
     assert table_head.count("data-index-sortbtn=") == 12
     # Controls: λ presets 2/5/10/20 (no preset 1), custom input min=1, w presets, t readout
     for lam in ("2", "5", "10", "20"):
-        assert f'data-lambda-preset="{lam}"' in html, lam
-    assert 'data-lambda-preset="1"' not in html
-    lambda_input = html[
-        html.index('id="error-penalty-lambda"') : html.index(
-            ">", html.index('id="error-penalty-lambda"')
+        assert f'data-lambda-preset="{lam}"' in index_html, lam
+    assert 'data-lambda-preset="1"' not in index_html
+    lambda_input = index_html[
+        index_html.index('id="error-penalty-lambda"') : index_html.index(
+            ">", index_html.index('id="error-penalty-lambda"')
         )
     ]
     assert 'min="1"' in lambda_input
     for w in ("0.5", "0.75", "0.25"):
-        assert f'data-w-preset="{w}"' in html, w
+        assert f'data-w-preset="{w}"' in index_html, w
     for label in ("Balanced 50/50", "Expensive agent 25/75", "Build-heavy 75/25"):
-        assert label in html, label
-    assert "t = 1 − 1/λ" in html and "90%" in html
-    assert "w = 0.50" in html
+        assert label in index_html, label
+    assert "t = 1 − 1/λ" in index_html and "90%" in index_html
+    assert "w = 0.50" in index_html
     # Controls state and localStorage migration contract
     assert 'LAMBDA_STORAGE_KEY = "memroi-index-lambda"' in app
     assert 'LEGACY_LAMBDA_STORAGE_KEY = "memroi-roi-lambda"' in app
@@ -471,7 +540,7 @@ def test_required_space_texts_and_structure():
         "csvView",
     ]:
         assert old not in model, old
-    # §01/§02 rendering, tip/aria, raw details, cap, ref lines
+    # §01/§02 rendering, tip/aria, cap, ref lines (main JS only; raw moved to details.js)
     for fn in [
         "function indexColHtml(r, scale)",
         "function indexRowHtml(r)",
@@ -479,7 +548,6 @@ def test_required_space_texts_and_structure():
         "function renderIndex()",
         "function renderIndexTable()",
         "function renderIndexReferences()",
-        "function renderIndexRaw()",
         "function renderPlanes()",
         "function planeColHtml(r, plane, scale)",
         "function indexTip(r, reference, mode)",
@@ -488,6 +556,19 @@ def test_required_space_texts_and_structure():
         "function updateIndexSortHeaders()",
     ]:
         assert fn in app, fn
+    assert "function renderIndexRaw" not in app
+    # Saved λ/w are reflected in .js-index-* spans on init even if data fails to load
+    assert "function syncIndexSpans(lam, w)" in app
+    for token in [".js-index-lambda", ".js-index-w", ".js-index-t"]:
+        assert token in app, token
+    sync_init_pos = app.index("syncIndexSpans(state.lambdaErr, state.w);")
+    assert sync_init_pos < app.index("Promise.allSettled([")
+    refresh_seg = app[
+        app.index("function refreshDerived()") : app.index(
+            "function updateStickyMetrics()"
+        )
+    ]
+    assert "syncIndexSpans(state.lambdaErr, state.w);" in refresh_seg
     assert "index-cap-break" in app and "index-cap-break" in style
     assert "is-capped" in app and "is-capped" in style
     assert "index-zero-line" in app and "index-zero-line" in style
@@ -496,8 +577,9 @@ def test_required_space_texts_and_structure():
     assert "plane-bar" in app and "plane-bar" in style
     assert "plane-whisker" in app and "plane-whisker" in style
     assert "index-whisker-inner" not in app
-    assert "index-raw-body" in app
-    # Visible §01 template functions do not emit raw dollar amounts (tips/aria/details only)
+    assert "index-raw-body" in details_js
+    assert "index-raw-body" not in app
+    # Visible §01 template functions do not emit raw dollar amounts (tips/aria only)
     col_seg = app[
         app.index("function indexColHtml(r, scale)") : app.index(
             "function indexChartHtml(idx)"
@@ -514,10 +596,15 @@ def test_required_space_texts_and_structure():
         )
     ]
     assert "fmtMoney" not in ref_seg
-    raw_seg = app[
-        app.index("function renderIndexRaw()") : app.index("function renderIndex()")
+    # Raw table lives on details.html / details.js and renders dollars there
+    raw_seg = details_js[
+        details_js.index("function renderIndexRaw(idx)") : details_js.index(
+            "function ensureRawHiddenOnError()"
+        )
     ]
-    assert "fmtMoney" in raw_seg and "Raw data (simulated costs, 5 repeats)" in html
+    assert "fmtMoney" in raw_seg
+    assert "Raw data (simulated costs, 5 repeats)" in details_html
+    assert "Raw data (simulated costs, 5 repeats)" not in index_html
     # Tooltip/aria include raw dollars, formulas, repeats, λ/w/t, cold-start, judge excluded, local build
     tip_seg = app[
         app.index("function indexTip(r, reference, mode)") : app.index(
@@ -580,9 +667,9 @@ def test_required_space_texts_and_structure():
     assert re.search(
         r"\.index-controls\s*>\s*#index-w-readout[^{]*\{[^}]*display:\s*inline", style
     ), "index-w-readout must be visible"
-    assert 'class="index-controls"' in html
-    assert 'class="index-input"' in html
-    assert 'class="index-label"' in html
+    assert 'class="index-controls"' in index_html
+    assert 'class="index-input"' in index_html
+    assert 'class="index-label"' in index_html
     for old_cls in (
         ".horizon-controls",
         ".horizon-input",
@@ -591,7 +678,8 @@ def test_required_space_texts_and_structure():
         "horizon-input",
         "horizon-label",
     ):
-        assert old_cls not in html, old_cls
+        assert old_cls not in index_html, old_cls
+        assert old_cls not in details_html, old_cls
         assert old_cls not in style, old_cls
         assert old_cls not in app, old_cls
     assert ".panels" not in style
@@ -663,11 +751,13 @@ def test_required_space_texts_and_structure():
     assert 'setAttribute("data-sort-key", "S_build")' in app
     assert 'setAttribute("data-sort-key", "S_agent")' in app
     assert 'setAttribute("data-sort-dir", "desc")' in app
-    # Controls moved after Hero and before §01
-    hero_end = html.index("</section>", html.index('<section class="hero"'))
-    controls_pos = html.index('id="controls-panel"')
-    index_pos = html.index('id="memroi-index"')
-    assert hero_end < controls_pos < index_pos, (
+    # Controls moved after Hero and before §01; §01 before §02 before footer
+    hero_end = index_html.index("</section>", index_html.index('<section class="hero"'))
+    controls_pos = index_html.index('id="controls-panel"')
+    index_pos = index_html.index('id="memroi-index"')
+    verdict_pos = index_html.index('id="verdict"')
+    footer_pos = index_html.index("<footer")
+    assert hero_end < controls_pos < index_pos < verdict_pos < footer_pos, (
         "controls panel position after Hero before §01"
     )
     # §01 rows inherit per-arm colours from ARM_META
@@ -675,7 +765,7 @@ def test_required_space_texts_and_structure():
         'if (x.hue == null && x.lightL == null && typeof x.arm === "string") return meta(x.arm);'
         in app
     )
-    # Error cleanup clears only new §01/§02 containers
+    # Error cleanup clears only the seven main §01/§02 containers
     empty_error = app[
         app.index("function ensureDynamicEmptyOnError()") : app.index(
             "Promise.allSettled(["
@@ -686,13 +776,13 @@ def test_required_space_texts_and_structure():
         "index-references",
         "index-ranges",
         "index-table-body",
-        "index-caption",
-        "index-raw-body",
         "plane-build-chart",
         "plane-agent-chart",
         "plane-summary",
     ]:
         assert f'"{ident}"' in empty_error, ident
+    for gone in ["index-raw-body", "index-caption", "index-raw", "index-assumptions"]:
+        assert f'"{gone}"' not in empty_error, gone
     for old_ident in [
         "triangle-body",
         "perf-body",
@@ -714,7 +804,13 @@ def test_required_space_texts_and_structure():
         'id="field-outcomes-error"',
         'id="cost-simulated-error"',
     ]:
-        assert notice in html, notice
+        assert notice in index_html, notice
+    for notice in [
+        'id="details-load-error"',
+        'id="details-outcomes-error"',
+        'id="details-cost-simulated-error"',
+    ]:
+        assert notice in details_html, notice
     assert "state.fieldOutcomes" not in app and "state.rows" not in app
     assert "baselineCheck" in app and "function baselineCheck(lb, outcomes, sim)" in app
     # CSS required classes and responsive layout
@@ -777,14 +873,23 @@ def test_required_space_texts_and_structure():
     ]:
         assert old_sel not in style, old_sel
     assert ".verdict-table" not in style and ".defs" not in style
-    # Script order and required source/provenance text
-    assert html.index('src="assets/model.js"') < html.index('src="assets/app.js"')
+    # Script order on both pages and required source/provenance text
+    assert index_html.index('src="assets/model.js"') < index_html.index(
+        'src="assets/app.js"'
+    )
+    assert "assets/details.js" not in index_html
+    assert details_html.index('src="assets/model.js"') < details_html.index(
+        'src="assets/details.js"'
+    )
+    assert "assets/app.js" not in details_html
+    assert 'href="assets/style.css"' in index_html
+    assert 'href="assets/style.css"' in details_html
     assert "source_runs" in combined and "repeat_ids" in combined
-    assert "cold-start prefix-cache simulation" in html
-    assert "λ = 1/(1−t)" in html
-    assert "median normalisation" in html.lower()
-    assert "editorial" in html.lower()
-    assert "visual" in html.lower() and "cap" in html.lower()
+    assert "cold-start prefix-cache simulation" in index_html
+    assert "λ = 1/(1−t)" in details_html
+    assert "median normalisation" in details_html.lower()
+    assert "editorial" in details_html.lower()
+    assert "visual" in details_html.lower() and "cap" in details_html.lower()
     # Method/README: links kept, old economic sources removed
     for link in [
         "docs/EVALUATION_INTEGRITY.md",
@@ -793,7 +898,7 @@ def test_required_space_texts_and_structure():
         "https://github.com/sl4m3/memroi",
         "memroi-benchmark",
     ]:
-        assert link in html, link
+        assert link in details_html, link
     for gone in [
         "Zellinger",
         "DolphinBench",
@@ -803,14 +908,17 @@ def test_required_space_texts_and_structure():
         "Cost-effectiveness_analysis",
         "Economic model sources",
     ]:
-        assert gone not in html, gone
+        assert gone not in index_html, gone
+        assert gone not in details_html, gone
         assert gone not in readme, gone
-    # README structure: exactly four sections, controls λ/w, no old ROI formulas
+    # README structure: headings for two pages, controls λ/w, no old ROI formulas
     for heading in [
         "01 Main ranking — MemROI Index",
         "02 Two independent planes — Build and Agent efficiency",
         "03 Method",
         "04 Data & links",
+        "Page structure",
+        "Local preview and checks",
     ]:
         assert heading in readme, heading
     readme_flat = re.sub(r"\s+", " ", readme)
@@ -829,6 +937,9 @@ def test_required_space_texts_and_structure():
         "memroi/memroi-benchmark",
         "Apache-2.0",
         "CC BY 4.0",
+        "Method & calculations",
+        "details.html",
+        "index.html",
     ]:
         assert token in readme_flat, token
     assert "03 Why" not in readme and "04 Robustness" not in readme
@@ -844,6 +955,547 @@ def test_required_space_texts_and_structure():
         "schema_version",
     ):
         assert key in snapshot_text, key
+
+
+def test_details_page_content_and_spec():
+    details_html = (SPACE / "details.html").read_text(encoding="utf-8")
+    index_html = (SPACE / "index.html").read_text(encoding="utf-8")
+    for anchor in [
+        'id="method"',
+        'id="data"',
+        'id="method-title"',
+        'id="data-title"',
+        'id="limitations-title"',
+        'id="index-assumptions"',
+        'id="verdict-assumptions"',
+        'id="index-caption"',
+        'id="plane-caption"',
+        'id="controls-caption-details"',
+        'id="index-raw"',
+        'id="index-raw-body"',
+        'id="sp-arms"',
+        'id="sp-repeats"',
+        'id="sp-fields"',
+        'id="sp-protocol"',
+        'id="sp-rubric"',
+        'id="sp-corpus"',
+        'id="sp-benchmark"',
+        'id="sp-generated"',
+        'id="sp-revision"',
+        'id="sp-dataset"',
+        'id="sp-price-source"',
+        'id="details-load-error"',
+        'id="details-outcomes-error"',
+        'id="details-cost-simulated-error"',
+        'id="details-snapshot-line"',
+        'id="theme-toggle"',
+        'id="theme-toggle-label"',
+        'id="masthead-meta"',
+    ]:
+        assert anchor in details_html, anchor
+    for forbidden in [
+        'id="index-chart"',
+        'id="plane-build-chart"',
+        'id="plane-agent-chart"',
+        'id="error-penalty-lambda"',
+        "data-lambda-preset",
+        "data-w-preset",
+        'id="controls-panel"',
+        'id="index-table-body"',
+        'id="tooltip"',
+        'id="colorbar"',
+    ]:
+        assert forbidden not in details_html, forbidden
+    for token in [
+        "Raw data (simulated costs, 5 repeats)",
+        "Summary v4",
+        "658 judged field rows",
+        "451 judge upgrades",
+        "207 judge refusals",
+        "opencode/deepseek-v4.1-flash",
+        "2026-12-15",
+        "not a human judge audit",
+        "memroi/memroi-benchmark",
+        "memroi/memroi-runs",
+        "sqlite_fts5",
+        "local build (no API charge)",
+        "$0",
+        "docs/EVALUATION_INTEGRITY.md",
+        "GOVERNANCE.md",
+        "tools/cost_snapshot.py",
+        "https://github.com/sl4m3/memroi",
+        "Q = (F − U − λ·W)/F",
+        "D_build = 1 + C_build/M_build",
+        "S_build = Q ≥ 0",
+        "I_final = Q = 0 ? 0",
+        "t = 1 − 1/λ",
+        "Limitations",
+        "cold-start prefix-cache simulation",
+        "simulated empty-cache prices",
+        "judge excluded",
+        "5 repeats",
+        "not a confidence interval",
+    ]:
+        if token == "Summary v4":
+            assert "Summary v4" in details_html or "summary v4" in details_html, token
+        else:
+            assert token in details_html, token
+    # Raw block is a closed <details> with the summary and body placeholder
+    raw_start = details_html.index('<details id="index-raw"')
+    raw_tag = details_html[raw_start : details_html.index(">", raw_start) + 1]
+    assert raw_tag.startswith("<details")
+    assert " open" not in raw_tag
+    assert " hidden" in raw_tag, "raw block must be hidden until JS succeeds"
+    assert "<summary>Raw data (simulated costs, 5 repeats)</summary>" in details_html
+    assert '<div id="index-raw-body" class="index-raw-body"></div>' in details_html
+    # Specification sheet is a static fallback with all sp-* fields
+    assert '<aside class="spec" aria-label="Snapshot specification">' in details_html
+    assert '<span id="sp-price-source">' not in details_html, (
+        "sp-price-source must stay static dd"
+    )
+    assert 'id="sp-price-source"' in details_html
+    # Data grid has exactly 14 cards and all previous targets
+    data_start = details_html.index('<div class="data-grid">')
+    data_grid = details_html[data_start : details_html.index("</div>", data_start)]
+    assert data_grid.count('class="data-card"') == 14
+    for href in [
+        "https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1",
+        "https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/runs",
+        "https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/traces",
+        "https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1/analysis",
+        "https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.json",
+        "https://huggingface.co/datasets/memroi/memroi-benchmark/blob/v9-season1/leaderboard/leaderboard.csv",
+        'href="data/leaderboard.json"',
+        'href="data/leaderboard.csv"',
+        'href="data/field-outcomes.json"',
+        'href="data/cost-simulated.json"',
+        "https://github.com/sl4m3/memroi/blob/main/tools/cost_snapshot.py",
+        "https://github.com/sl4m3/memroi",
+        "https://github.com/sl4m3/memroi/blob/main/docs/README.md",
+        "https://github.com/sl4m3/memroi/blob/main/CITATION.cff",
+    ]:
+        assert href in data_grid, href
+    # Details navigation order/labels and cross-page links
+    nav_match = re.search(
+        r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', details_html, re.S
+    )
+    assert nav_match, "details masthead nav missing"
+    nav = nav_match.group(1)
+    nav_order = [
+        'href="index.html"',
+        'href="index.html#memroi-index"',
+        'href="index.html#verdict"',
+        'href="#method"',
+        'href="#data"',
+    ]
+    positions = [nav.index(item) for item in nav_order]
+    assert positions == sorted(positions), "details nav order"
+    for label in [">Leaderboard<", ">Index<", ">Planes<", ">Method<", ">Data<"]:
+        assert label in nav, label
+    assert 'href="#memroi-index"' not in details_html
+    assert 'href="#verdict"' not in details_html
+    assert 'href="index.html#top"' in details_html
+    assert 'href="index.html"' in details_html
+    assert "Back to leaderboard" in details_html
+    assert "MemROI Leaderboard · Details" in details_html
+    # Main page has no details-only ids or links
+    assert 'id="index-raw"' not in index_html
+    assert 'id="index-raw-body"' not in index_html
+
+
+def test_inline_theme_scripts_identical():
+    index_html = (SPACE / "index.html").read_text(encoding="utf-8")
+    details_html = (SPACE / "details.html").read_text(encoding="utf-8")
+
+    def extract(html):
+        match = re.search(
+            r"<script>\s*(\(function \(\) \{.*?memroi-theme.*?\}\)\(\);)\s*</script>",
+            html,
+            re.S,
+        )
+        assert match, "inline theme script missing"
+        return re.sub(r"\s+", " ", match.group(1)).strip()
+
+    a = extract(index_html)
+    b = extract(details_html)
+    assert a == b, "inline theme scripts must be identical"
+    for token in [
+        'localStorage.getItem("memroi-theme")',
+        '"data-theme"',
+        "prefers-color-scheme",
+        "document.documentElement.setAttribute",
+    ]:
+        assert token in a, token
+
+
+def test_app_js_contracts_and_legacy_redirect():
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    # Early legacy redirect for the moved #method/#data anchors
+    legacy_at = app.index('location.hash === "#method" || location.hash === "#data"')
+    assert legacy_at < app.index("const state = {")
+    assert 'location.replace("details.html" + location.hash)' in app
+    assert '"use strict"' in app
+    rest = app[app.index("/* MemROI Leaderboard") :]
+    assert "#method" not in rest and "#data" not in rest
+    for token in [
+        "sp-",
+        "index-raw",
+        "index-caption",
+        "plane-caption",
+        "index-assumptions",
+        "verdict-assumptions",
+        "renderIndexRaw",
+    ]:
+        assert token not in app, token
+    # realignHashTarget whitelist is main-only
+    realign = app[
+        app.index("function realignHashTarget()") : app.index(
+            "function clampLambda(raw)"
+        )
+    ]
+    assert '["memroi-index", "verdict"]' in realign
+    assert "method" not in realign and "data" not in realign
+    # ensureDynamicEmptyOnError list is the seven main containers
+    empty_error = app[
+        app.index("function ensureDynamicEmptyOnError()") : app.index(
+            "Promise.allSettled(["
+        )
+    ]
+    for ident in [
+        "index-chart",
+        "index-references",
+        "index-ranges",
+        "index-table-body",
+        "plane-build-chart",
+        "plane-agent-chart",
+        "plane-summary",
+    ]:
+        assert f'"{ident}"' in empty_error, ident
+    for gone in ["index-raw-body", "index-caption", "index-raw"]:
+        assert f'"{gone}"' not in empty_error, gone
+    # renderHero uses guards and short snapshot text (no spec sheet fields)
+    hero = app[
+        app.index("function renderHero(d)") : app.index(
+            "/* ---------- §01 MemROI Index"
+        )
+    ]
+    assert "sp-" not in hero
+    assert 'getElementById("hero-badge")' in hero and "if (badge)" in hero
+    assert 'getElementById("masthead-meta")' in hero and "if (mast)" in hero
+    assert 'getElementById("hero-snapshot-line")' in hero and "if (snap)" in hero
+    assert 'getElementById("footer-meta")' in hero and "if (footer)" in hero
+    assert "historical JSON field" not in app
+    assert "$" not in hero
+    # renderIndex is compact: no raw/caption, no dollar amounts
+    render_index = app[
+        app.index("function renderIndex()") : app.index("function planeTip(r, plane)")
+    ]
+    assert "index-raw" not in render_index and "index-caption" not in render_index
+    assert "fmtMoney" not in render_index and "$" not in render_index
+    assert (
+        "simulated empty-cache prices" in render_index
+        and "judge excluded" in render_index
+    )
+    # renderPlanes summary is compact and has no dollar amounts
+    render_planes_seg = app[
+        app.index("function renderPlanes()") : app.index(
+            "/* ---------- synchronous hover/focus highlight"
+        )
+    ]
+    assert "fmtMoney" not in render_planes_seg and "$" not in render_planes_seg
+    assert "simulated empty-cache prices" in render_planes_seg
+    # Theme button guarded
+    sync_theme = app[
+        app.index("function syncThemeBtn()") : app.index("function initControls()")
+    ]
+    assert 'getElementById("theme-toggle")' in sync_theme
+    assert 'getElementById("theme-toggle-label")' in sync_theme
+    assert "if (label)" in sync_theme and "if (btn)" in sync_theme
+    # Controls scenario text unchanged in meaning: prices/judge phrasing, no dollars
+    scenario_start = app.index(
+        'const scenario = document.getElementById("controls-scenario")'
+    )
+    scenario_end = app.index("updateStickyMetrics();", scenario_start)
+    scenario_seg = app[scenario_start:scenario_end]
+    assert "$" not in scenario_seg and "fmtMoney" not in scenario_seg
+    assert (
+        "simulated empty-cache prices" in scenario_seg
+        and "judge excluded" in scenario_seg
+    )
+
+
+def test_details_js_contracts():
+    details_js = (ASSETS / "details.js").read_text(encoding="utf-8")
+    assert '"use strict"' in details_js
+    assert 'LAMBDA_STORAGE_KEY = "memroi-index-lambda"' in details_js
+    assert 'LEGACY_LAMBDA_STORAGE_KEY = "memroi-roi-lambda"' in details_js
+    assert "memroi-index-w" in details_js
+    assert "memroi-theme" in details_js
+    assert "function clampLambda(raw)" in details_js
+    assert "function clampW(raw)" in details_js
+    stored_seg = details_js[
+        details_js.index("function storedLambda()") : details_js.index(
+            "function clampW(raw)"
+        )
+    ]
+    assert "const rawCurrent = localStorage.getItem(LAMBDA_STORAGE_KEY)" in stored_seg
+    assert stored_seg.index("const rawCurrent") < stored_seg.index(
+        "if (rawCurrent !== null)"
+    )
+    assert stored_seg.index("if (rawCurrent !== null)") < stored_seg.index(
+        "const rawLegacy"
+    )
+    assert 'localStorage.setItem(LAMBDA_STORAGE_KEY, "10")' in stored_seg
+    assert "localStorage.setItem(LAMBDA_STORAGE_KEY, String(legacy))" in stored_seg
+    assert "rawCurrent !== null" in stored_seg and "rawLegacy !== null" in stored_seg
+    for fn in [
+        "function syncThemeBtn()",
+        "function updateMastheadHeight()",
+        "function renderDetailsSpec(d)",
+        "function renderIndexRaw(idx)",
+        "function ensureRawHiddenOnError()",
+        "function realignHashTarget()",
+        "function fetchJson(url, source)",
+        "function baselineCheck(sim)",
+    ]:
+        assert fn in details_js, fn
+    # Theme contract
+    assert 'document.documentElement.setAttribute("data-theme"' in details_js
+    assert 'localStorage.setItem("memroi-theme"' in details_js
+    assert "theme-toggle" in details_js and "theme-toggle-label" in details_js
+    assert "aria-pressed" in details_js and "aria-label" in details_js
+    assert "--masthead-height" in details_js and "ResizeObserver" in details_js
+    # Storage/index span fill
+    for token in [".js-index-lambda", ".js-index-w", ".js-index-t"]:
+        assert token in details_js, token
+    assert "Number(w).toFixed(2)" in details_js
+    assert "fmtT(lam)" in details_js
+    # Spec filling with guards, static price source not overwritten
+    spec_seg = details_js[
+        details_js.index("function renderDetailsSpec(d)") : details_js.index(
+            "/* ---------- raw table"
+        )
+    ]
+    for ident in [
+        "sp-arms",
+        "sp-repeats",
+        "sp-fields",
+        "sp-protocol",
+        "sp-rubric",
+        "sp-corpus",
+        "sp-benchmark",
+        "sp-generated",
+        "sp-revision",
+        "sp-dataset",
+        "masthead-meta",
+        "details-snapshot-line",
+    ]:
+        assert f'"{ident}"' in spec_seg, ident
+    assert "sp-price-source" not in details_js
+    for token in [".js-protocol", ".js-rubric", ".js-corpus", "canonicalDataset"]:
+        assert token in spec_seg, token
+    # Fetch/validate/compute with saved λ/w and baseline check
+    for url in [
+        "data/leaderboard.json",
+        "data/field-outcomes.json",
+        "data/cost-simulated.json",
+    ]:
+        assert url in details_js, url
+    assert "Promise.allSettled([" in details_js
+    assert "MODEL.validateOutcomes(d, foRes.value)" in details_js
+    assert "MODEL.validateSimulated(d, simRes.value)" in details_js
+    assert (
+        "MODEL.memroiIndex(d, outcomes, simRes.value, { lambda: storedLambda(), w: storedW() })"
+        in details_js
+    )
+    assert "raw_history.agent_usd_mean" in details_js
+    assert "Number(raw.agent_usd_mean) > 0" in details_js
+    assert "if (!MODEL)" in details_js
+    # Raw table: formatting, 16 columns, local build note, footer formulas
+    raw_seg = details_js[
+        details_js.index("function renderIndexRaw(idx)") : details_js.index(
+            "function ensureRawHiddenOnError()"
+        )
+    ]
+    assert "fmtMoney" in raw_seg
+    assert '"$" + Number(v).toFixed(4)' in details_js
+    for col in [
+        "Arm",
+        "Role / Rank",
+        "P",
+        "W",
+        "U",
+        "Q",
+        "C_build",
+        "C_agent",
+        "buildMult",
+        "agentMult",
+        "S_build",
+        "S_agent",
+        "I_final",
+        "C_build per repeat (5)",
+        "C_agent per repeat (5)",
+        "I_final_r (5)",
+    ]:
+        assert col in raw_seg, col
+    assert 'id="index-raw-body"' not in raw_seg
+    assert "index-raw-body" in details_js
+    assert "local build, no API charge" in raw_seg
+    for token in [
+        "M_build",
+        "M_agent",
+        "λ",
+        "t = 1 − 1/λ",
+        "F = ",
+        "5 repeats",
+        "cold-start prefix-cache simulation",
+        "simulated empty-cache prices",
+        "judge excluded",
+        "S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build",
+        "I_final = Q = 0 ? 0 : sign(Q)",
+    ]:
+        assert token in raw_seg, token
+    # ensureRawHiddenOnError clears and hides raw, resets open
+    hide_seg = details_js[
+        details_js.index("function ensureRawHiddenOnError()") : details_js.index(
+            "/* ---------- notices / hash"
+        )
+    ]
+    assert 'getElementById("index-raw-body")' in hide_seg
+    assert 'innerHTML = ""' in hide_seg
+    assert 'getElementById("index-raw")' in hide_seg
+    assert "raw.open = false" in hide_seg
+    assert "raw.hidden = true" in hide_seg
+    assert "raw.hidden = false" in details_js
+    # Missing model.js hides raw and shows the load error instead of leaving an empty block
+    nomodel_seg = details_js[
+        details_js.index("if (!MODEL)") : details_js.index("Promise.allSettled([")
+    ]
+    assert "ensureRawHiddenOnError();" in nomodel_seg
+    assert "showLoadError();" in nomodel_seg
+    # realignHashTarget whitelist is details-only
+    realign = details_js[
+        details_js.index("function realignHashTarget()") : details_js.index(
+            "/* ---------- fetch / validation / calculation"
+        )
+    ]
+    assert '["method", "data"]' in realign
+    assert "memroi-index" not in realign and "verdict" not in realign
+    # Error notice ids
+    for ident in [
+        "details-load-error",
+        "details-outcomes-error",
+        "details-cost-simulated-error",
+    ]:
+        assert ident in details_js, ident
+    # No main-only controls/charts/listeners in details.js
+    for token in [
+        "error-penalty-lambda",
+        "data-lambda-preset",
+        "data-w-preset",
+        "controls-panel",
+        "index-chart",
+        "plane-build-chart",
+        "plane-agent-chart",
+        "renderPlanes",
+        "wireSyncHighlight",
+        "tooltip",
+        "colorbar",
+    ]:
+        assert token not in details_js, token
+
+
+def test_css_page_scoping_and_details_styles():
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    # Base section offset uses masthead height only
+    base_section = re.search(r"(?m)^\s*section\s*\{[^}]*\}", style)
+    assert base_section, "base section rule missing"
+    base_rule = base_section.group(0)
+    assert "scroll-margin-top: calc(var(--masthead-height, 58px) + 26px)" in base_rule
+    assert "--controls-sticky-height" not in base_rule
+    # Sticky controls and sticky scroll offset are scoped to index.html
+    assert 'body[data-page="index"] .controls-wrap' in style
+    assert re.search(
+        r'body\[data-page="index"\]\s+section\s*\{[^}]*--controls-sticky-height',
+        style,
+    ), "controls sticky scroll-margin must be scoped to index"
+    assert style.count("--controls-sticky-height") == 1
+    for match in re.finditer(r"([^{}]*?)\.controls-wrap\s*\{([^}]*)\}", style):
+        if "position: sticky" in match.group(2):
+            assert 'body[data-page="index"]' in match.group(1), (
+                "sticky controls must be scoped to index"
+            )
+    # Single-column hero on the main page and details hero styles
+    assert 'body[data-page="index"] .hero' in style
+    assert re.search(
+        r'body\[data-page="index"\]\s+\.hero\s*\{[^}]*grid-template-columns:\s*1fr',
+        style,
+    )
+    assert ".hero.hero-details" in style
+    assert ".details-caption" in style and ".details-prose" in style
+    assert ".index-raw-hint" in style
+    # Existing selectors preserved
+    for token in [
+        ".index-col",
+        ".index-bar",
+        ".index-whisker",
+        ".index-table",
+        ".index-chart-wrap",
+        ".index-cap-break",
+        ".index-ref-line",
+        ".index-zero-line",
+        ".index-raw-details",
+        ".plane-grid",
+        ".plane-panel",
+        ".plane-col",
+        ".plane-bar",
+        ".plane-whisker",
+        ".is-hot",
+        ".controls-wrap",
+        ".segmented",
+        ".shape-legend",
+        ".table-scroll",
+        ".sort-arrow",
+        ".arm-id",
+        ".arm-badge",
+        ".tooltip",
+        ".method-list",
+        ".limitations",
+        ".data-grid",
+        ".site-footer",
+    ]:
+        assert token in style, token
+
+
+def test_page_ids_anchors_and_local_assets_resolve():
+    index_html = (SPACE / "index.html").read_text(encoding="utf-8")
+    details_html = (SPACE / "details.html").read_text(encoding="utf-8")
+    for name, html in (("index.html", index_html), ("details.html", details_html)):
+        ids = re.findall(r'id="([^"]+)"', html)
+        assert len(ids) == len(set(ids)), f"{name}: duplicate id"
+        for frag in re.findall(r'href="#([^"]+)"', html):
+            assert frag in ids, f"{name}: unresolved #{frag}"
+        for ref in re.findall(r'(?:href|src)="([^"]+)"', html):
+            if ref.startswith(("http://", "https://", "data:", "#")):
+                continue
+            assert not ref.startswith("/"), f"{name}: absolute local path {ref}"
+            path = ref.split("#")[0].split("?")[0]
+            assert path, f"{name}: empty local path"
+            assert (SPACE / path).exists(), f"{name}: missing local target {ref}"
+    index_ids = set(re.findall(r'id="([^"]+)"', index_html))
+    details_ids = set(re.findall(r'id="([^"]+)"', details_html))
+    for frag in re.findall(r'href="details\.html#([^"]+)"', index_html):
+        assert frag in details_ids, f"index -> details.html#{frag}"
+    for frag in re.findall(r'href="index\.html#([^"]+)"', details_html):
+        assert frag in index_ids, f"details -> index.html#{frag}"
+    assert "details.html#method" in index_html and "details.html#data" in index_html
+    assert 'href="#method"' not in index_html and 'href="#data"' not in index_html
+    assert 'href="#memroi-index"' not in details_html
+    assert 'href="#verdict"' not in details_html
+    assert 'id="index-raw"' in details_html
+    assert 'id="index-raw-body"' in details_html
+    assert 'id="index-raw"' not in index_html
+    assert 'id="index-raw-body"' not in index_html
 
 
 def test_snapshot_dataset_canonical_and_source_paths_relative():

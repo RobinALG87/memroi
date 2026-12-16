@@ -1,5 +1,10 @@
 (function () {
 "use strict";
+/* Legacy section anchors: #method and #data moved to details.html. */
+if (location.hash === "#method" || location.hash === "#data") {
+  location.replace("details.html" + location.hash);
+  return;
+}
 /* MemROI Leaderboard: renders data/leaderboard.json (snapshot metadata and arm
    list; byte-identical snapshot of revision v9-season1 of dataset
    memroi/memroi-benchmark), data/field-outcomes.json (three field outcomes
@@ -151,12 +156,15 @@ document.addEventListener("focusout", (e) => {
 });
 
 /* ---------- derived index / controls ---------- */
+function syncIndexSpans(lam, w) {
+  document.querySelectorAll(".js-index-lambda").forEach((el) => { el.textContent = fmtLambda(lam); });
+  document.querySelectorAll(".js-index-w").forEach((el) => { el.textContent = Number(w).toFixed(2); });
+  document.querySelectorAll(".js-index-t").forEach((el) => { el.textContent = fmtT(lam); });
+}
 function refreshDerived() {
   if (!state.data || !state.outcomes || !state.simulated) { state.index = null; return; }
   state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated, { lambda: state.lambdaErr, w: state.w });
-  document.querySelectorAll(".js-index-lambda").forEach((el) => { el.textContent = fmtLambda(state.lambdaErr); });
-  document.querySelectorAll(".js-index-w").forEach((el) => { el.textContent = Number(state.w).toFixed(2); });
-  document.querySelectorAll(".js-index-t").forEach((el) => { el.textContent = fmtT(state.lambdaErr); });
+  syncIndexSpans(state.lambdaErr, state.w);
   updateLambdaReadout();
   updateWReadout();
   const scenario = document.getElementById("controls-scenario");
@@ -179,7 +187,7 @@ function updateStickyMetrics() {
 }
 function realignHashTarget() {
   const id = (location.hash || "").replace(/^#/, "");
-  if (["memroi-index", "verdict", "method", "data"].indexOf(id) === -1) return;
+  if (["memroi-index", "verdict"].indexOf(id) === -1) return;
   const target = document.getElementById(id);
   if (!target) return;
   requestAnimationFrame(() => {
@@ -237,24 +245,17 @@ function updateWReadout() {
 
 /* ---------- hero / footer ---------- */
 function renderHero(d) {
-  document.getElementById("hero-badge").textContent = "v" + d.benchmark_version + " · " + d.dataset_revision;
-  document.getElementById("masthead-meta").textContent =
+  const badge = document.getElementById("hero-badge");
+  if (badge) badge.textContent = "v" + d.benchmark_version + " · " + d.dataset_revision;
+  const mast = document.getElementById("masthead-meta");
+  if (mast) mast.textContent =
     "Benchmark " + d.benchmark_version + " · " + String(d.dataset_revision).toUpperCase();
-  document.getElementById("sp-arms").textContent = String(d.arms_total);
-  document.getElementById("sp-repeats").textContent = String(d.repeats_per_arm);
-  document.getElementById("sp-fields").textContent = String(d.fields_total);
-  document.getElementById("sp-protocol").textContent = "v" + d.protocol_version;
-  document.getElementById("sp-rubric").textContent = "v" + d.rubric_version;
-  document.getElementById("sp-corpus").textContent = corpusShort(d.corpus_version);
-  document.getElementById("sp-benchmark").textContent = String(d.benchmark_version);
-  document.getElementById("sp-generated").textContent = String(d.generated_at);
-  document.getElementById("sp-revision").textContent = String(d.dataset_revision);
-  document.getElementById("sp-dataset").textContent = canonicalDataset(d.dataset);
-  document.getElementById("hero-snapshot-line").textContent =
+  const snap = document.getElementById("hero-snapshot-line");
+  if (snap) snap.textContent =
     "Snapshot generated " + d.generated_at + " from " + CANONICAL_DATASET + " @ " + d.dataset_revision +
-    " (historical JSON field: " + (d.dataset === MODEL.HISTORICAL_DATASET ? MODEL.HISTORICAL_DATASET : canonicalDataset(d.dataset)) +
-    "; the canonical name is " + CANONICAL_DATASET + "). Simulated empty-cache prices; source of truth is the dataset, not this page.";
-  document.getElementById("footer-meta").innerHTML =
+    " · simulated empty-cache prices, judge excluded.";
+  const footer = document.getElementById("footer-meta");
+  if (footer) footer.innerHTML =
     "MemROI benchmark " + esc(d.benchmark_version) + " · dataset revision " + esc(d.dataset_revision) +
     " · snapshot " + esc(d.generated_at) +
     " · simulated empty-cache prices · Space code Apache-2.0 · data CC BY 4.0 · source: <code>spaces/leaderboard/</code> in the GitHub repo";
@@ -544,68 +545,30 @@ function renderIndexReferences() {
     '<div class="index-ref-list" role="list" aria-label="Reference anchors, not ranked">' +
     idx.anchors.map(indexRefRowHtml).join("") + "</div>";
 }
-function renderIndexRaw() {
-  const rawBody = document.getElementById("index-raw-body");
-  if (!rawBody) return;
-  const idx = state.index;
-  if (!idx) { rawBody.innerHTML = ""; return; }
-  const allRows = idx.ranked.concat(idx.anchors);
-  const head = ["Arm", "Role / Rank", "P", "W", "U", "Q", "C_build", "C_agent", "buildMult", "agentMult",
-    "S_build", "S_agent", "I_final", "C_build per repeat (5)", "C_agent per repeat (5)", "I_final_r (5)"];
-  const body = allRows.map((r) => {
-    const rankLabel = r.rank == null ? r.role : r.rank;
-    return "<tr><td>" + esc(r.arm) + "</td><td>" + esc(String(rankLabel)) + "</td>" +
-      "<td>" + esc(fmt1(r.P)) + "</td><td>" + esc(fmt1(r.W)) + "</td><td>" + esc(fmt1(r.U)) + "</td>" +
-      "<td>" + esc(fmtIdx3(r.Q)) + "</td>" +
-      "<td>" + esc(fmtMoney(r.C_build)) + (r.localBuild ? " (local build, no API charge)" : "") + "</td>" +
-      "<td>" + esc(fmtMoney(r.C_agent)) + "</td>" +
-      "<td>" + esc(Number(r.buildMult).toFixed(3)) + "</td><td>" + esc(Number(r.agentMult).toFixed(3)) + "</td>" +
-      "<td>" + esc(fmtIdx3(r.S_build)) + "</td><td>" + esc(fmtIdx3(r.S_agent)) + "</td>" +
-      "<td>" + esc(fmtIdx3(r.I_final)) + "</td>" +
-      "<td>" + esc((r.C_build_r || []).map((v) => fmtMoney(v)).join(", ")) + "</td>" +
-      "<td>" + esc((r.C_agent_r || []).map((v) => fmtMoney(v)).join(", ")) + "</td>" +
-      "<td>" + esc(r.I_final_r.map((v) => fmtIdx3(v)).join(", ")) + "</td></tr>";
-  }).join("");
-  const med = idx.medians;
-  rawBody.innerHTML = '<table class="index-raw-table"><thead><tr>' +
-    head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" + body + "</tbody></table>" +
-    '<p class="index-raw-note">M_build = median(C_build over 13 memory arms, mean fields) = ' + esc(fmtMoney(med.build)) +
-    " · M_agent = median(C_agent over 13 memory arms, mean fields) = " + esc(fmtMoney(med.agent)) +
-    " · λ = " + esc(fmtLambda(idx.lambda)) + ", w = " + esc(Number(idx.w).toFixed(2)) +
-    ", t = 1 − 1/λ = " + esc(fmtT(idx.lambda)) + " · F = " + esc(String(idx.fieldsTotal)) +
-    " fields · 5 repeats · cold-start prefix-cache simulation, simulated empty-cache prices, deterministic, judge excluded." +
-    " S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build; S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent; I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w." +
-    " Headline values use mean fields; per-repeat values use fixed medians from mean fields. Raw data (simulated costs, 5 repeats).</p>";
-}
 function renderIndex() {
   clearHotArm();
   const chart = document.getElementById("index-chart");
   const refs = document.getElementById("index-references");
   const rangesEl = document.getElementById("index-ranges");
   const tableBody = document.getElementById("index-table-body");
-  const rawBody = document.getElementById("index-raw-body");
-  const caption = document.getElementById("index-caption");
   const idx = state.index;
   if (!idx) {
     if (chart) chart.innerHTML = "";
     if (refs) refs.innerHTML = "";
     if (rangesEl) rangesEl.textContent = "";
     if (tableBody) tableBody.innerHTML = "";
-    if (rawBody) rawBody.innerHTML = "";
-    if (caption) caption.textContent = "";
     return;
   }
   if (chart) chart.innerHTML = indexChartHtml(idx);
   renderIndexTable();
   renderIndexReferences();
-  renderIndexRaw();
   if (rangesEl) {
     const raw = idx.rows.find((r) => r.arm === "raw_history");
     const noMem = idx.rows.find((r) => r.arm === "no_memory");
     rangesEl.textContent = "λ = " + fmtLambda(idx.lambda) + " · w = " + Number(idx.w).toFixed(2) +
       " · t = 1 − 1/λ = " + fmtT(idx.lambda) +
-      " · medians M_build and M_agent over the 13 memory arms only (anchors excluded) · F = " + idx.fieldsTotal +
-      " fields · 5 repeats · raw_history I_final = " + fmtIdx2(raw ? raw.I_final : null) +
+      " · F = " + idx.fieldsTotal + " fields · 5 repeats" +
+      " · raw_history I_final = " + fmtIdx2(raw ? raw.I_final : null) +
       " · no_memory = " + fmtIdx1(noMem ? noMem.I_final : 0) +
       " · simulated empty-cache prices, cold-start prefix-cache simulation, judge excluded" +
       " · sortable table: default I_final descending, best left first (tie-break I_final desc → S_build desc → S_agent desc → arm).";
@@ -703,11 +666,9 @@ function renderPlanes() {
     summary.textContent = "Two independent planes for the same 13 memory arms at λ = " +
       fmtLambda(idx.lambda) + ", w = " + Number(idx.w).toFixed(2) + ", t = 1 − 1/λ = " + fmtT(idx.lambda) +
       " · Build Efficiency is sorted by S_build descending (best left first) and Agent Efficiency by S_agent descending (best left first), independently of the §01 I_final order and of each other" +
-      " · S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build; S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent; D_build = 1 + C_build/M_build, D_agent = 1 + C_agent/M_agent (medians over the 13 memory arms)" +
-      " · I_final combines them geometrically with w (w = agent share); raw_history reference I_final = " +
-      fmtIdx2(raw ? raw.I_final : null) + " at the current w" +
+      " · raw_history reference I_final = " + fmtIdx2(raw ? raw.I_final : null) + " at the current w" +
       " · whiskers = 5-repeat min–max (descriptive, not a confidence interval); negative values below −10 are capped with a break marker and exact values in the tooltip/aria label" +
-      " · hover/focus highlights the same arm in both planes and in §01 · simulated empty-cache prices, cold-start prefix-cache simulation, judge excluded.";
+      " · hover/focus highlights the same arm in both planes and in §01 · simulated empty-cache prices, judge excluded.";
   }
 }
 /* ---------- synchronous hover/focus highlight ---------- */
@@ -811,9 +772,12 @@ function wireSegmented(attr, onChange) {
 function syncThemeBtn() {
   const isLight = document.documentElement.getAttribute("data-theme") === "light";
   const btn = document.getElementById("theme-toggle");
-  document.getElementById("theme-toggle-label").textContent = isLight ? "☾ Dark" : "☀ Light";
-  btn.setAttribute("aria-pressed", String(isLight));
-  btn.setAttribute("aria-label", isLight ? "Switch to dark theme" : "Switch to light theme");
+  const label = document.getElementById("theme-toggle-label");
+  if (label) label.textContent = isLight ? "☾ Dark" : "☀ Light";
+  if (btn) {
+    btn.setAttribute("aria-pressed", String(isLight));
+    btn.setAttribute("aria-label", isLight ? "Switch to dark theme" : "Switch to light theme");
+  }
 }
 function initControls() {
   wireSegmented("lambda-preset", (v) => {
@@ -880,12 +844,15 @@ function initControls() {
 
 /* ---------- colorbar ---------- */
 function renderColorbar() {
+  const el = document.getElementById("colorbar");
+  if (!el) return;
   const names = Object.keys(ARM_META);
-  document.getElementById("colorbar").innerHTML = names.map(
+  el.innerHTML = names.map(
     (arm) => '<span class="cb-seg" style="' + armStyle(arm) + '"></span>').join("");
 }
 renderColorbar();
 initControls();
+syncIndexSpans(state.lambdaErr, state.w);
 updateIndexSortHeaders();
 
 /* ---------- data load and error states ---------- */
@@ -907,15 +874,13 @@ function showSimulatedError() {
 }
 function ensureDynamicEmptyOnError() {
   const ids = [
-    "index-chart", "index-references", "index-ranges", "index-table-body", "index-caption",
-    "index-raw-body", "plane-build-chart", "plane-agent-chart", "plane-summary",
+    "index-chart", "index-references", "index-ranges", "index-table-body",
+    "plane-build-chart", "plane-agent-chart", "plane-summary",
   ];
   for (const id of ids) {
     const el = document.getElementById(id);
     if (el) el.innerHTML = "";
   }
-  const rawDetails = document.getElementById("index-raw");
-  if (rawDetails) rawDetails.open = false;
   state.index = null;
 }
 Promise.allSettled([
@@ -927,8 +892,6 @@ Promise.allSettled([
   if (lbRes.status !== "fulfilled") {
     ensureDynamicEmptyOnError();
     showLoadError();
-    const sp = document.getElementById("sp-generated");
-    if (sp) sp.textContent = "load failed — see dataset";
     updateStickyMetrics();
     return;
   }
