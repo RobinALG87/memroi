@@ -1,7 +1,8 @@
-/* Node tests for spaces/leaderboard/assets/model.js (pure ROI model).
+/* Node tests for spaces/leaderboard/assets/model.js (three MemROI indices and
+   the independent plane sort helper).
    Run with: node tests/test_leaderboard_model.js
    Loads the committed Space data files and cross-checks every formula,
-   rank, spread, booked comparison and CSV row independently. */
+   rank, per-repeat range, λ/w grid and validator independently. */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -40,299 +41,28 @@ function throws(fn, re, message) {
 const outcomes = M.validateOutcomes(lb, fo);
 M.validateSimulated(lb, sim);
 const simByArm = new Map(sim.arms.map((a) => [a.arm, a]));
-const outByArm = new Map(fo.arms.map((a) => [a.arm, a]));
-
-/* Independent reference implementation used by the test (does not call the model). */
-function independentDerive(N, lam, k) {
-  const F0 = F;
-  const rawSim = simByArm.get("raw_history");
-  const C_R0 = rawSim.agent_usd_mean;
-  const V = (k * C_R0) / F0;
-  const rows = lb.arms.map((a) => {
-    const o = outByArm.get(a.arm);
-    const s = simByArm.get(a.arm);
-    const P = o.correct_mean, W = o.incorrect_mean, U = o.unknown_mean;
-    const Q = F0 - U - lam * W;
-    const build = s.memory_usd_mean;
-    const agent0 = s.agent_usd_mean;
-    const agent = k * agent0;
-    const cAtN = build / N + agent;
-    const role = a.arm === "raw_history" ? "baseline" : a.arm === "no_memory" ? "calibration" : "memory";
-    const roi = role === "baseline" ? 0 : (Q * V) / cAtN - 1;
-    const D = Q * V - agent;
-    const delta = N * D - build;
-    const nstar = role === "baseline" ? null : (D > 0 ? (build === 0 ? 0 : build / D) : null);
-    const roiAt1 = role === "baseline" ? 0 : (Q * V) / (build + agent) - 1;
-    const roiInf = role === "baseline" ? 0 : (Q * V) / agent - 1;
-    const lambdaStar = W > 0 ? (F0 - U - cAtN / V) / W : null;
-    const cpcf = P > 0 ? cAtN / P : null;
-    return { arm: a.arm, role, P, W, U, Q, build, agent0, agent, total: build + agent, roi, delta, nstar, roiAt1, roiInf, lambdaStar, cpcf, D };
-  });
-  const mem = rows.filter((r) => r.role === "memory").slice().sort((a, b) =>
-    (b.roi - a.roi) || (b.P - a.P) || a.arm.localeCompare(b.arm));
-  mem.forEach((r, i) => { r.rank = i + 1; });
-  return rows;
-}
-function compareToIndependent(rows, N, lam, k, label) {
-  const ref = independentDerive(N, lam, k);
-  const refBy = new Map(ref.map((r) => [r.arm, r]));
-  ok(rows.length === ref.length, label + ": row count");
-  for (const r of rows) {
-    const e = refBy.get(r.arm);
-    if (e.rank == null) ok(r.rank == null, label + " " + r.arm + " rank null");
-    else approx(r.rank, e.rank, 1e-12, label + " " + r.arm + " rank");
-    approx(r.Q, e.Q, 1e-12, label + " " + r.arm + " Q");
-    approx(r.roi, e.roi, 1e-9, label + " " + r.arm + " roi");
-    approx(r.deltaAtN, e.delta, 1e-9, label + " " + r.arm + " delta");
-    approx(r.agent, e.agent, 1e-12, label + " " + r.arm + " agent");
-    approx(r.buildUsed, e.build, 1e-12, label + " " + r.arm + " build");
-    approx(r.total, e.total, 1e-12, label + " " + r.arm + " total");
-    approx(r.roiAt1, e.roiAt1, 1e-9, label + " " + r.arm + " roi1");
-    approx(r.roiInf, e.roiInf, 1e-9, label + " " + r.arm + " roiInf");
-    if (e.cpcf == null) ok(r.cpcfAtN == null, label + " " + r.arm + " cpcf null");
-    else approx(r.cpcfAtN, e.cpcf, 1e-12, label + " " + r.arm + " cpcf");
-    if (e.lambdaStar == null) ok(r.lambdaStar == null, label + " " + r.arm + " lambdaStar null");
-    else approx(r.lambdaStar, e.lambdaStar, 1e-9, label + " " + r.arm + " lambdaStar");
-    if (e.nstar == null) ok(r.nstarKind === "never" || r.nstarKind === "baseline", label + " " + r.arm + " nstar never");
-    else {
-      ok(r.nstarKind === "value" || r.nstarKind === "zero", label + " " + r.arm + " nstar kind");
-      approx(r.nstarValue, e.nstar, 1e-9, label + " " + r.arm + " nstar value");
-    }
-  }
-}
-
-/* Default control values at λ=10, N=10, k=1 (Layer 1) */
-const defaultRows = M.deriveArms(lb, outcomes, sim, 10, 10, 1);
-compareToIndependent(defaultRows, 10, 10, 1, "default");
-const byArm = new Map(defaultRows.map((r) => [r.arm, r]));
-const expectedOrder = ["ledgermind", "langmem", "hindsight", "claude_mem", "mem0_oss", "honcho", "reme", "graphiti", "letta", "memobase", "sqlite_fts5", "cognee", "supermemory"];
-const memoryByRank = defaultRows.filter((r) => r.role === "memory").slice().sort((a, b) => a.rank - b.rank);
-ok(JSON.stringify(memoryByRank.map((r) => r.arm)) === JSON.stringify(expectedOrder), "default rank order");
-const profitable = memoryByRank.filter((r) => r.roi > 0);
-const destructive = memoryByRank.filter((r) => r.destructive);
-const notYet = memoryByRank.filter((r) => !r.destructive && r.roi <= 0 && r.nstarKind === "value" && r.nstarValue > 10);
-ok(profitable.length === 7, "7 profitable at N=10");
-ok(notYet.length === 2 && notYet.map((r) => r.arm).join(",") === "graphiti,letta", "2 not yet: graphiti, letta");
-ok(destructive.length === 4 && destructive.map((r) => r.arm).join(",") === "memobase,sqlite_fts5,cognee,supermemory", "4 destructive");
-approx(byArm.get("ledgermind").roi, 3.4801, 0.01, "ledgermind ROI ~+348%");
-approx(byArm.get("ledgermind").deltaAtN, 1.4930, 0.01, "ledgermind delta");
-approx(byArm.get("ledgermind").nstarValue, 1.33, 0.01, "ledgermind N*");
-approx(byArm.get("ledgermind").lambdaStar, 40.6, 0.2, "ledgermind lambda*");
-approx(byArm.get("graphiti").nstarValue, 15.88, 0.05, "graphiti N*");
-approx(byArm.get("letta").nstarValue, 22.01, 0.05, "letta N*");
-ok(M.ceilNStar(byArm.get("graphiti").nstarValue) === 16, "graphiti ceil 16");
-ok(M.ceilNStar(byArm.get("letta").nstarValue) === 23, "letta ceil 23");
-ok(M.ceilNStar(byArm.get("ledgermind").nstarValue) === 2, "ledgermind ceil 2");
-ok(/Pays back from reuse 2/.test(M.verdictText(byArm.get("ledgermind"), 10, 10)), "ledgermind verdict");
-ok(/Not yet at N=10/.test(M.verdictText(byArm.get("graphiti"), 10, 10)), "graphiti verdict text");
-ok(/Destroys value at λ=10/.test(M.verdictText(byArm.get("sqlite_fts5"), 10, 10)), "sqlite destructive verdict");
-ok(byArm.get("sqlite_fts5").buildUsed === 0 && byArm.get("sqlite_fts5").localBuild === true, "sqlite build 0 + local build flag");
-ok(!("upperBound" in byArm.get("sqlite_fts5")) && !("buildNotMetered" in byArm.get("sqlite_fts5")), "no upper-bound flags on derived rows");
-ok(M.isUpperBoundArm === undefined, "isUpperBoundArm removed from model exports");
-for (const r of defaultRows) {
-  ok(r.localBuild === (r.arm === "sqlite_fts5"), "localBuild only for sqlite_fts5: " + r.arm);
-}
-ok(byArm.get("raw_history").roi === 0 && byArm.get("raw_history").nstarKind === "baseline", "raw_history baseline ROI 0");
-ok(byArm.get("no_memory").roi === -1 && byArm.get("no_memory").nstarKind === "never", "no_memory calibration -100%");
-approx(byArm.get("raw_history").baseK.V, simByArm.get("raw_history").agent_usd_mean / 110, 1e-12, "V from raw_history mean");
-approx(simByArm.get("raw_history").agent_usd_mean, 0.2441, 0.0001, "raw_history simulated mean vs reference");
-for (const arm of ["raw_history", "no_memory", "sqlite_fts5"]) {
-  ok(simByArm.get(arm).memory_usd_mean === 0, arm + " simulated build 0");
-}
-
-/* N* rules: zero build, ceil edges */
-ok(M.ceilNStar(0) === 0 && M.ceilNStar(0.17) === 1 && M.ceilNStar(1) === 1 && M.ceilNStar(1.83) === 2, "ceilNStar edges");
-ok(M.ceilNStar(15.88) === 16 && M.ceilNStar(22.01) === 23, "ceilNStar large");
-ok(M.verdictKind(byArm.get("sqlite_fts5"), 10) === "destructive", "verdict kind destructive");
-const zeroCase = M.deriveArms(lb, outcomes, sim, 10, 1, 1).find((r) => r.arm === "sqlite_fts5");
-ok(zeroCase.nstarKind === "zero" && zeroCase.nstarValue === 0, "sqlite λ=1 N*=0 zero-build");
-ok(/Pays back from the 1st use; C_build = \$0/.test(M.verdictText(zeroCase, 10, 1)), "sqlite λ=1 verdict from 1st use C_build=$0");
-ok(zeroCase.localBuild === true && !("upperBound" in zeroCase), "sqlite local build at λ=1 without upper-bound flag");
-ok(M.verdictText(zeroCase, 10, 1).indexOf("upper") === -1, "sqlite λ=1 verdict has no upper-bound suffix");
-const mem0Lam1 = M.deriveArms(lb, outcomes, sim, 10, 1, 1).find((r) => r.arm === "mem0_oss");
-approx(mem0Lam1.nstarValue, 0.1662, 0.001, "mem0_oss λ=1 N*");
-ok(M.verdictKind(mem0Lam1, 10) === "first-use", "mem0_oss λ=1 from 1st use");
-const mem0Lam20 = M.deriveArms(lb, outcomes, sim, 10, 20, 1).find((r) => r.arm === "mem0_oss");
-ok(mem0Lam20.nstarKind === "never" && mem0Lam20.destructive, "mem0_oss λ=20 never/destructive");
-
-/* Grid over λ, N, k against independent implementation */
-for (const lam of [1, 2, 5, 10, 20]) {
-  for (const N of [1, 5, 10, 20]) {
-    for (const k of [0.5, 1, 2, 10]) {
-      const rows = M.deriveArms(lb, outcomes, sim, N, lam, k);
-      compareToIndependent(rows, N, lam, k, "grid λ=" + lam + " N=" + N + " k=" + k);
-    }
-  }
-}
-const lam1 = M.deriveArms(lb, outcomes, sim, 10, 1, 1);
-const sql1 = lam1.find((r) => r.arm === "sqlite_fts5");
-ok(sql1.rank === 1, "sqlite_fts5 rank 1 at λ=1");
-approx(sql1.roi, 7.335, 0.02, "sqlite_fts5 ROI at λ=1 ~+733%");
-const mem0At1 = lam1.find((r) => r.arm === "mem0_oss");
-ok(mem0At1.rank === 2, "mem0_oss rank 2 at λ=1");
-const lam20 = M.deriveArms(lb, outcomes, sim, 10, 20, 1);
-ok(lam20.filter((r) => r.role === "memory").slice().sort((a, b) => a.rank - b.rank)[0].arm === "ledgermind", "ledgermind leads at λ=20");
-approx(byArm.get("ledgermind").roi, 3.4801, 0.01, "ledgermind λ=10");
-approx(lam20.find((r) => r.arm === "ledgermind").roi, 2.341, 0.01, "ledgermind λ=20 ROI +234.1%");
-
-/* k scaling: C_build fixed, C_agent and V scale */
-const base1 = M.deriveArms(lb, outcomes, sim, 10, 10, 1);
-const base2 = M.deriveArms(lb, outcomes, sim, 10, 10, 2);
-for (const arm of ["ledgermind", "honcho", "sqlite_fts5"]) {
-  const a1 = base1.find((r) => r.arm === arm), a2 = base2.find((r) => r.arm === arm);
-  approx(a2.buildUsed, a1.buildUsed, 1e-12, arm + " C_build not scaled by k");
-  approx(a2.agent, 2 * a1.agent, 1e-12, arm + " C_agent scaled by k");
-  approx(a2.agentRatioRaw, a1.agentRatioRaw, 1e-12, arm + " relative agent ratio independent of k");
-  approx(a2.total, a2.buildUsed + a2.agent, 1e-12, arm + " total = build + agent");
-}
-approx(base2.find((r) => r.arm === "ledgermind").roi, 5.10, 0.01, "ledgermind k=2 ROI +510.0%");
-approx(M.deriveArms(lb, outcomes, sim, 10, 10, 10).find((r) => r.arm === "ledgermind").roi, 7.586, 0.01, "ledgermind k=10 ROI +758.6%");
-ok(M.lambdaSensitivity(lb, outcomes, sim, 10, 1, [1, 2, 5, 10, 20])[1].find((r) => r.arm === "sqlite_fts5").rank === 1, "lambdaSensitivity helper");
-
-/* N horizon control for ledgermind */
-for (const [N, roi, delta] of [[1, -0.226, -0.056], [5, 1.924, 0.6323], [10, 3.4801, 1.4930], [20, 5.100, 3.2134]]) {
-  const row = M.deriveArms(lb, outcomes, sim, N, 10, 1).find((r) => r.arm === "ledgermind");
-  approx(row.roi, roi, 0.01, "ledgermind N=" + N + " ROI");
-  approx(row.deltaAtN, delta, 0.01, "ledgermind N=" + N + " delta");
-}
-
-/* Honcho rounding identity: total = memory + agent, per repeat and mean */
-const honcho = simByArm.get("honcho");
-approx(honcho.total_usd_mean, honcho.memory_usd_mean + honcho.agent_usd_mean, 1e-8, "honcho mean total=memory+agent");
-for (let i = 0; i < 5; i++) {
-  approx(honcho.total_usd_per_repeat[i], honcho.memory_usd_per_repeat[i] + honcho.agent_usd_per_repeat[i], 1e-8, "honcho repeat " + (i + 1) + " total");
-}
-const honchoRow = byArm.get("honcho");
-approx(honchoRow.total, honchoRow.buildUsed + honchoRow.agent, 1e-8, "honcho model C_total = build + agent");
-
-/* Per-repeat direct spread and ROI/rank */
-for (const r of stateMemory(base1)) {
-  const s = simByArm.get(r.arm);
-  ok(r.perRepeatBuild.length === 5 && r.perRepeatAgent.length === 5 && r.perRepeatTotal.length === 5, r.arm + " per-repeat lengths");
-  for (let i = 0; i < 5; i++) {
-    approx(r.perRepeatBuild[i], s.memory_usd_per_repeat[i], 1e-12, r.arm + " build per repeat");
-    approx(r.perRepeatAgent[i], s.agent_usd_per_repeat[i], 1e-12, r.arm + " agent per repeat");
-    approx(r.perRepeatTotal[i], s.total_usd_per_repeat[i], 1e-12, r.arm + " total per repeat");
-    const o = outByArm.get(r.arm);
-    const qr = 110 - o.unknown_per_repeat[i] - 10 * o.incorrect_per_repeat[i];
-    approx(r.perRepeatQ[i], qr, 1e-12, r.arm + " Q per repeat");
-    const V = simByArm.get("raw_history").agent_usd_mean / 110;
-    const c = s.memory_usd_per_repeat[i] / 10 + s.agent_usd_per_repeat[i];
-    approx(r.perRepeatRoi[i], (qr * V) / c - 1, 1e-9, r.arm + " ROI per repeat");
-  }
-  const vals = r.perRepeatRoi;
-  approx(r.roiRange[0], Math.min(...vals), 1e-12, r.arm + " ROI range min");
-  approx(r.roiRange[1], Math.max(...vals), 1e-12, r.arm + " ROI range max");
-  ok(r.rankRange[0] <= r.rankRange[1], r.arm + " rank range order");
-}
-function stateMemory(rows) { return rows.filter((r) => r.role === "memory"); }
-for (let i = 0; i < 5; i++) {
-  const atRepeat = stateMemory(base1).slice().sort((a, b) =>
-    (b.perRepeatRoi[i] - a.perRepeatRoi[i]) || (b.P - a.P) || a.arm.localeCompare(b.arm));
-  atRepeat.forEach((r, idx) => approx(r.rankPerRepeat[i], idx + 1, 1e-12, r.arm + " rank repeat " + (i + 1)));
-}
-const sqliteSpread = byArm.get("sqlite_fts5");
-ok(sqliteSpread.roiRange[0] < -1.4 && sqliteSpread.roiRange[1] < -1.3, "sqlite per-repeat ROI range");
-
-/* Repeat ids can be listed in any order; mapping to repeat 1..5 is by id */
-const shuffled = JSON.parse(JSON.stringify(sim));
-for (const entry of shuffled.arms) {
-  entry.repeat_ids = entry.repeat_ids.slice().reverse();
-  entry.memory_usd_per_repeat = entry.memory_usd_per_repeat.slice().reverse();
-  entry.agent_usd_per_repeat = entry.agent_usd_per_repeat.slice().reverse();
-  entry.total_usd_per_repeat = entry.total_usd_per_repeat.slice().reverse();
-  entry.source_runs = entry.source_runs.slice().reverse();
-}
-M.validateSimulated(lb, shuffled);
-const shuffledRows = M.deriveArms(lb, outcomes, shuffled, 10, 10, 1);
-for (const arm of expectedOrder) {
-  const a = byArm.get(arm), b = shuffledRows.find((r) => r.arm === arm);
-  approx(a.roi, b.roi, 1e-12, arm + " shuffled repeat ids ROI");
-  ok(JSON.stringify(a.perRepeatQ) === JSON.stringify(b.perRepeatQ), arm + " shuffled repeat ids Q order");
-  ok(JSON.stringify(a.perRepeatAgent) === JSON.stringify(b.perRepeatAgent), arm + " shuffled repeat ids agent order");
-  ok(JSON.stringify(a.perRepeatRoi) === JSON.stringify(b.perRepeatRoi), arm + " shuffled repeat ids ROI per repeat order");
-}
-
-/* Booked vs simulated comparison (fixed Layer 1) */
-const booked = M.bookedComparison(lb, outcomes, sim);
-ok(booked.bookedProfitable === 4 && booked.simProfitable === 7, "booked 4 vs simulated 7 profitable");
-ok(booked.memoryArms === 13, "13 memory arms in booked comparison");
-approx(booked.C_R_booked, lb.arms.find((a) => a.arm === "raw_history").cost_agent_usd_mean, 1e-12, "booked baseline from leaderboard");
-approx(booked.C_R_sim, simByArm.get("raw_history").agent_usd_mean, 1e-12, "sim baseline from cost-simulated");
-approx(booked.C_R_booked, 0.1236, 1e-9, "booked baseline reference");
-approx(booked.V_booked, 0.1236 / 110, 1e-12, "booked V");
-approx(booked.V_sim, booked.C_R_sim / 110, 1e-12, "sim V");
-const g = booked.byArm.get("graphiti"), l = booked.byArm.get("letta");
-ok(g.rankBooked === 9 && g.rankSim === 8, "graphiti booked 9 -> sim 8");
-ok(l.rankBooked === 8 && l.rankSim === 9, "letta booked 8 -> sim 9");
-approx(l.bookedBuild, 0.1784, 1e-9, "letta booked build reference");
-approx(l.simBuild, 0.39843169, 1e-6, "letta simulated build");
-approx(g.roiBooked, -0.586, 0.01, "graphiti booked ROI -58.6%");
-approx(booked.byArm.get("ledgermind").roiBooked, 1.461, 0.01, "ledgermind booked ROI +146.1%");
-approx(booked.byArm.get("mem0_oss").roiBooked, -0.089, 0.01, "mem0_oss booked ROI -8.9%");
-ok(booked.byArm.get("sqlite_fts5").bookedBuild === 0 && booked.byArm.get("sqlite_fts5").simBuild === 0, "sqlite build 0 both sources");
-ok(booked.baseline.roiBooked === 0 && booked.baseline.roiSim === 0, "booked baseline ROI 0");
-
-/* CSV view */
-const csvRows = stateMemory(base1).slice().sort((a, b) => a.rank - b.rank);
-const view = M.csvView(csvRows, defaultRows, { horizon: 10, lambda: 10, k: 1 });
-ok(view.lines.length === 14, "CSV header + 13 rows");
-ok(view.filename === "memroi-roi-at-n10-lambda10-agentx1.csv", "CSV filename");
-for (const token of ["layer1_roi_at_10", "layer1_verdict", "horizon_n", "lambda_error", "agent_price_multiplier", "c_build_usd_used", "c_agent_usd_k", "c_total_usd", "repeat_ids", "source_runs"]) {
-  ok(view.header.includes(token), "CSV header includes " + token);
-}
-ok(!view.header.includes("upper_bound") && view.header.includes("local_build"), "CSV header uses local_build, not upper_bound");
-ok(view.lines.join("\n").toLowerCase().indexOf("upper bound") === -1, "CSV lines contain no upper-bound wording");
-ok(view.lines.join("\n").toLowerCase().indexOf("not metered") === -1, "CSV lines contain no not-metered wording");
-function parseCsvLine(line) {
-  const out = []; let cur = ""; let q = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (q) {
-      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-      else if (ch === '"') q = false;
-      else cur += ch;
-    } else if (ch === '"') q = true;
-    else if (ch === ",") { out.push(cur); cur = ""; }
-    else cur += ch;
-  }
-  out.push(cur);
-  return out;
-}
-const col = Object.fromEntries(view.header.map((h, i) => [h, i]));
-for (const line of view.lines.slice(1)) {
-  const cells = parseCsvLine(line);
-  const arm = cells[col.arm];
-  const build = Number(cells[col.c_build_usd_used]);
-  const agentK = Number(cells[col.c_agent_usd_k]);
-  const total = Number(cells[col.c_total_usd]);
-  approx(total, build + agentK, 1e-12, "CSV " + arm + " c_total == c_build + c_agent(k)");
-  approx(Number(cells[col.c_agent_usd_mean]), Number(simByArm.get(arm).agent_usd_mean), 1e-12, "CSV " + arm + " agent mean");
-  approx(Number(cells[col.lambda_error]), 10, 1e-12, "CSV lambda");
-  approx(Number(cells[col.horizon_n]), 10, 1e-12, "CSV N");
-  approx(Number(cells[col.agent_price_multiplier]), 1, 1e-12, "CSV k");
-  ok(cells[col.repeat_ids] === "1|2|3|4|5", "CSV repeat_ids " + arm);
-  ok(cells[col.source_runs].split("|").every((p) => !p.startsWith("/")), "CSV relative source_runs " + arm);
-  ok(cells[col.local_build] === (arm === "sqlite_fts5" ? "true" : "false"), "CSV local_build " + arm);
-  ok(cells[col.verdict].toLowerCase().indexOf("upper bound") === -1, "CSV verdict no upper bound " + arm);
-}
-const rowsK2 = stateMemory(M.deriveArms(lb, outcomes, sim, 5, 5, 2)).slice().sort((a, b) => a.rank - b.rank);
-const viewK2 = M.csvView(rowsK2, defaultRows, { horizon: 5, lambda: 5, k: 2 });
-ok(viewK2.filename === "memroi-roi-at-n5-lambda5-agentx2.csv", "CSV filename k/N/λ");
-const ledCell = parseCsvLine(viewK2.lines.find((line) => line.includes(",ledgermind,")));
-approx(Number(ledCell[col.c_agent_usd_k]), 2 * simByArm.get("ledgermind").agent_usd_mean, 1e-12, "CSV k=2 agent");
-approx(Number(ledCell[col.c_build_usd_used]), simByArm.get("ledgermind").memory_usd_mean, 1e-12, "CSV k=2 build unscaled");
-ok(Number(ledCell[col.c_total_usd]) === Number(ledCell[col.c_build_usd_used]) + Number(ledCell[col.c_agent_usd_k]), "CSV k=2 total identity exact float");
 
 /* ---------- §01–§02 MemROI indices: S_build, S_agent, I_final ---------- */
-ok(typeof M.memroiIndex === "function" && typeof M.median === "function" && typeof M.compareIndexRows === "function",
-  "new index helpers exported");
+for (const fn of ["memroiIndex", "median", "compareIndexRows", "sortPlaneRows",
+  "validateOutcomes", "validateSimulated", "signSafeIndex", "combineIndex", "indexRangeOf",
+  "roleOf", "meanOf", "minOf", "maxOf", "canonicalDataset"]) {
+  ok(typeof M[fn] === "function", fn + " exported");
+}
+ok(M.CANONICAL_DATASET === "memroi/memroi-benchmark" && M.FIELDS_DEFAULT === 110 &&
+  M.GENERATED_BY === "tools/cost_snapshot.py", "model constants exported");
 ok(M.INDEX_DEFAULTS && M.INDEX_DEFAULTS.lambda === 10 && M.INDEX_DEFAULTS.w === 0.5, "INDEX_DEFAULTS");
 ok(JSON.stringify(M.INDEX_LAMBDA_PRESETS) === JSON.stringify([2, 5, 10, 20]), "INDEX_LAMBDA_PRESETS");
 ok(JSON.stringify(M.INDEX_W_PRESETS) === JSON.stringify([0.5, 0.75, 0.25]), "INDEX_W_PRESETS");
-ok(M.lowerIsBetterScore === undefined && M.lowerIsBetterRepeatScore === undefined &&
-  M.INDEX_RANGE_ZERO_SCORE === undefined, "old index exports removed");
-ok(M.LAMBDA_AXIS.join(",") === "1,2,5,10,20", "sensitivity LAMBDA_AXIS kept");
+for (const oldExport of ["LAYER1", "LAMBDA_AXIS", "baselineOf", "bookedBaselineOf", "ceilNStar",
+  "perRepeatSpread", "perRepeatRoi", "deriveArm", "deriveArms", "bookedComparison",
+  "lambdaSensitivity", "verdictKind", "verdictText", "csvCell", "csvView",
+  "lowerIsBetterScore", "lowerIsBetterRepeatScore", "INDEX_RANGE_ZERO_SCORE"]) {
+  ok(M[oldExport] === undefined, "old export removed: " + oldExport);
+}
+ok(M.signSafeIndex(0.5, 2) === 25 && M.signSafeIndex(-0.5, 2) === -100, "signSafeIndex formula");
+ok(M.combineIndex(36, 49, 0.5, 0.5) === 42 && M.combineIndex(1, 1, 0, 0.5) === 0 &&
+  M.combineIndex(-4, 9, -0.5, 0.5) === -6, "combineIndex formula");
+ok(JSON.stringify(M.indexRangeOf([3, -2, 7])) === JSON.stringify({ min: -2, max: 7 }), "indexRangeOf");
 
 function medianRef(values) {
   const a = values.slice().sort((x, y) => x - y);
@@ -880,6 +610,74 @@ for (const arm of ["a", "b", "z"]) zeroAgentSim.arms.find((x) => x.arm === arm).
 memroiThrows(() => M.memroiIndex(flatLb, flatFo, zeroAgentSim), /M_agent median must be > 0/, "zero agent median");
 const anchorsOnlyLb = { fields_total: 110, arms: [{ arm: "raw_history" }, { arm: "no_memory" }] };
 memroiThrows(() => M.memroiIndex(anchorsOnlyLb, flatFo, flatSim), /no memory arms/, "no memory arms");
+
+/* sortPlaneRows: independent plane sorting (descending by default, best left) */
+ok(typeof M.sortPlaneRows === "function", "sortPlaneRows exported");
+const planeInput = idx.ranked.slice();
+const planeBefore = planeInput.map((r) => r.arm);
+const buildDesc = M.sortPlaneRows(planeInput, "S_build", "desc");
+const buildDefault = M.sortPlaneRows(planeInput, "S_build");
+const agentDesc = M.sortPlaneRows(planeInput, "S_agent", "desc");
+ok(JSON.stringify(planeInput.map((r) => r.arm)) === JSON.stringify(planeBefore), "sortPlaneRows does not mutate input or order");
+ok(buildDesc !== planeInput, "sortPlaneRows returns a new array");
+ok(buildDesc[0].arm === "ledgermind" && buildDesc[buildDesc.length - 1].arm === "supermemory",
+  "S_build desc first ledgermind, last supermemory");
+ok(agentDesc[0].arm === "langmem" && agentDesc[agentDesc.length - 1].arm === "supermemory",
+  "S_agent desc first langmem, last supermemory");
+ok(JSON.stringify(buildDefault.map((r) => r.arm)) === JSON.stringify(buildDesc.map((r) => r.arm)),
+  "sortPlaneRows default is desc");
+ok(JSON.stringify(buildDesc.map((r) => r.arm)) !== JSON.stringify(idx.ranked.map((r) => r.arm)),
+  "S_build plane order differs from I_final order");
+ok(JSON.stringify(agentDesc.map((r) => r.arm)) !== JSON.stringify(idx.ranked.map((r) => r.arm)),
+  "S_agent plane order differs from I_final order");
+ok(buildDesc[1].arm === "claude_mem" && buildDesc[2].arm === "langmem", "S_build desc claude_mem before langmem");
+ok(agentDesc[1].arm === "ledgermind" && agentDesc[7].arm === "letta" && agentDesc[8].arm === "mem0_oss",
+  "S_agent desc order positions");
+for (const key of ["S_build", "S_agent"]) {
+  const sorted = key === "S_build" ? buildDesc : agentDesc;
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1][key], cur = sorted[i][key];
+    ok(prev > cur || (prev === cur && sorted[i - 1].arm.localeCompare(sorted[i].arm) < 0),
+      key + " descending order at " + i);
+  }
+}
+const buildAsc = M.sortPlaneRows(planeInput, "S_build", "asc");
+ok(buildAsc[0].arm === "supermemory" && buildAsc[buildAsc.length - 1].arm === "ledgermind",
+  "S_build asc first supermemory, last ledgermind");
+ok(JSON.stringify(buildAsc.map((r) => r.arm)) === JSON.stringify(buildDesc.map((r) => r.arm).reverse()),
+  "asc reverses distinct S_build values");
+const planeTieRows = [
+  { arm: "b", S_build: 10, S_agent: 1, I_final: 99, rank: 3 },
+  { arm: "a", S_build: 10, S_agent: 1, I_final: -99, rank: 12 },
+  { arm: "c", S_build: 20, S_agent: 1, I_final: 0, rank: 7 },
+];
+const tieDesc = M.sortPlaneRows(planeTieRows, "S_build", "desc").map((r) => r.arm);
+ok(JSON.stringify(tieDesc) === JSON.stringify(["c", "a", "b"]), "sortPlaneRows desc tie-break by arm");
+const tieAsc = M.sortPlaneRows(planeTieRows, "S_build", "asc").map((r) => r.arm);
+ok(JSON.stringify(tieAsc) === JSON.stringify(["a", "b", "c"]), "sortPlaneRows asc tie-break by arm");
+const planeShuffled = planeInput.slice().reverse();
+ok(JSON.stringify(M.sortPlaneRows(planeShuffled, "S_agent", "desc").map((r) => r.arm)) ===
+  JSON.stringify(agentDesc.map((r) => r.arm)), "sortPlaneRows ignores input order and rank/I_final");
+const emptyPlane = [];
+const emptySorted = M.sortPlaneRows(emptyPlane, "S_build");
+ok(Array.isArray(emptySorted) && emptySorted.length === 0 && emptySorted !== emptyPlane,
+  "sortPlaneRows empty array returns new empty array");
+throws(() => M.sortPlaneRows(null, "S_build"), /array/, "sortPlaneRows null rows");
+throws(() => M.sortPlaneRows("rows", "S_build"), /array/, "sortPlaneRows non-array rows");
+throws(() => M.sortPlaneRows(planeInput, "I_final"), /key/, "sortPlaneRows bad key");
+throws(() => M.sortPlaneRows(planeInput, "S_build", "sideways"), /dir/, "sortPlaneRows bad dir");
+throws(() => M.sortPlaneRows(planeInput, "S_build", null), /dir/, "sortPlaneRows null dir");
+throws(() => M.sortPlaneRows([null], "S_build"), /object/, "sortPlaneRows null row");
+throws(() => M.sortPlaneRows([42], "S_build"), /object/, "sortPlaneRows non-object row");
+throws(() => M.sortPlaneRows([[]], "S_build"), /object/, "sortPlaneRows array row");
+throws(() => M.sortPlaneRows([{ arm: "a", S_build: NaN }], "S_build"), /finite/, "sortPlaneRows NaN");
+throws(() => M.sortPlaneRows([{ arm: "a", S_build: Infinity }], "S_build"), /finite/, "sortPlaneRows Infinity");
+throws(() => M.sortPlaneRows([{ arm: "a", S_build: "1" }], "S_build"), /finite/, "sortPlaneRows string value");
+throws(() => M.sortPlaneRows([{ arm: "a" }], "S_build"), /finite/, "sortPlaneRows missing value");
+throws(() => M.sortPlaneRows([{ arm: "a", S_build: 1 }], "S_agent"), /finite/, "sortPlaneRows missing S_agent");
+throws(() => M.sortPlaneRows([{ S_build: 1 }], "S_build"), /arm/, "sortPlaneRows missing arm");
+throws(() => M.sortPlaneRows([{ arm: "", S_build: 1 }], "S_build"), /arm/, "sortPlaneRows empty arm");
+throws(() => M.sortPlaneRows([{ arm: "a", S_build: 1 }, null], "S_build"), /object/, "sortPlaneRows invalid tail row");
 
 /* compareIndexRows tie-breaks and validation */
 const rowOf = (arm, I_final, S_build, S_agent) => ({ arm, I_final, S_build, S_agent });
