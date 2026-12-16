@@ -30,8 +30,10 @@
       <span class="brand-meta" id="masthead-meta">Benchmark 1.0.0 · V9-Season1</span>
     </a>
     <nav class="masthead-nav" aria-label="Page sections">
-      <a href="#leaderboard">Leaderboard</a>
+      <a href="#efficiency">Efficiency</a>
+      <a href="#performance-cost">Performance &amp; Cost</a>
       <a href="#economics">Economics</a>
+      <a href="#arms">Arms</a>
       <a href="#method">Method</a>
       <a href="#data">Data</a>
     </nav>
@@ -53,7 +55,7 @@
       <h1 id="page-title">MemROI <em>Leaderboard</em></h1>
       <p class="subtitle">Does agent memory pay for itself? ROI of each arm against reusing the raw history, from manually verified fields, with wrong fields penalised at λ× an unknown field.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="#leaderboard">View the board</a>
+        <a class="btn btn-primary" href="#efficiency">View the board</a>
         <a class="btn" href="data/leaderboard.csv" download>Download snapshot CSV</a>
         <a class="btn btn-text" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
       </div>
@@ -87,7 +89,7 @@
     <aside class="spec" aria-label="Snapshot specification">
       <div class="spec-head">
         <span>Spec sheet</span>
-        <span class="spec-ticks" aria-hidden="true"><i style="--h:210"></i><i style="--h:18"></i><i style="--h:354"></i><i style="--h:42"></i></span>
+        <span class="spec-ticks" aria-hidden="true"><i style="--h:210;--l:49"></i><i style="--h:18;--l:47"></i><i style="--h:354;--l:55"></i><i style="--h:42;--l:34"></i></span>
       </div>
       <dl class="spec-rows">
         <div><dt>Arms</dt><dd id="sp-arms">15</dd></div>
@@ -105,8 +107,8 @@
     </aside>
   </section>
 
-  <section id="leaderboard" aria-labelledby="leaderboard-title">
-    <h2 id="leaderboard-title"><span class="sec-no">01</span>Leaderboard</h2>
+  <section id="efficiency" aria-labelledby="efficiency-title">
+    <h2 id="efficiency-title"><span class="sec-no">01</span>Efficiency / ROI</h2>
 
     <div class="board-controls">
       <div class="horizon-controls">
@@ -131,6 +133,18 @@
         </div>
         <span class="caption">a wrong field costs λ× an unknown field</span>
       </div>
+      <div class="horizon-controls">
+        <label for="agent-price">Agent price ×</label>
+        <input type="number" id="agent-price" class="horizon-input" step="any" min="0" value="1" inputmode="decimal" aria-describedby="agent-price-readout">
+        <div class="segmented" role="group" aria-label="Agent price presets">
+          <button type="button" data-agent-preset="0.5" aria-pressed="false">0.5</button>
+          <button type="button" data-agent-preset="1" aria-pressed="true">1</button>
+          <button type="button" data-agent-preset="2" aria-pressed="false">2</button>
+          <button type="button" data-agent-preset="5" aria-pressed="false">5</button>
+          <button type="button" data-agent-preset="10" aria-pressed="false">10</button>
+        </div>
+        <span class="caption" id="agent-price-readout"></span>
+      </div>
       <div class="segmented" role="group" aria-label="Arm group filter">
         <button type="button" data-filter="all" aria-pressed="true">All (<span id="count-all">13</span>)</button>
         <button type="button" data-filter="built-in" aria-pressed="false">Built-in (<span id="count-builtin">1</span>)</button>
@@ -138,27 +152,145 @@
       </div>
       <button type="button" id="view-csv-btn" class="btn controls-download">Download this view as CSV</button>
     </div>
-    <p class="caption">The horizon, error penalty and filter apply to this section; §02 Economics always shows every arm, and λ also drives the ROI curves there (not the cost stack). λ = 10 is an assumption for illustration, not a measurement — try 1 / 2 / 5 / 20. All accuracy on this page comes solely from manual verification, averaged over 5 repeats.</p>
+    <p class="caption">The horizon N, error penalty λ and filter apply to the ROI bars in §01 and to the §04 Memory arms table. Agent price × k applies to every cost and ROI block on the page (the strips, ROI bars, §02 Cost, §03 Economics, the table and the CSV); C_build is not scaled. §02 Performance does not depend on N, λ, k or the filter, and §02 Cost depends only on k; §03 shows all arms and ignores the filter. λ = 10 is an assumption for illustration, not a measurement — try 1 / 2 / 5 / 20. All accuracy on this page comes solely from manual verification, averaged over 5 repeats.</p>
 
     <div id="baseline-strip" class="reference-strip" aria-label="Baseline: raw_history"></div>
 
     <article class="panel" aria-labelledby="roi-title">
       <div class="panel-head">
-        <h3 id="roi-title">ROI@<span class="js-roi-n">10</span>, λ=<span class="js-roi-lambda">10</span></h3>
+        <h3 id="roi-title">ROI@<span class="js-roi-n">10</span>, λ=<span class="js-roi-lambda">10</span>, k=<span class="js-agent-price">1</span>×</h3>
       </div>
-      <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
-        <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
+      <p class="shape-legend"><span class="marker marker-ext" style="--h:210;--l:49" aria-hidden="true"></span> external
+        <span class="marker marker-builtin hatch" style="--h:42;--l:34" aria-hidden="true"></span> built-in (hatched)</p>
       <div id="roi-bars" class="bars" aria-label="ROI bars by arm"></div>
-      <p class="caption">Diverging bars from the zero axis: the baseline is <code>raw_history</code> at 0%. Values are ROI at the current horizon N and error penalty λ; arms with effective fields Q ≤ 0 are listed as destructive without a bar.</p>
+      <p class="caption">Diverging bars from the zero axis: the baseline is <code>raw_history</code> at 0%. Values are ROI at the current horizon N, error penalty λ and agent price × k; arms with effective fields Q ≤ 0 are listed as destructive without a bar.</p>
     </article>
 
-    <div class="board-block">
+    <div id="calibration-strip" class="reference-strip" aria-label="Calibration: no_memory"></div>
+  </section>
+
+  <section id="performance-cost" aria-labelledby="performance-cost-title">
+    <h2 id="performance-cost-title"><span class="sec-no">02</span>Performance &amp; Cost</h2>
+    <p class="section-intro">Two full-width tables — actual field outcomes and the cost of one build plus one run. Only the 13 memory arms are ranked; <code>raw_history</code> (baseline) and <code>no_memory</code> (calibration) are reference rows without a rank. Performance does not depend on N, λ, k or the filter; Cost depends only on the agent price multiplier k (<code>C_build</code> is not scaled) and not on N, λ or the filter.</p>
+    <div class="rank-panels">
+      <article class="panel" aria-labelledby="perf-title">
+        <div class="panel-head">
+          <h3 id="perf-title">Performance — mean correct fields</h3>
+        </div>
+        <div class="table-scroll rank-scroll">
+          <table id="perf-table" class="rank-table">
+            <colgroup>
+              <col style="width:7%">
+              <col style="width:23%">
+              <col style="width:14%">
+              <col style="width:17%">
+              <col style="width:9%">
+              <col style="width:10%">
+              <col style="width:20%">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Rank <span class="th-note">by correct ↓</span></th>
+                <th scope="col">Arm</th>
+                <th scope="col">Correct mean</th>
+                <th scope="col">Correct range (fields)</th>
+                <th scope="col">Wrong mean</th>
+                <th scope="col">Unknown mean</th>
+                <th scope="col">Δ vs raw_history (fields)</th>
+              </tr>
+            </thead>
+            <tbody id="perf-body"></tbody>
+          </table>
+        </div>
+        <p class="caption">Mean and min–max over 5 repeats of actual correct fields; reference rows are not ranked. Performance does not depend on N, λ, agent price × or the filter.</p>
+      </article>
+
+      <article class="panel" aria-labelledby="cost-title">
+        <div class="panel-head">
+          <h3 id="cost-title">Cost — mean C_total</h3>
+        </div>
+        <div class="table-scroll rank-scroll">
+          <table id="cost-table" class="rank-table">
+            <colgroup>
+              <col style="width:6%">
+              <col style="width:22%">
+              <col style="width:14%">
+              <col style="width:18%">
+              <col style="width:13%">
+              <col style="width:14%">
+              <col style="width:13%">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Rank <span class="th-note">by C_total ↑</span></th>
+                <th scope="col">Arm</th>
+                <th scope="col">C_total mean</th>
+                <th scope="col">C_total range</th>
+                <th scope="col">C_build</th>
+                <th scope="col">C_agent(k)</th>
+                <th scope="col">C_agent vs raw_history</th>
+              </tr>
+            </thead>
+            <tbody id="cost-body"></tbody>
+          </table>
+        </div>
+        <p class="caption" id="cost-caption"></p>
+      </article>
+    </div>
+  </section>
+
+  <section id="economics" aria-labelledby="economics-title">
+    <h2 id="economics-title"><span class="sec-no">03</span>Economics</h2>
+    <p class="section-intro">What one run costs, and how the return changes as the built memory is reused. The filter in §01 does not apply here: the cost stack covers all 15 arms, and the ROI curves cover the 13 memory arms. λ, k and the horizon marker N come from §01; the cost stack does not depend on λ or N, but it does depend on k.</p>
+    <div class="econ-panels">
+      <article class="panel" aria-labelledby="cost-stack-title">
+        <div class="panel-head">
+          <h3 id="cost-stack-title">What a run costs</h3>
+        </div>
+        <p class="shape-legend">
+          <span class="legend-swatch legend-build" style="--h:210;--l:49" aria-hidden="true"></span> C_build
+          <span class="legend-swatch legend-agent" style="--h:210;--l:49" aria-hidden="true"></span> C_agent(k)
+          <span class="marker marker-ext" style="--h:210;--l:49" aria-hidden="true"></span> external
+          <span class="marker marker-builtin hatch" style="--h:42;--l:34" aria-hidden="true"></span> built-in (hatched)
+        </p>
+        <div id="cost-stack" class="bars" aria-label="Stacked cost bars by arm"></div>
+        <p class="caption">C_total = C_build + C_agent(k) (one build + one agent run), sorted by C_total descending; all 15 arms are shown. C_agent(k) includes the agent price multiplier k = <span class="js-agent-price">1</span>×; C_build is not scaled. A zero-length build segment means the build cost is not metered in the snapshot ($0 in the formulas) — a limitation, not free memory.</p>
+      </article>
+
+      <article class="panel" aria-labelledby="roi-curves-title">
+        <div class="panel-head">
+          <h3 id="roi-curves-title">ROI as memory is reused</h3>
+          <span class="caption">λ = <span class="js-roi-lambda">10</span> · k = <span class="js-agent-price">1</span>×</span>
+        </div>
+        <p class="shape-legend"><span class="marker marker-ext" style="--h:210;--l:49" aria-hidden="true"></span> external
+          <span class="marker marker-builtin hatch" style="--h:42;--l:34" aria-hidden="true"></span> built-in (hatched)</p>
+        <div id="roi-curves" class="roi-chart" aria-label="ROI curves by arm"></div>
+        <p class="caption" id="roi-note"></p>
+      </article>
+    </div>
+  </section>
+
+  <section id="arms" aria-labelledby="arms-title">
+    <h2 id="arms-title"><span class="sec-no">04</span>Memory arms</h2>
+    <article class="panel board-panel" aria-labelledby="board-title">
       <div class="panel-head table-head">
-        <h3>Memory arms</h3>
+        <h3 id="board-title">Memory arms</h3>
       </div>
       <p class="caption" id="board-count"></p>
       <div class="table-scroll">
         <table id="board-table">
+          <colgroup>
+            <col style="width:6%">
+            <col style="width:17%">
+            <col style="width:12%">
+            <col style="width:6%">
+            <col style="width:7%">
+            <col style="width:14%">
+            <col style="width:10%">
+            <col style="width:10%">
+            <col style="width:7%">
+            <col style="width:11%">
+          </colgroup>
           <thead>
             <tr>
               <th scope="col" data-sort="rank" aria-sort="ascending"><button type="button" data-sortbtn="rank">Rank <span class="sort-arrow" aria-hidden="true">▲</span></button></th>
@@ -170,59 +302,30 @@
               <th scope="col" data-sort="agent"><button type="button" data-sortbtn="agent">C_agent <span class="sort-arrow" aria-hidden="true"></span></button></th>
               <th scope="col" data-sort="total"><button type="button" data-sortbtn="total">C_total <span class="sort-arrow" aria-hidden="true"></span></button></th>
               <th scope="col" data-sort="nstar"><button type="button" data-sortbtn="nstar">N* <span class="sort-arrow" aria-hidden="true"></span></button></th>
-              <th scope="col" data-sort="roi"><button type="button" data-sortbtn="roi">ROI@<span class="js-roi-n">10</span>, λ=<span class="js-roi-lambda">10</span> <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="roi"><button type="button" data-sortbtn="roi" class="th-multi"><span class="th-part">ROI@<span class="js-roi-n">10</span>,</span> <span class="th-part">λ=<span class="js-roi-lambda">10</span></span> <span class="sort-arrow" aria-hidden="true"></span></button></th>
             </tr>
           </thead>
           <tbody id="board-body"></tbody>
         </table>
       </div>
-      <p class="caption">Click a column header to sort. Click an arm name to expand all 5 repeats. Means are over 5 repeats; a null / not metered C_build counts as $0 in the formulas, and per-repeat agent cost is not in the snapshot, so it is not shown.</p>
-      <div id="calibration-strip" class="reference-strip" aria-label="Calibration: no_memory"></div>
-    </div>
-  </section>
-
-  <section id="economics" aria-labelledby="economics-title">
-    <h2 id="economics-title"><span class="sec-no">02</span>Economics</h2>
-    <p class="section-intro">What one run costs today, and how the return changes as the built memory is reused. The filter in §01 does not apply here: both panels cover the ranked memory arms, and the cost panel also shows the baseline and calibration arms. The ROI curves use the current error penalty λ from §01; destructive arms (Q ≤ 0) are listed under the chart instead of plotted, and the cost stack does not depend on λ.</p>
-    <div class="econ-panels">
-      <article class="panel" aria-labelledby="cost-stack-title">
-        <div class="panel-head">
-          <h3 id="cost-stack-title">What a run costs</h3>
-        </div>
-        <p class="shape-legend">
-          <span class="legend-swatch legend-build" style="--h:210" aria-hidden="true"></span> C_build
-          <span class="legend-swatch legend-agent" style="--h:210" aria-hidden="true"></span> C_agent (45%)
-          <span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
-          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)
-        </p>
-        <div id="cost-stack" class="bars" aria-label="Stacked cost bars by arm"></div>
-        <p class="caption">C_total = C_build + C_agent (one build + one agent run), sorted by C_total descending; all 15 arms are shown. A zero-length build segment means the build cost is not metered in the snapshot ($0 in the formulas) — a limitation, not free memory.</p>
-      </article>
-
-      <article class="panel" aria-labelledby="roi-curves-title">
-        <div class="panel-head">
-          <h3 id="roi-curves-title">ROI as memory is reused</h3>
-          <span class="caption">λ = <span class="js-roi-lambda">10</span></span>
-        </div>
-        <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
-          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
-        <div id="roi-curves" class="roi-chart" aria-label="ROI curves by arm"></div>
-        <p class="caption" id="roi-note"></p>
-      </article>
-    </div>
+      <p class="caption">Click a column header to sort. Click an arm name to expand all 5 repeats. Means are over 5 repeats; a null / not metered C_build counts as $0 in the formulas. Per-repeat build/agent/total in the expanded rows are a derived spread normalized to the snapshot means, not a separate per-repeat bill; ROI rank depends on N, λ and k.</p>
+    </article>
   </section>
 
   <section id="method" aria-labelledby="method-title">
-    <h2 id="method-title"><span class="sec-no">03</span>Method</h2>
+    <h2 id="method-title"><span class="sec-no">05</span>Method</h2>
     <ul class="method-list">
       <li><strong>Protocol <span class="js-protocol">v9</span>:</strong> one wire action per step. The memory system under test is injected into <code>action_history</code> after <code>initial_observation</code>; everything else (agent loop, model, budget guard) is identical across arms.</li>
       <li><strong>Three outcomes:</strong> every field was manually verified as <em>correct</em>, <em>wrong</em> or <em>unknown</em>. The derived snapshot <code>field-outcomes.json</code> (Space copy) carries the means and per-repeat counts of the three outcomes for all 15 arms × 5 repeats × 110 fields, derived from the published manual-review sidecars in the dataset. <code>P = correct_mean</code>, <code>W = wrong_mean</code>, <code>U = unknown_mean</code>, with <code>P + W + U = 110</code>; P is cross-checked against <code>manual_fields_correct_mean</code> in the snapshot. <code>A = P / F</code> is shown for display only.</li>
-      <li><strong>Baseline <code>raw_history</code>:</strong> 110 correct · 0 wrong · 0 unknown, so Q = 110 at any λ; $0.1236 of agent cost per run, no build cost. This is the choice “reuse the raw history instead of a memory system”; every ROI is relative to it. The normalization price of one field is fixed by it: <code>V = C_R / 110 ≈ $0.001124</code> per field — a baseline scaling, not a business price of a field.</li>
-      <li><strong>Calibration <code>no_memory</code>:</strong> 0 correct · 0 wrong · 110 unknown, so Q = 0; $0.0098 of agent cost per run. Without memory the fields cannot be guessed, which is why this arm anchors the scale; it is not ranked and is not labelled destructive — the calibration role takes precedence.</li>
-      <li><strong>Error penalty:</strong> following Zellinger &amp; Thomson, there are two prices: <code>λ_A = V</code> for not knowing (abstention) and <code>λ_E = λ·V</code> for an error, with the dimensionless ratio <code>λ = λ_E / λ_A ≥ 1</code>. λ is a parameter of the use case, edited next to the horizon (presets 1 / 2 / 5 / 10 / 20); the default 10 is an assumption for illustration, not a measurement, and the presets give a sensitivity sweep. Effective fields: <code>Q = 110 − U − λ·W</code> (at λ = 1, Q = P, the previous single-price model). Arms with Q ≤ 0 destroy value at the current λ: ROI ≤ −100%, N* never, last places in the ranking.</li>
-      <li><strong>Formulas</strong> (F = 110 fields, N = reuses):<span class="formula-line"><code>Q = F − U − λ·W; &nbsp; value = Q · V</code></span><span class="formula-line"><code>C(N) = C_build / N + C_agent</code></span><span class="formula-line"><code>ROI(N) = value / C(N) − 1</code></span><span class="formula-line"><code>D = Q · V − C_agent; &nbsp; N* = C_build / D if D &gt; 0, else never</code></span><span class="formula-line"><code>Δ$(N) = N · D − C_build</code></span><span class="formula-line"><code>λ*(N) = (F − U − C(N) / V) / W &nbsp;(— when W = 0)</code></span><span class="formula-line">λ*(N) is the break-even error multiplier at the current N — the λ at which ROI(N) = 0; it is shown only in the row details and the view CSV. CPCF@N = C(N) / P (cost per correct field) is likewise kept in the details/CSV, not used as the ROI formula.</span></li>
-      <li><strong>Equivalence:</strong> this is the expected-reward model of Zellinger &amp; Thomson, <code>r = −[C + λ_L·L + λ_E·1_error + λ_A·1_abstention]</code>, with <code>λ_L = 0</code> (latency is not measured here) and <code>λ_A = V</code>, <code>λ_E = λ·V</code>; the difference against the baseline gives <code>Q·V − C(N)</code>. In cost-effectiveness terms the ranking is by net monetary benefit relative to <code>raw_history</code> at willingness-to-pay V per field.</li>
-      <li><strong>Costs:</strong> <code>C_build = memory_cost_usd_mean</code> from the snapshot; a null / not-applicable value counts as $0 in the formulas and is shown as “—”. Local computation and storage are not metered, and metering statuses differ by arm. <code>C_agent = cost_agent_usd_mean</code>; <code>C_total = C_build + C_agent</code>.</li>
+      <li><strong>Baseline <code>raw_history</code>:</strong> 110 correct · 0 wrong · 0 unknown, so Q = 110 at any λ; <code>C_R0 = $0.1236</code> of agent cost per run at k = 1, no build cost. This is the choice “reuse the raw history instead of a memory system”; every ROI is relative to it. The normalization price of one field is fixed by it: <code>V(k) = C_R(k) / F</code> with <code>C_R(k) = k · C_R0</code> — a baseline scaling, not a business price of a field.</li>
+      <li><strong>Calibration <code>no_memory</code>:</strong> 0 correct · 0 wrong · 110 unknown, so Q = 0; <code>$0.0098</code> of agent cost per run at k = 1. Without memory the fields cannot be guessed, which is why this arm anchors the scale; it is not ranked and is not labelled destructive — the calibration role takes precedence.</li>
+      <li><strong>Agent price × (k):</strong> a scenario what-if for a different agent token price on the same arms. It uniformly scales the agent token price for every arm and the baseline: <code>C_agent(k) = k · cost_agent_usd_mean</code>, <code>C_R(k) = k · C_R0</code>, <code>V(k) = C_R(k) / F</code>, while <code>C_build</code> is fixed and is not scaled. It assumes unchanged token-usage patterns and unchanged accuracy; it is not a re-run of the benchmark, and the built memory is not rebuilt or re-priced. Default k = 1; presets 0.5 / 1 / 2 / 5 / 10. Relative indicators do not depend on k: <code>C_agent(k) / C_R(k) = agent0 / C_R0</code> and <code>Δ correct = P − 110</code>.</li>
+      <li><strong>Error penalty:</strong> following Zellinger &amp; Thomson, there are two prices: <code>λ_A = V(k)</code> for not knowing (abstention) and <code>λ_E = λ·V(k)</code> for an error, with the dimensionless ratio <code>λ = λ_E / λ_A ≥ 1</code>. λ is a parameter of the use case, edited next to the horizon (presets 1 / 2 / 5 / 10 / 20); the default 10 is an assumption for illustration, not a measurement, and the presets give a sensitivity sweep. Effective fields: <code>Q = 110 − U − λ·W</code> (at λ = 1, Q = P, the previous single-price model). Arms with Q ≤ 0 destroy value at the current λ: ROI ≤ −100%, N* never, last places in the ranking.</li>
+      <li><strong>Formulas</strong> (F = 110 fields, N = reuses, k = agent price multiplier):<span class="formula-line"><code>Q = F − U − λ·W; &nbsp; value = Q · V(k)</code></span><span class="formula-line"><code>C_build = buildUsed (not scaled); &nbsp; C_agent(k) = k · agent0; &nbsp; C_total(k) = C_build + C_agent(k)</code></span><span class="formula-line"><code>C_R(k) = k · C_R0; &nbsp; V(k) = C_R(k) / F; &nbsp; C(N) = C_build / N + C_agent(k)</code></span><span class="formula-line"><code>ROI(N) = Q · V(k) / C(N) − 1</code></span><span class="formula-line"><code>D(k) = Q · V(k) − C_agent(k); &nbsp; N* = C_build / D(k) if D(k) &gt; 0, else never</code></span><span class="formula-line"><code>Δ$(N) = N · D(k) − C_build</code></span><span class="formula-line"><code>λ*(N) = (F − U − C(N) / V(k)) / W &nbsp;(— when W = 0)</code></span><span class="formula-line">λ*(N) is the break-even error multiplier at the current N — the λ at which ROI(N) = 0; it is shown only in the row details and the view CSV. CPCF@N = C(N) / P (cost per correct field) is likewise kept in the details/CSV, not used as the ROI formula.</span></li>
+      <li><strong>Equivalence:</strong> this is the expected-reward model of Zellinger &amp; Thomson, <code>r = −[C + λ_L·L + λ_E·1_error + λ_A·1_abstention]</code>, with <code>λ_L = 0</code> (latency is not measured here) and <code>λ_A = V(k)</code>, <code>λ_E = λ·V(k)</code>; the difference against the baseline gives <code>Q·V(k) − C(N)</code>. In cost-effectiveness terms the ranking is by net monetary benefit relative to <code>raw_history</code> at willingness-to-pay V(k) per field.</li>
+      <li><strong>Costs:</strong> <code>C_build = memory_cost_usd_mean</code> from the snapshot; a null / not-applicable value counts as $0 in the formulas and is shown as “—”. Local computation and storage are not metered, and metering statuses differ by arm. <code>C_agent = cost_agent_usd_mean</code>; <code>C_agent(k) = k · C_agent</code>; <code>C_total(k) = C_build + C_agent(k)</code>.</li>
+      <li><strong>Derived per-repeat cost spread:</strong> the snapshot carries <code>cost_usd_per_repeat</code> and, for metered arms, <code>memory_cost_usd_per_repeat</code>. Per-repeat agent cost at k = 1 is formed as <code>cost_usd_per_repeat − memory_cost_usd_per_repeat</code> and normalized so its mean equals <code>C_agent</code>; per-repeat build cost is formed from <code>memory_cost_usd_per_repeat</code> normalized so its mean equals <code>C_build</code> (zeros when build is not metered). At the current k, per-repeat agent cost is multiplied by k and total is build + agent, so the means equal <code>C_build</code>, <code>k · C_agent</code> and <code>C_total(k)</code>. The level of third-party scoring costs outside the agent+memory model is removed by normalization while the shape of the variation is preserved. This is a scenario estimate, not a measured agent bill per repeat. Correct ranges are the direct min–max of <code>correct_per_repeat</code>.</li>
+      <li><strong>Rankings:</strong> the ROI rank orders the 13 memory arms by ROI at N and λ descending (tie-break mean correct, then arm name). The §02 Performance rank orders the same 13 arms by mean correct descending; the §02 Cost rank orders them by <code>C_total(k)</code> ascending. Reference rows <code>raw_history</code> and <code>no_memory</code> are never ranked.</li>
       <li><strong>Horizon assumption:</strong> N models reusing a memory built once, N times, at constant agent cost and constant accuracy. It is a model of reuse, not a measurement. Five repeats are averaged throughout; treat small gaps cautiously.</li>
     </ul>
     <p class="method-links">
@@ -247,6 +350,8 @@
         <li>5 repeats per arm is a small sample for strong claims.</li>
         <li>The published manifests record 4 different git heads and 53/75 bundles with <code>git.dirty</code> — frozen evidence, not rewritten after the fact.</li>
         <li>Built-in arms have no metered build cost, so their ROI is an upper bound, not free memory: read <code>sqlite_fts5</code> accordingly. Memory-side cost is not claimed for built-in arms, and cross-arm cost comparisons inherit the per-arm metering differences.</li>
+        <li>The agent price multiplier k is a scenario what-if: it scales agent cost uniformly across arms and the baseline, assumes unchanged token usage and accuracy, and does not re-run the benchmark. A different agent can change both quality and token consumption, so a real agent-price change need not match a uniform scaling of this model. Memory build cost is held fixed and not re-priced.</li>
+        <li>Per-repeat build/agent/total cost ranges are a derived spread normalized to the snapshot means, not separately measured per-repeat bills; the third-party scoring component is removed by normalization. Read them as a sensitivity band, not exact per-repeat accounting.</li>
         <li>Latency is not measured on this page (the <code>λ_L</code> term is set to 0), and there is no discounting — no NPV. N is a reuse model at constant cost and quality, not a forecast.</li>
         <li>Fields are not independent tasks: a task-level metric, where one wrong field can fail the whole task, could rank arms differently and is separate work.</li>
         <li>The outcome statuses come from manual verification of the reviewed rows, not a full re-review of every field on the page.</li>
@@ -255,7 +360,7 @@
   </section>
 
   <section id="data" aria-labelledby="data-title">
-    <h2 id="data-title"><span class="sec-no">04</span>Data &amp; links</h2>
+    <h2 id="data-title"><span class="sec-no">06</span>Data &amp; links</h2>
     <p class="section-intro">Canonical files live in the dataset; the leaderboard copies under <code>data/</code> on this Space are byte-identical snapshots of revision <code>v9-season1</code>, and <code>field-outcomes.json</code> is a derived snapshot of the same revision.</p>
     <div class="data-grid">
       <a class="data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener"><strong>Dataset — revision v9-season1</strong><span>Full tree of the published snapshot</span></a>
