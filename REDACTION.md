@@ -1,4 +1,4 @@
-# Redaction policy — MemROI v0.1
+# Redaction policy — MemROI 1.0.0
 
 Policy: **maximum realism, minimum redaction**. The corpus is the value of
 this benchmark; over-cleaning would destroy the task. Exactly two rules were
@@ -23,10 +23,11 @@ If a real live secret is found, its **value** becomes `<secret>`, and the
 credential must be rotated before publication. Verified placeholders such as
 `[SECRET]`, `***`, `[REDACTED]` and `[LONG_IDENTIFIER]` are never modified.
 
-The v0.1 scan found no live secret values. The only pattern-shaped matches
-were environment-variable names inside a code transcript; no replacement was
-made. `tools/redaction_map.json` records zero live-secret replacements and
-contains no original values.
+The 1.0.0 release scan (`tools/redaction_map.json`) found no live secret
+values (rule `live_secret`: 0 occurrences); the home-username rule
+recorded 1120 occurrences. The only pattern-shaped matches were
+environment-variable names inside a code transcript; no replacement was
+made for them. `tools/redaction_map.json` contains no original values.
 
 ## What is deliberately NOT redacted
 
@@ -35,11 +36,10 @@ contains no original values.
 - provider calls, errors, corrupted/truncated tool calls;
 - long contexts, vision/image and web_search fragments;
 - technical names (`Groq`, `NeMo`, `TitaNet`, `audiople`, `Niches`);
-- the court-template example (`Zotov V.N.`, `...`) — a synthetic template,
-  not a real case;
-- the Spanish client-site example (`Soluciones`) — author's project, consent
-  confirmed;
-- the author's email and IP fragments — consent confirmed.
+- synthetic template text — not a real case;
+- the author's own project material — consent confirmed (specific cases
+  and their basis are recorded in `DATA_PROVENANCE.md`, not here);
+- the author's own email and IP fragments — consent confirmed.
 
 No third-party name lists, client lists or case lists appear in the rules.
 There is no context-level scrubbing.
@@ -50,15 +50,14 @@ After replacement, the following were recomputed deterministically:
 
 1. `source_ranges[*].rows_sha256` from the redacted source rows;
 2. `corpus["sha256"]` as the canonical digest of the corpus without `sha256`;
-3. `hashes.sha256` with exactly two lines — original digest and published
-   derivative file digest.
+3. the pinned file digests: `FROZEN_HASHES` in
+   `tests/test_session_action_runner.py`, refreshed and checked with
+   `tools/check_data.py` (see `DATA_PROVENANCE.md`).
 
 ## Verification
 
 ```bash
 rg -n '/home/[[:alpha:]]+/' .    # inspect; the original username must not appear
-rg -q 'Soluciones' data/memory-lifecycle-2026-11-22/corpus.json
-rg -q 'Zotov' data/memory-lifecycle-2026-11-22/corpus.json
 ```
 
 If a real live secret is ever discovered before publication: stop, rotate,

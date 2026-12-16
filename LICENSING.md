@@ -9,8 +9,7 @@
 | Synthetic `examples/mini-15-rounds/{corpus.json,sessions.json,rubric.json}` | CC0 1.0 |
 
 Code uses Apache-2.0: an OSI/FSF-approved license with an explicit patent
-grant. MPL-2.0 is an acceptable alternative but is not adopted here. Variants
-that restrict reuse are not used anywhere in this repository.
+grant.
 
 Attribution for the real corpus goes to the author of the underlying work
 sessions; see `DATA_PROVENANCE.md`. Redistribution of the corpus must retain
@@ -32,7 +31,9 @@ Origin; no separate contributor agreement. See `CONTRIBUTING.md`.
 
 Code is open source so it can be audited and reused. Content and the real
 corpus are Creative Commons so they can be cited and shared with attribution.
-Third-party components are referenced, not vendored. The Supermemory server
+Third-party components are referenced by pin, not vendored — with one
+exception: the vendored Letta dream prompt
+(`harness/vendor/letta_dream_prompt_0.34.98.md`). The Supermemory server
 binary (proprietary/lite) and LedgerMind's BUSL-1.1 `local/` plus closed Core
 are separate services: neither is linked into, nor redistributed as part of,
 this Apache-2.0 harness. BUSL and lite restrictions apply to those services,

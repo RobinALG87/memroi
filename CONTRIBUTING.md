@@ -1,43 +1,160 @@
 # Contributing to MemROI
 
-MemROI has one path: the Codex-style action-task session baselines
-(`harness/session_action_baselines.py`). Memory backends are the
-three built-ins in that module (`no_memory`, `raw_history`,
-`sqlite_fts5`); external memory systems are not integrated yet
-(see `docs/BENCHMARK_STANDARD_IDEAS.md`).
+MemROI measures memory systems for coding agents. The people best placed
+to check it are the developers of those systems, and their reports are
+the main way the benchmark gets better. This file says how to report a
+problem, how to send a fix for your own arm, and what happens to the
+results afterwards. (There is no public leaderboard or runs dataset
+yet; where this file describes one, it describes the target model in
+`GOVERNANCE.md`.)
 
-## Rules for changes
+Disclosure: the maintainer also develops LedgerMind, one of the arms
+(`GOVERNANCE.md`, "Conflict of interest"). Everything below applies to
+LedgerMind exactly as to every other arm.
 
-- Keep the protocol deterministic: scoring is typed assertion
-  rules over recorded action fields — no LLM judge, no semantic
-  similarity scores.
-- Gold (`expected`/`forbidden`) is used only by the scorer. The
-  provider and the memory backends must never see rubric gold,
-  probe answers, or future evidence; probe steps are read-only
-  and their answers are never ingested.
-- No privileged paths: every arm uses the same model, prompt,
-  budget guard, metering boundary, and attempt policy. Deviations
-  are declared, never hidden.
-- Offline by default: live calls require `mode: live`,
-  `allow_live`, a model, a positive budget cap, and `max_calls`,
-  with a budget check before every call. Tests never call a
-  network.
-- No credentials, local paths, or secrets in code, configs, or
-  bundle output. API keys come from the environment variable named
-  by `api_key_env` or from the file named by `provider_token_file`.
+## Reporting a problem
+
+Open an issue with one of the forms (Issues → New issue):
+
+| Form | Use it when |
+| --- | --- |
+| Arm setup bug | A memory system is not run the way its developer ships it: wrong default, missing shipped feature, wrong version, wrong wiring. |
+| Harness bug | MemROI's own code is wrong: runner, simulator, judge, budget guard, metering, pricing, verifier, cycle driver. |
+| Scoring or rubric dispute | A field was scored wrong, or the gold answer is wrong. |
+| Bias report | The benchmark favours or handicaps an arm, including LedgerMind. |
+
+A report is easiest to act on when it names the arm, the bundle (a local
+bundle path, or a bundle id from `docs/bundle-digests.json`), the probe id
+and field where it applies, and expected vs got. Security problems (a
+leaked key, private data in a bundle) go privately, as `SECURITY.md`
+says.
+
+## How arms are configured
+
+- **As shipped.** Each arm runs its product the way the developer ships
+  it: shipped defaults, shipped features (a reranker, a background
+  "dream", plugin instructions), shipped limits. MemROI does not add
+  features a product lacks and does not remove features it has. There is
+  no benchmark cap on what a memory injects; only the `sqlite_fts5`
+  baseline, which has no developer of its own, keeps a 4096-token
+  injection budget.
+- **Shared models.** Every arm uses the same generation model, agent
+  loop, budget guard, and metering boundary, and products that use a
+  reranker or embeddings get the shared local services, so no arm wins
+  by a bigger model. Declared differences remain: only the `sqlite_fts5`
+  baseline has a fixed 4096-token injection budget, and tool-backed arms
+  expose read-only search tools during a probe while auto-inject arms
+  recall once per probe. Exceptions are declared per arm.
+- **Local only.** Every arm runs locally or self-hosted. Cloud versions
+  of a product are not measured.
+- **Product bugs are not patched.** If the product itself has a bug, it
+  stays in the measurement and belongs upstream. Once a release fixes
+  it, send a PR that bumps the pin.
+- **Harness bugs are fixed.** If MemROI itself breaks a shipped default
+  (for example a run is shorter than a real session and a timer never
+  fires), that is our bug and we compensate for it.
+- **Every deviation is declared.** Anything that differs from the
+  shipped product is listed in the arm's `deviations[]` in the run
+  manifest and in the arm's backend module.
+
+The per-arm live scenario configs in `configs/scenarios/` follow the
+file names, not the arm ids, where they differ: `mem0_oss` runs from
+`all-mem0.json` and `claude_mem` from `all-claude-mem.json` (the
+baselines block is `all-baselines.json`; the rest are `all-<arm>.json`).
+`mini.json` and `all.json` cover six arms (the three built-ins plus
+`mem0_oss`, `ledgermind`, `reme`), not all fifteen.
+
+## Sending a fix for an arm
+
+1. Fork the repository and branch from `main`.
+2. Change only your arm: `configs/<arm>.json` and/or
+   `harness/<arm>_backend.py` (plus its `*_server.py` helper if it has
+   one). A version bump changes the pin and, where the config has one,
+   the digest.
+3. In the PR description, cite the upstream evidence for the shipped
+   behaviour: a file and line at a tag or commit, or the official docs.
+   "It scores better" is not evidence; "this is the default in release
+   X" is.
+4. Add or adjust a deterministic offline test (no network) for the new
+   behaviour.
+5. Run the checks below and sign off the commit (DCO).
+
+A fix is reviewed against the rules above, not against its effect on
+the score.
+
+## What happens to published results (target model)
+
+- A merged fix changes `main`, not published results. Once results are
+  published, their bundles and dataset tag stay as they are; nothing is
+  rescored retroactively (`GOVERNANCE.md`, "Seasons and the rulebook" —
+  a target model; no season artifacts are published yet).
+- Under that model, the affected arm would be rerun with the same
+  number of runs as the other arms, its new bundles and digests
+  published under a new dataset tag (only once a public runs dataset
+  exists), and the next leaderboard release would list the new row with
+  the tag it came from. The old row stays in history.
+- A fix to the rubric or the gold answers is a new protocol version,
+  and every arm is rerun under it.
+- A harness fix that affects several arms is handled the same way: every
+  affected arm is rerun for the next release.
+
+## Reproducing a result
+
+Anyone can reproduce a result from its local bundle (see "Verifying
+and reproducing a run" in `README.md`). Under the target governance
+model, an independent reproduction by someone other than the submitter
+is what moves an arm from Silver to Gold (`GOVERNANCE.md`, "Submissions
+and trust tiers"). When a public runs dataset exists, share bundles
+there (the planned upload flow is a pull request to that dataset) or
+as a dataset of your own, and open an issue that links them; until
+then, attach or link the local bundle you produced.
+
+## Rules for code changes
+
+- Scoring stays deterministic first: typed assertion rules over recorded
+  action fields. The semantic judge only reviews literally incorrect
+  `closed_literal` fields and can only upgrade them; its verdicts are
+  stored in the bundle and re-applied by the audit.
+- Gold (`expected`, plus probe-level `forbidden` guard values) is used
+  only by the scorer. The provider
+  and the memory systems never see rubric gold, probe answers, or future
+  evidence; probe steps are read-only and their answers are never
+  ingested.
+- No privileged paths: every arm uses the same agent model, prompt,
+  budget guard, metering boundary, and attempt policy.
+- Offline by default: live calls require `mode: live`, `allow_live`, a
+  model, a positive budget cap, and `max_calls`. Tests never call a
+  network. Offline/mock results are labelled self-tests (`self_test:
+  true` / `task_derived: true` where applicable), never presented as
+  accuracy.
+- No credentials, local paths, or secrets in code, configs, or bundle
+  output. API keys come from the environment variable named by
+  `api_key_env` or from the file named by `provider_token_file`.
+- Keep product-specific code out of the harness core: it belongs in the
+  arm's own backend module.
+- Hooks are declared configuration, not protocol: a scenario `hooks_file`
+  is pinned in the manifest (`harness/hooks.py`); undeclared hooks are
+  an undisclosed deviation.
+- Published bundle digests live in `docs/bundle-digests.json` (29
+  entries, append-only).
 
 ## Checklist for a pull request
 
 - [ ] Same corpus/rubric digests as the published files
       (pinned in `tests/test_session_action_runner.py`).
 - [ ] New behaviour has a deterministic offline test:
-      `pytest tests/ -q` green.
-- [ ] `python -m compileall -q harness tools examples/mini-15-rounds`.
-- [ ] Bundles still verify with the per-bundle verifier in
-      `harness/session_action_baselines.py`.
-- [ ] Offline mock results are labelled self-tests
-      (`self_test: true` / `task_derived: true` where applicable),
-      never presented as accuracy.
+      `python3 -m pytest tests/ -q` green (`pytest` is installed
+      separately; it is not part of the project extras).
+- [ ] `python3 -m compileall -q harness tools examples/mini-15-rounds`.
+- [ ] `python3 tools/check_data.py` passes and the corpus/rubric
+      digests still match `FROZEN_HASHES`.
+- [ ] Bundles still verify (`tools/audit_bundle.py`).
+- [ ] Documentation links resolve (`docs/README.md` is the index).
+- [ ] No stale project-version references in docs/CHANGELOG (the
+      benchmark version is 1.0.0; external product pins are not
+      project versions).
+- [ ] Deviations from the shipped product are declared.
+- [ ] `CHANGELOG.md` entry under the current version heading.
 
 ## Developer Certificate of Origin
 
@@ -47,13 +164,10 @@ All commits must be signed off:
 git commit -s -m "description"
 ```
 
-This adds `Signed-off-by: Name <email>` and certifies DCO 1.1: you authored
-the contribution or otherwise have the right to submit it under Apache-2.0.
-There is no CLA. Inbound and outbound licenses are both Apache-2.0 for code.
+This adds `Signed-off-by: Name <email>` and certifies DCO 1.1: you
+authored the contribution or otherwise have the right to submit it under
+Apache-2.0. There is no CLA. Inbound and outbound licenses are both
+Apache-2.0 for code.
 
-## Scope
-
-Keep product-specific code out of the harness core. No internal
-service clients, no privileged budgets, no vendor-only paths.
-Documentation changes must preserve the neutral tone and the
-disclosed conflict of interest in `GOVERNANCE.md`.
+Documentation changes must keep the neutral tone and the disclosed
+conflict of interest in `GOVERNANCE.md`.

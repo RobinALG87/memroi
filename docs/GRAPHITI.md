@@ -193,6 +193,12 @@ silently.
   runner passes `budget_tokens=None`). The field stays in every overlay
   as part of the shared template; it is the sqlite_fts5 baseline's cap.
 
+## Limits (this benchmark's config)
+
+From `configs/graphiti.json` (`limits`): `max_episodes_per_family` 240,
+`max_episodes_per_run` 4000, `episode_timeout_s` 900, `search_timeout_s`
+120, `startup_timeout_s` 120.
+
 ## Where the benchmark differs from a live MCP session
 
 - No MCP transport and no agent choosing what to store: every recorded
@@ -220,12 +226,15 @@ silently.
 
 ```bash
 # 1. Pinned MCP server checkout (only read, never run as a server).
-#    Without GRAPHITI_MCP_ROOT the arm reads <checkout>/mcp_server from
-#    ~/Проекты/memroi-env/graphiti-mcp-1.1.5 (configs/graphiti.json).
-git clone --branch mcp-v1.1.5 https://github.com/getzep/graphiti ~/Проекты/memroi-env/graphiti-mcp-1.1.5
+#    MEMROI_ENV_ROOT below is only this snippet's chosen checkout
+#    location (default $HOME/memroi-env); the arm itself never reads
+#    it. The arm learns the path from the exported GRAPHITI_MCP_ROOT;
+#    without that variable, configs/graphiti.json's own default applies.
+MEMROI_ENV_ROOT="${MEMROI_ENV_ROOT:-$HOME/memroi-env}"
+git clone --branch mcp-v1.1.5 https://github.com/getzep/graphiti "$MEMROI_ENV_ROOT/graphiti-mcp-1.1.5"
 # On the benchmark host, memroi-env/env.sh exports GRAPHITI_MCP_ROOT for
 # that checkout. Set it yourself for any other checkout:
-export GRAPHITI_MCP_ROOT=~/Проекты/memroi-env/graphiti-mcp-1.1.5/mcp_server
+export GRAPHITI_MCP_ROOT="$MEMROI_ENV_ROOT/graphiti-mcp-1.1.5/mcp_server"
 
 # 2. FalkorDB
 docker run -d --name memroi-falkordb -p 6379:6379 \

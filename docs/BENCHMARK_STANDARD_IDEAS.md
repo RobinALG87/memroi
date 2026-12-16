@@ -1,14 +1,21 @@
 # Benchmark-standard ideas (deferred)
 
-Status: **ideas parking lot, not the current roadmap.**
+Status (updated 2026-12-15): **ideas parking lot, not the current
+roadmap.** The benchmark contour itself now exists and has run:
+live runs through the canonical action-task protocol, presets and
+provider wiring are in place, and full cycles 1–3 have been produced
+(see `../CHANGELOG.md`). The axes sketched below (forgetting/privacy,
+scale, black-box) and leaderboard machinery remain **deferred — not
+implemented**. This file exists so the thinking is not lost.
 
-Precondition for everything below: the benchmark itself must work
-end-to-end in practice (live runs through the canonical plain
-protocol, presets, and provider wiring). Axes and leaderboard
-machinery are frozen until that is true. This file exists so the
-thinking is not lost; nothing here is implemented.
+One historical note: the "deterministic scoring without an LLM judge"
+frame in the sketches below predates the declared semantic judge
+(protocol v9 / rubric v3, upgrade-only over literally incorrect
+`closed_literal` fields; see [`EVALUATION_INTEGRITY.md`](EVALUATION_INTEGRITY.md)
+§1). Treat that phrase as a design fork recorded for the deferred
+axes, not as the current scoring rule.
 
-## Decisions already taken (in `GOVERNANCE.md`)
+## Decisions already taken (in [`../GOVERNANCE.md`](../GOVERNANCE.md))
 
 - Target: audited public leaderboard (MLPerf-style), single steward
   (sole control), credibility from reproducibility rather than an
@@ -26,13 +33,15 @@ thinking is not lost; nothing here is implemented.
   before each season, sets revealed after, pre-announced rotation.
 - Season rulebooks frozen per season (`RULES-<season>.md`);
   scoring never retroactive. Season artifacts (`AUDIT_LOG.md`,
-  submission registry) are prescribed by `GOVERNANCE.md` but not
-  yet created.
+  submission registry) are prescribed by
+  [`../GOVERNANCE.md`](../GOVERNANCE.md) but not yet created or
+  published (see the status banner there).
 
 ## Deferred axes (divisions), sketches only
 
 Common frame: one bundle/verifier/metering framework, deterministic
-scoring without an LLM judge, private probes from a parametric
+scoring without an LLM judge (historical sketch — see the design fork
+note in the status above), private probes from a parametric
 scenario generator with known ground truth (seeds held under the
 hash-commitment scheme above).
 

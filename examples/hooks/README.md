@@ -8,12 +8,55 @@ full example) and referenced from a scenario config by `hooks_file`.
 
 - One subprocess per hook invocation, `shell=False`, `cwd` = repository root.
 - The event payload arrives as one JSON object on **stdin** (compact, one
-  line). Envelope fields: `event`, `schema_version`, `seq`, `probe_id`,
+  line). Envelope fields (built in `HookDispatcher._payload`,
+  `harness/hooks.py`): `event`, `schema_version`, `seq`, `probe_id`,
   `task_id`, `arm`, `scenario_id`, `step`, `tool_call_id`, `action`, plus
-  per-event fields (see `harness/hooks.py` and the plan §5.2 table).
-  Memory text, prompts, conversation and raw provider replies never enter
-  the payload — only digests and counters. Action `parameters` do.
+  per-event fields. Memory text, prompts, conversation and raw provider
+  replies never enter the payload — only digests and counters. Action
+  `parameters` do (in `pre_tool_call`).
 - The script answers with one JSON object on **stdout** and exits 0.
+
+## Events
+
+`HOOK_EVENTS` in `harness/hooks.py`, in probe order:
+
+| Event | When | Extra payload fields | Effect |
+|---|---|---|---|
+| `session_start` | probe session starts | — (envelope only) | observe |
+| `memory_recalled` | after recall, in the runner | per-event fields at the call site | observe |
+| `pre_tool_call` | before the simulator executes an action | `parameters`, `summary`, `remaining_after`, `recorded_fields` | may `allow`/`block` (see Decisions) |
+| `post_tool_call` | after the simulator actually executed | per-event fields at the call site | observe |
+| `provider_error` | exactly once per failed provider act | `error` (secret-scrubbed, capped at 500 chars) | observe |
+| `session_end` | once per session (idempotent) | — (envelope only) | observe |
+
+`TOOL_EVENTS = (pre_tool_call, post_tool_call)`: only those two match on
+the action name (`match` is an `fnmatchcase` glob; for other events
+`match` must be `"*"`).
+
+## Minimal working example
+
+Add one key to a **copy** of a scenario config (the shipped configs are
+not modified for examples), pointing `hooks_file` at the full example
+registry shipped here:
+
+```json
+{
+  "hooks_file": "examples/hooks/hooks.example.json"
+}
+```
+
+Verified offline (2026-12-15) against the recording mock on the mini
+fixture: copy `configs/offline-mini.json` to `/tmp/offline-mini-hooks.json`,
+add the key above (and an `out_dir` under `/tmp` if you prefer), then run
+
+```bash
+python3 tools/run_session_baselines.py --config /tmp/offline-mini-hooks.json
+```
+
+The run's manifests then carry `hooks_enabled: true` and
+`hooks_file_sha256`, and hook invocations are recorded as `hook_events`
+in the bundle. The example scripts are `audit_log.py` (append-only JSONL
+logger) and the two `guard_*.py` pre-tool guards in this directory.
 
 ## Decisions
 

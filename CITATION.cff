@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use MemROI, please cite this software release."
 title: "MemROI: an open benchmark for current-state accuracy and lifecycle cost of agent memory"
-version: 0.3.2
-date-released: 2026-12-13
+version: 1.0.0
+date-released: 2026-12-15
 license: Apache-2.0
 license-url: https://github.com/sl4m3/memroi/blob/main/LICENSING.md
 authors:
@@ -18,8 +18,10 @@ abstract: >-
   usage is priced under an atomic budget guard and a shared TPM/RPM quota
   limiter. Three built-in arms (`no_memory`, `raw_history`, `sqlite_fts5`)
   run offline with a recording mock for self-tests; benchmark results come
-  from explicitly gated live runs, which also cover external memory
-  systems (mem0 OSS, LedgerMind, ReMe, Hindsight, Cognee, Supermemory).
+  from explicitly gated live runs, which also cover twelve external
+  systems (`mem0_oss`, `ledgermind`, `reme`, `hindsight`, `cognee`,
+  `claude_mem`, `memobase`, `honcho`, `letta`, `supermemory`, `graphiti`,
+  `langmem`).
 keywords:
   - agent-memory
   - benchmark

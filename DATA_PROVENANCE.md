@@ -1,4 +1,4 @@
-# Data provenance — MemROI v0.1
+# Data provenance — MemROI 1.0.0
 
 ## Origin
 
@@ -8,8 +8,11 @@ development set, not a held-out test set.
 
 | Property | Value |
 |---|---|
-| Original file digest (SHA-256, not published) | `1fd4d52163294f166fd481569bb6ab3f5654852ad0e3bdace72f74ce6158934f` |
-| Published derivative file digest | `92252708ab0ae7b11d6878d5a5f64589a920370e6d58997c80ea6f26e2b01e68` |
+| Original file digest (SHA-256, archived pilot; not published in this repository) | `1fd4d52163294f166fd481569bb6ab3f5654852ad0e3bdace72f74ce6158934f` |
+| Published `corpus.json` file digest (`FROZEN_HASHES`) | `4b21a0b8230557002d8fcb71c45255cfcf109fb9de795e6e51477479cec9ba04` |
+| Published `sessions.json` file digest (`FROZEN_HASHES`) | `8a32d0621da1266498cfc23b55ec9f3891edda805840e0b97192418549d21c05` |
+| Published `rubric.json` file digest (`FROZEN_HASHES`) | `fbae9fdcc4425027ca88d22e2b09fbe6b097f1b1c7cd5cd29e6c1b6084580e63` |
+| Internal `corpus["sha256"]` (canonical content digest) | `98160bb37b2ba49c2cfdf9de89855bac4a21c339531adbd5ca4dd974c22d7468` |
 | Scenarios | 12 |
 | Probes | 24 |
 | Checked fields | 110 |
@@ -27,12 +30,15 @@ replacement and the hashes derived from it; see `REDACTION.md`.
 
 ## Original vs derivative
 
-The archived pilot's `artifact-digests.json` and `summary.json` pin the
-**original corpus** (`1fd4d521…`). The corpus in
-`data/memory-lifecycle-2026-11-22/corpus.json` is the **derivative**
-(`92252708…`). Byte-level comparison between the two sets will therefore
-fail by design; this is recorded rather than hidden. The pilot is evidence
-that the protocol was run once, not a leaderboard on the published corpus.
+The archived pilot is not in this repository: its
+`artifact-digests.json` and `summary.json` pin the **original corpus**
+(`1fd4d521…`), and those pilot artifacts are not published here, so a
+byte-level comparison against them is not available from this tree.
+The corpus in `data/memory-lifecycle-2026-11-22/corpus.json` is the
+**derivative** after the username replacement in `REDACTION.md`; its
+file digest is pinned in `FROZEN_HASHES` (table above). The pilot is
+evidence that the protocol was run once, not a leaderboard on the
+published corpus.
 
 ## Consent and preserved cases
 
@@ -43,7 +49,7 @@ that the protocol was run once, not a leaderboard on the published corpus.
 | Author email and IP fragments | Unchanged | Consent confirmed |
 | Placeholders `[SECRET]`, `***`, `[REDACTED]`, `[LONG_IDENTIFIER]` | Unchanged | Not live values |
 | Absolute home-directory username | Replaced with `<user>` | Author's own local path |
-| Live secret values | None found in v0.1; replace with `<secret>` after rotation if ever found | Release security scan |
+| Live secret values | None found in the 1.0.0 release scan; replace with `<secret>` after rotation if ever found | Release security scan |
 
 No third-party identities were scrubbed. Context, errors and tool-call
 fragments were preserved because they define the task.
@@ -75,13 +81,13 @@ Each data directory has three files that must agree:
 - `rubric.json` holds the gold answers (`expected`) and accepted values
   per field. Agents never see it.
 
-`python tools/check_data.py` checks both shipped directories: the two
+`python3 tools/check_data.py` checks both shipped directories: the two
 digests, declared probe and field counts, the same probes in all three
 files, resolvable `rubric_ref`s, one in-range checkpoint per probe, an
 expected value for every scored field, and that every tool message
 answers an earlier tool call. The test suite runs the same check. After
 an intentional edit of `corpus.json`, run
-`python tools/check_data.py --fix-digest` to refresh the two digest
+`python3 tools/check_data.py --fix-digest` to refresh the two digest
 strings (nothing else is rewritten), then update the pinned file digests
 in this document and in `tests/test_session_action_runner.py`.
 
