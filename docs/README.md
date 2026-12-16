@@ -16,6 +16,7 @@ canonical details that the entry point links to.
 | [`BENCHMARK_STANDARD_IDEAS.md`](BENCHMARK_STANDARD_IDEAS.md) | Deferred axes (forgetting, scale, black-box) | Ideas parking lot, not a roadmap |
 | [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (104 entries, append-only; all 15 arms) | Registry data — do not edit by hand |
 | [memroi/memroi-runs](https://huggingface.co/datasets/memroi/memroi-runs) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
+| [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard) (HF Space) | Interactive static display of the `v9-season1` snapshot (source: [`../spaces/leaderboard/`](../spaces/leaderboard/)) | Published/display — not a source of data |
 
 The public runs dataset
 [`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
@@ -26,6 +27,7 @@ judge audit. Formal season artifacts (`RULES-<season>.md`,
 where `GOVERNANCE.md` mentions them, they describe the intended model.
 The digest registry now holds 104 entries (29 from the earlier cycles
 plus 75 `v9-season1` entries added 2026-12-15) and covers all 15 arms.
+The Space is a display of that snapshot, not a source of data.
 
 ## Version terminology
 

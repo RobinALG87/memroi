@@ -91,6 +91,12 @@ the score.
   nothing is rescored retroactively (`GOVERNANCE.md`, "Seasons and the
   rulebook" — the season-artifact parts remain a target model; no
   season artifacts are published yet).
+- The public leaderboard Space
+  [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
+  is display-only: it is updated only together with a new dataset
+  revision, from byte-identical copies in
+  `spaces/leaderboard/data/leaderboard.json` / `.csv` (their sha256
+  must match the revision), and it never recomputes results.
 - For future releases the same logic applies: the affected arm is
   rerun with the same number of runs as the other arms, its new
   bundles and digests are published under a new dataset tag, and the

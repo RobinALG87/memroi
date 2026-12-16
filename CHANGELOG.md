@@ -2,6 +2,12 @@
 
 ## 1.0.0 — 2026-12-15
 
+- **Public leaderboard Space:** added the interactive static Space
+  [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
+  (source: `spaces/leaderboard/`), displaying the published
+  `v9-season1` snapshot; the dataset remains the source of truth.
+  Display only — protocol, scoring, and data unchanged.
+
 - **Documentation overhaul; benchmark version 1.0.0 is the first version:**
   `README.md` restructured around an offline quick start and a compact
   15-arm matrix (LangMem details moved to `docs/LANGMEM.md`, Supermemory

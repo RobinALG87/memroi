@@ -10,7 +10,11 @@ corpus v5, 15 arms. Published runs (75 protocol v9 bundles: 15 arms ×
 audit are in the public dataset
 [`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
 (revision `v9-season1`); results are produced by gated live runs
-(below). See [`SECURITY.md`](SECURITY.md),
+(below). The published snapshot also has a public interactive display —
+the static leaderboard Space
+[`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
+(source: `spaces/leaderboard/`) — which shows that snapshot only; the
+dataset above remains the source of truth. See [`SECURITY.md`](SECURITY.md),
 [`CONTRIBUTING.md`](CONTRIBUTING.md), the documentation index
 [`docs/README.md`](docs/README.md), and [`CITATION.cff`](CITATION.cff).
 
@@ -246,11 +250,16 @@ and `analysis/` — the manual judge audit sidecars. The digest
 registry in `docs/bundle-digests.json` (104 entries, append-only) is
 the anchor tying published bundles to this repository.
 
-Boundary: there is no standalone leaderboard website, and the formal
-season artifacts (`RULES-<season>.md`, `AUDIT_LOG.md`, a submission
-registry file) are still **not published** — they remain the target
-model in [`GOVERNANCE.md`](GOVERNANCE.md). The dataset and the
-leaderboard snapshot above are published.
+Boundary: the interactive display of the snapshot is a static Space,
+[`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
+(source: `spaces/leaderboard/`); it shows the published revision only
+and never recomputes results — the dataset
+[`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
+remains the source of truth. The formal season artifacts
+(`RULES-<season>.md`, `AUDIT_LOG.md`, a submission registry file) are
+still **not published** — they remain the target model in
+[`GOVERNANCE.md`](GOVERNANCE.md). The dataset and the leaderboard
+snapshot above are published.
 
 ## Full-cycle driver
 
@@ -308,6 +317,9 @@ dispatcher: `harness/hooks.py`.
   per-arm sidecar templates (`configs/<arm>.json`).
 - `data/`, `examples/` — real and synthetic fixtures.
 - `docs/` — canonical details; start at [`docs/README.md`](docs/README.md).
+- `spaces/leaderboard/` — static source of the public leaderboard Space
+  [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
+  (display of the published snapshot in `memroi/memroi-runs`).
 
 ## Limitations
 
@@ -333,8 +345,9 @@ dispatcher: `harness/hooks.py`.
   `task_derived: true` where applicable), not model evaluations.
 - A leaderboard snapshot (5 repeats per arm) is published in
   [`memroi/memroi-runs`](https://huggingface.co/datasets/memroi/memroi-runs)
-  under `leaderboard/` (revision `v9-season1`); formal season
-  governance and season artifacts remain the target model in
+  under `leaderboard/` (revision `v9-season1`); the leaderboard Space
+  displays that published snapshot only, never new results. Formal
+  season governance and season artifacts remain the target model in
   [`GOVERNANCE.md`](GOVERNANCE.md). Deferred divisions
   (forgetting/privacy, scale/latency, black-box systems) are sketched
   in [`docs/BENCHMARK_STANDARD_IDEAS.md`](docs/BENCHMARK_STANDARD_IDEAS.md).

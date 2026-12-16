@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemROI Leaderboard — agent-memory benchmark snapshot</title>
+<meta name="description" content="Interactive leaderboard for the MemROI agent-memory benchmark: 15 arms, performance and cost bars, Pareto frontier, manual judge audit. Snapshot of dataset revision v9-season1.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141b30'/%3E%3Crect x='6' y='18' width='4' height='8' fill='hsl(210 85% 65%%)'/%3E%3Crect x='14' y='12' width='4' height='14' fill='hsl(18 85% 65%%)'/%3E%3Crect x='22' y='6' width='4' height='20' fill='hsl(354 85% 65%%)'/%3E%3C/svg%3E">
+<script>
+(function () {
+  try {
+    var saved = localStorage.getItem("memroi-theme");
+    var theme = saved || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
+  } catch (e) {
+    document.documentElement.setAttribute("data-theme", "dark");
+  }
+})();
+</script>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="#top" aria-label="MemROI — back to top">MemROI</a>
+    <nav class="topbar-nav" aria-label="Page sections">
+      <a href="#leaderboard">Leaderboard</a>
+      <a href="#pareto">Pareto</a>
+      <a href="#manual-audit">Manual audit</a>
+      <a href="#method">Method</a>
+      <a href="#data">Data</a>
+    </nav>
+    <div class="topbar-actions">
+      <button type="button" id="theme-toggle" class="theme-toggle" aria-pressed="false" aria-label="Switch to light theme">
+        <span id="theme-toggle-label">☀ Light</span>
+      </button>
+      <a href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset</a>
+    </div>
+  </div>
+  <div class="hero-band" aria-hidden="true"></div>
+</header>
+
+<main id="top" class="container">
+  <section class="hero" aria-labelledby="page-title">
+    <p class="badge-pill" id="hero-badge">MemROI benchmark snapshot</p>
+    <h1 id="page-title">MemROI Leaderboard</h1>
+    <p class="subtitle">Which agent-memory system preserves the current state of work at lower cost?</p>
+    <p class="chips" id="hero-chips">Loading snapshot data…</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#leaderboard">View the board</a>
+      <a class="btn" href="data/leaderboard.csv" download>Download CSV</a>
+      <a class="btn" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset</a>
+    </div>
+    <p class="snapshot-line" id="hero-snapshot-line"></p>
+    <div class="error-block" id="load-error" role="alert" hidden>
+      <strong>Could not load <code>data/leaderboard.json</code>.</strong>
+      The canonical file is in the dataset:
+      <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">leaderboard.json</a>
+      ·
+      <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">leaderboard.csv</a>
+    </div>
+    <noscript>
+      <div class="error-block" role="note">
+        <strong>JavaScript is disabled.</strong> The interactive board needs it, but the data is
+        available directly:
+        <a href="data/leaderboard.csv">leaderboard.csv</a> ·
+        <a href="data/leaderboard.json">leaderboard.json</a> ·
+        canonical copies in the dataset:
+        <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener">CSV</a>,
+        <a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener">JSON</a>.
+      </div>
+    </noscript>
+  </section>
+
+  <section id="leaderboard" aria-labelledby="leaderboard-title">
+    <h2 id="leaderboard-title">Leaderboard</h2>
+
+    <div class="panels">
+      <article class="card panel" aria-labelledby="perf-title">
+        <div class="panel-head">
+          <h3 id="perf-title">Performance</h3>
+          <div class="segmented" role="group" aria-label="Performance metric">
+            <button type="button" data-perf="judged" aria-pressed="true">Judged (headline)</button>
+            <button type="button" data-perf="manual" aria-pressed="false">Manual audit</button>
+          </div>
+        </div>
+        <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
+          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
+        <div id="perf-bars" class="bars" aria-label="Performance bars by arm"></div>
+        <p class="caption">Mean correct fields out of 110 over 5 repeats. In Manual-audit mode the small <code>Δ</code> is the mean manual-minus-judged delta.</p>
+      </article>
+
+      <article class="card panel" aria-labelledby="cost-title">
+        <div class="panel-head">
+          <h3 id="cost-title">Cost</h3>
+          <div class="segmented" role="group" aria-label="Cost mode">
+            <button type="button" data-costmode="run" aria-pressed="true">Cost per run</button>
+            <button type="button" data-costmode="field" aria-pressed="false">Cost per correct field</button>
+          </div>
+        </div>
+        <p class="shape-legend"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external
+          <span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in (hatched)</p>
+        <div id="cost-bars" class="bars" aria-label="Cost bars by arm"></div>
+        <div class="cost-ticks" id="cost-ticks" aria-hidden="true"></div>
+        <p class="caption">Mean USD over 5 repeats; <strong>log scale</strong>. Ticks are powers of ten.</p>
+      </article>
+    </div>
+
+    <div class="board-block">
+      <div class="panel-head table-head">
+        <h3>All arms</h3>
+        <div class="segmented" role="group" aria-label="Arm group filter">
+          <button type="button" data-filter="all" aria-pressed="true">All (<span id="count-all">15</span>)</button>
+          <button type="button" data-filter="built-in" aria-pressed="false">Built-in (<span id="count-builtin">3</span>)</button>
+          <button type="button" data-filter="external" aria-pressed="false">External (<span id="count-external">12</span>)</button>
+        </div>
+      </div>
+      <p class="caption" id="board-count"></p>
+      <div class="table-scroll">
+        <table id="board-table">
+          <thead>
+            <tr>
+              <th scope="col" data-sort="rank" aria-sort="ascending"><button type="button" data-sortbtn="rank">Rank <span class="sort-arrow" aria-hidden="true">▲</span></button></th>
+              <th scope="col" data-sort="arm"><button type="button" data-sortbtn="arm">Arm <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="judged"><button type="button" data-sortbtn="judged">Judged fields <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="manual"><button type="button" data-sortbtn="manual">Manual fields <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="probes"><button type="button" data-sortbtn="probes">Probes passed <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="upgrades"><button type="button" data-sortbtn="upgrades">Judge upgrades <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="cost"><button type="button" data-sortbtn="cost">Cost USD mean <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="memorycost"><button type="button" data-sortbtn="memorycost">Memory cost <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort="perfield"><button type="button" data-sortbtn="perfield">Cost / correct field <span class="sort-arrow" aria-hidden="true"></span></button></th>
+            </tr>
+          </thead>
+          <tbody id="board-body"></tbody>
+        </table>
+      </div>
+      <p class="caption">Click a column header to sort. Click an arm name to expand all 5 repeats. Ranks follow the headline judged metric.</p>
+    </div>
+  </section>
+
+  <section id="pareto" aria-labelledby="pareto-title">
+    <h2 id="pareto-title">Pareto frontier</h2>
+    <p class="section-intro">Up and to the left is better: higher field accuracy at lower cost. The stepped line joins the non-dominated arms for the selected metrics (computed from the snapshot data, not hard-coded).</p>
+    <div class="panel-head pareto-controls">
+      <div class="segmented" role="group" aria-label="Pareto accuracy metric">
+        <button type="button" data-pareto-acc="judged" aria-pressed="true">Judged accuracy</button>
+        <button type="button" data-pareto-acc="manual" aria-pressed="false">Manual accuracy</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Pareto cost metric">
+        <button type="button" data-pareto-cost="run" aria-pressed="true">Cost per run</button>
+        <button type="button" data-pareto-cost="field" aria-pressed="false">Cost per correct field</button>
+      </div>
+    </div>
+    <article class="card panel">
+      <div id="pareto-chart" class="pareto-chart" aria-label="Pareto frontier chart"></div>
+      <p class="shape-legend pareto-legend">
+        <span class="legend-item"><span class="marker marker-ext" style="--h:210" aria-hidden="true"></span> external arm</span>
+        <span class="legend-item"><span class="marker marker-builtin hatch" style="--h:42" aria-hidden="true"></span> built-in arm</span>
+        <span class="legend-item"><span class="front-swatch" id="pareto-legend-front" aria-hidden="true"></span> Pareto frontier</span>
+      </p>
+      <p class="caption" id="pareto-note"></p>
+    </article>
+  </section>
+
+  <section id="manual-audit" aria-labelledby="audit-title">
+    <h2 id="audit-title">Manual audit</h2>
+    <p class="section-intro">An independent manual review re-scored every judged field row against the rubric. The Manual columns on this page are the judged verdicts corrected by that review.</p>
+    <div class="audit-grid" id="audit-cards"></div>
+    <div class="audit-lower">
+      <article class="card panel">
+        <h3>Judge vs. manual review (confusion)</h3>
+        <table class="confusion-table">
+          <thead>
+            <tr><th scope="col">Manual \\ Judge</th><th scope="col">Judge: correct</th><th scope="col">Judge: incorrect</th></tr>
+          </thead>
+          <tbody id="confusion-body"></tbody>
+        </table>
+        <p class="caption">Rows are the manual verdict, columns the judge verdict, over the labeled rows.</p>
+      </article>
+      <article class="card panel">
+        <h3>What the audit changes</h3>
+        <p>Manual columns are the judged verdicts corrected by this independent review of the recorded values; the judge only upgrades literally-incorrect <code>closed_literal</code> fields.</p>
+        <p id="audit-note" class="caption"></p>
+        <p><a href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/analysis/manual_judge_audit_summary.json" target="_blank" rel="noopener">Full audit summary in the dataset ↗</a></p>
+      </article>
+    </div>
+  </section>
+
+  <section id="method" aria-labelledby="method-title">
+    <h2 id="method-title">Method</h2>
+    <ul class="method-list">
+      <li><strong>Protocol <span class="js-protocol">v9</span>:</strong> one wire action per step. The memory system under test is injected into <code>action_history</code> after <code>initial_observation</code>; everything else (agent loop, model, budget guard) is identical across arms.</li>
+      <li><strong>Scoring:</strong> deterministic <code>canonical-v1</code> literal pre-filter first, then the judge may only upgrade literally-incorrect <code>closed_literal</code> fields that carry a real recorded value. <code>quantity</code> and <code>csv_set</code> fields are never shown to the judge.</li>
+      <li><strong>Judge:</strong> by default the judge model is the agent model (<code>muse-ember-1.1</code>, temperature 0) — which is exactly why the manual audit above matters. Headline metric: <code>judged_fields_correct_mean</code>.</li>
+      <li><strong>Cost</strong> is agent + judge + metered memory, in USD. Memory metering differs by arm: <code>metered_proxy</code>, <code>metered_gateway_decision_telemetry</code> and <code>metered_generation_gate</code> statuses are declared per arm; built-in arms report no memory cost (<code>not_applicable</code>). Cost axis here is a log scale because run costs span roughly 100×.</li>
+      <li><strong>Repeats:</strong> each arm ran 5 times; bars and tables show means with min–max ranges. One run is one sample — treat small gaps cautiously.</li>
+    </ul>
+    <p class="method-links">
+      <a href="https://github.com/sl4m3/memroi/blob/main/docs/EVALUATION_INTEGRITY.md" target="_blank" rel="noopener">Evaluation integrity (§1, §6) ↗</a>
+      · <a href="https://github.com/sl4m3/memroi/blob/main/GOVERNANCE.md" target="_blank" rel="noopener">Governance ↗</a>
+      · <a href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener">Repository ↗</a>
+      · <a href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener">Dataset ↗</a>
+    </p>
+
+    <div class="limitations" aria-labelledby="limitations-title">
+      <h3 id="limitations-title">Limitations</h3>
+      <ul>
+        <li>The corpus is a development set, not a held-out test set — results can overfit it.</li>
+        <li>Gold labels come from a single reviewer; no second review is published.</li>
+        <li>5 repeats per arm is a small sample for strong claims.</li>
+        <li>The published manifests record 4 different git heads and 53/75 bundles with <code>git.dirty</code> — frozen evidence, not rewritten after the fact. Manifests also contain author-local paths.</li>
+        <li>Memory-side cost is not claimed for built-in arms; cross-arm cost comparisons inherit the per-arm metering differences above.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="data" aria-labelledby="data-title">
+    <h2 id="data-title">Data &amp; links</h2>
+    <p class="section-intro">Canonical files live in the dataset; the copies under <code>data/</code> on this Space are byte-identical snapshots of revision <code>v9-season1</code>.</p>
+    <div class="data-grid">
+      <a class="card data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1" target="_blank" rel="noopener"><strong>Dataset — revision v9-season1</strong><span>Full tree of the published snapshot</span></a>
+      <a class="card data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/runs" target="_blank" rel="noopener"><strong>Runs</strong><span>Published run bundles</span></a>
+      <a class="card data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/traces" target="_blank" rel="noopener"><strong>Traces + SHA256SUMS</strong><span>Recorded traces and their digests</span></a>
+      <a class="card data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/tree/v9-season1/analysis" target="_blank" rel="noopener"><strong>Analysis</strong><span>Including the manual judge audit summary</span></a>
+      <a class="card data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.json" target="_blank" rel="noopener"><strong>leaderboard.json (canonical)</strong><span>Source of all numbers on this page</span></a>
+      <a class="card data-card" href="https://huggingface.co/datasets/memroi/memroi-runs/blob/v9-season1/leaderboard/leaderboard.csv" target="_blank" rel="noopener"><strong>leaderboard.csv (canonical)</strong><span>Same snapshot as CSV, in the dataset</span></a>
+      <a class="card data-card" href="data/leaderboard.json" download><strong>leaderboard.json (Space copy)</strong><span>Byte-identical snapshot served by this Space</span></a>
+      <a class="card data-card" href="data/leaderboard.csv" download><strong>leaderboard.csv (Space copy)</strong><span>Download the board as CSV</span></a>
+      <a class="card data-card" href="https://github.com/sl4m3/memroi" target="_blank" rel="noopener"><strong>GitHub repository</strong><span>Code, harness, configs and docs</span></a>
+      <a class="card data-card" href="https://github.com/sl4m3/memroi/blob/main/docs/README.md" target="_blank" rel="noopener"><strong>Docs index</strong><span>Where everything is documented</span></a>
+      <a class="card data-card" href="https://github.com/sl4m3/memroi/blob/main/CITATION.cff" target="_blank" rel="noopener"><strong>CITATION.cff</strong><span>How to cite MemROI</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <p id="footer-meta">MemROI benchmark · dataset revision v9-season1 · Space code Apache-2.0 · data CC BY 4.0 · source: <code>spaces/leaderboard/</code> in the GitHub repo</p>
+  </div>
+</footer>
+
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<script src="assets/app.js"></script>
+</body>
+</html>
