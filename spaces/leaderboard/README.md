@@ -32,16 +32,20 @@ key `manual_fields_correct_mean` keeps its original name).
 
 ## Page structure
 
-1. **01 MemROI Index — memory histogram** — fixed headline index over the
-   13 memory arms, independent of the §03–§04 controls. Horizontal bars
-   are sorted by `I` descending; each bar is three segments
-   `A/3 + B/3 + G/3` (length `I` on a 0–100 scale) with a legend
-   (`Accuracy (A)`, `Build cost (B)`, `Agent cost (G)`), normalised
-   `A/B/G/I` shown to 1 decimal, and raw `P/110`, `$C_build`, `$C_agent`
-   in the row and tooltip. Reference anchors `raw_history` (baseline) and
-   `no_memory` (calibration) sit in a separate muted block, are not ranked,
-   and are included in the min/max ranges over all 15 arms. Fixed at
-   simulated empty-cache prices, `k = 1×`, mean of 5 repeats, judge
+1. **01 MemROI Index — memory vertical histogram** — fixed headline index
+   over the 13 memory arms, independent of the §03–§04 controls. Vertical
+   columns are sorted by `I` descending; each column is a single colour
+   (the arm colour) at height `I` on a 0–100 scale, with a thin whisker
+   and end caps showing the 5-repeat `min–max` range of `I_r` computed
+   from per-repeat accuracy and simulated prices under fixed min/max
+   normalisation over all 15 arms (descriptive range, not a confidence
+   interval). `A/B/G/I` and raw `P/110`, `$C_build`, `$C_agent` are shown
+   in the table below and in the tooltip/aria; there are no pattern fills
+   or stacked segments. Legend: column colour = arm, whisker = 5-repeat
+   range; equal weights 1/3. Reference anchors `raw_history` (baseline)
+   and `no_memory` (calibration) sit in a separate muted block, are not
+   ranked, and are included in the min/max ranges over all 15 arms. Fixed
+   at simulated empty-cache prices, `k = 1×`, mean of 5 repeats, judge
    excluded.
 2. **02 Verdict — Is memory worth it?** A fixed Layer 1 answer at
    λ=10, N=10, k=1× with simulated empty-cache prices (judge excluded),
@@ -125,6 +129,17 @@ arms is a local build at $0 (no API charge), not a discount: with the
 current data `sqlite_fts5` earns `B = 100` and sits at #2 in the index.
 Equal weights are an editorial choice and the normalisation is sensitive
 to extreme arms and anchors.
+
+The whisker over each column is the descriptive 5-repeat `min–max` range
+of `I_r`, not a confidence interval. For each repeat `r`,
+`A_r = 100 · P_r / 110`, and `B_r`/`G_r` use the same fixed min/max
+ranges of the arm means over all 15 arms, with a flat range scoring 100
+on every repeat; `I_r = (A_r + B_r + G_r) / 3` is unrounded and the
+displayed range is rounded to 2 decimals. The headline `I` stays the
+index computed from the mean fields (`I` is not replaced by the mean of
+`I_r`). Per-repeat values can fall outside the range of the arm means,
+so `B_r`/`G_r` are linear rather than clamped, which keeps
+`mean(I_r) = I` apart from snapshot rounding of the mean fields.
 
 With P/W/U the three means from the outcomes snapshot and the error
 penalty λ (a wrong field costs λ× an unknown field; λ = 1, 2, 5, 10 or

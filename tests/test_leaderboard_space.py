@@ -102,6 +102,8 @@ def test_no_upper_bound_or_not_metered_lexicon_in_space_files():
 
 
 def test_required_space_texts_and_structure():
+    import re
+
     html = (SPACE / "index.html").read_text(encoding="utf-8")
     readme = (SPACE / "README.md").read_text(encoding="utf-8")
     app = (ASSETS / "app.js").read_text(encoding="utf-8")
@@ -137,6 +139,45 @@ def test_required_space_texts_and_structure():
     ]
     for token in required:
         assert token.lower() in combined.lower(), token
+    # §01 vertical histogram / whisker / table tokens (all texts are English)
+    for token in [
+        "vertical",
+        "column",
+        "whisker",
+        "5-repeat",
+        "min–max",
+        "not a confidence interval",
+        "index-col",
+        "index-whisker",
+        "index-table",
+        "index-table-body",
+    ]:
+        assert token.lower() in combined.lower(), token
+    assert "column height = I" in html
+    assert "descriptive range, not a confidence interval" in html.lower()
+    assert "linear rather than clamped" in html
+    assert "Per-repeat values can fall outside the range of the arm means" in html
+    assert "mean(I_r) = I" in html
+    # No old pattern/segment vocabulary or CSS pattern primitives in §01
+    for name, text in _space_texts().items():
+        lowered = text.lower()
+        for banned in (
+            "repeating-linear-gradient",
+            "radial-gradient",
+            "index-seg-",
+            "index-seg-b",
+            "index-seg-g",
+            "index-track",
+            "swatch-b",
+            "swatch-g",
+            "--index-pat",
+            "(stripes)",
+            "(dots)",
+            "a/3 + b/3 + g/3",
+            "bar segments show",
+        ):
+            assert banned not in lowered, f"{name}: {banned}"
+        assert not re.search(r"\bstripes\b|\bdots\b", lowered), name
     # Layer structure and anchors
     for anchor in [
         'id="memroi-index"',
@@ -151,6 +192,8 @@ def test_required_space_texts_and_structure():
         'id="index-legend"',
         'id="index-ranges"',
         'id="index-references"',
+        'id="index-table"',
+        'id="index-table-body"',
         'id="index-caption"',
     ]:
         assert anchor in html, anchor
@@ -173,6 +216,7 @@ def test_required_space_texts_and_structure():
     ]:
         assert heading in html, heading
     import re as _re
+
     nav_match = _re.search(r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', html, _re.S)
     assert nav_match, "masthead nav missing"
     nav = nav_match.group(1)
@@ -186,17 +230,69 @@ def test_required_space_texts_and_structure():
     ]
     positions = [nav.index(item) for item in nav_order]
     assert positions == sorted(positions), "nav order"
-    for label in [">Index<", ">Verdict<", ">Why<", ">Robustness<", ">Method<", ">Data<"]:
+    for label in [
+        ">Index<",
+        ">Verdict<",
+        ">Why<",
+        ">Robustness<",
+        ">Method<",
+        ">Data<",
+    ]:
         assert label in nav, label
     # §01 rows inherit per-arm colours from ARM_META (armMetaOf fallback for rows without hue/lightL)
-    assert "if (x.hue == null && x.lightL == null && typeof x.arm === \"string\") return meta(x.arm);" in app
-    assert "function indexRowHtml(r)" in app and "armStyle(r)" in app and "markerHtml(r)" in app
-    assert "function indexRefRowHtml(r)" in app and "armStyle(r)" in app and "markerHtml(r)" in app
+    assert (
+        'if (x.hue == null && x.lightL == null && typeof x.arm === "string") return meta(x.arm);'
+        in app
+    )
+    assert (
+        "function indexRowHtml(r)" in app
+        and "armStyle(r)" in app
+        and "markerHtml(r)" in app
+    )
+    assert (
+        "function indexRefRowHtml(r)" in app
+        and "armStyle(r)" in app
+        and "markerHtml(r)" in app
+    )
+    assert "function indexColHtml(r)" in app
+    assert "function indexAxisHtml()" in app
+    assert "index-whisker-inner" in app and "index-range-inline" in app
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    for token in [
+        ".index-col",
+        ".index-bar",
+        ".index-whisker",
+        ".index-table",
+        ".index-chart-wrap",
+    ]:
+        assert token in style, token
     # §01 rendered from base snapshots, independent of controls
-    assert "state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated)" in app
+    assert (
+        "state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated)"
+        in app
+    )
     assert "function renderIndex()" in app
-    for ident in ['"index-chart"', '"index-references"', '"index-ranges"']:
+    for ident in [
+        '"index-chart"',
+        '"index-references"',
+        '"index-ranges"',
+        '"index-table-body"',
+    ]:
         assert ident in app, ident
+    # renderIndex and the error cleanup clear the table body too
+    render_index = app[
+        app.index("function renderIndex()") : app.index("/* ---------- §02 Verdict")
+    ]
+    assert (
+        "index-table-body" in render_index
+        and 'tableBody.innerHTML = ""' in render_index
+    )
+    empty_error = app[
+        app.index("function ensureDynamicEmptyOnError()") : app.index(
+            "Promise.allSettled(["
+        )
+    ]
+    assert '"index-table-body"' in empty_error
     assert (
         'id="efficiency"' not in html
         and 'id="performance-cost"' not in html
@@ -530,6 +626,36 @@ def _py_index(lb, fo, sim):
         r["B"] = lower(r["build"], b_min, b_max)
         r["G"] = lower(r["agent0"], a_min, a_max)
         r["I"] = (r["A"] + r["B"] + r["G"]) / 3.0
+
+    def lower_linear(value, lo, hi):
+        if not (hi > lo):
+            return 100.0
+        return 100.0 * (hi - value) / (hi - lo)
+
+    for r in rows:
+        o = out_by[r["arm"]]
+        s = sim_by[r["arm"]]
+        reps = len(o["correct_per_repeat"])
+        r["a_per_repeat"] = [
+            100.0 * o["correct_per_repeat"][j] / fields if fields > 0 else 0.0
+            for j in range(reps)
+        ]
+        r["b_per_repeat"] = [
+            lower_linear(s["memory_usd_per_repeat"][j], b_min, b_max)
+            for j in range(reps)
+        ]
+        r["g_per_repeat"] = [
+            lower_linear(s["agent_usd_per_repeat"][j], a_min, a_max)
+            for j in range(reps)
+        ]
+        r["i_per_repeat"] = [
+            (r["a_per_repeat"][j] + r["b_per_repeat"][j] + r["g_per_repeat"][j]) / 3.0
+            for j in range(reps)
+        ]
+        r["i_range"] = {
+            "min": min(r["i_per_repeat"]),
+            "max": max(r["i_per_repeat"]),
+        }
     ranked = sorted(
         [r for r in rows if r["role"] == "memory"],
         key=lambda r: (-r["I"], -r["A"], r["build"] + r["agent0"], r["arm"]),
@@ -626,6 +752,7 @@ const indexOut = {
     arm: r.arm, role: r.role, P: r.P, F: r.F, A: r.A, B: r.B, G: r.G, I: r.I,
     build: r.buildUsed, agent0: r.agent0, total: r.total, rank: r.rank,
     local_build: r.localBuild,
+    i_per_repeat: r.iPerRepeat, i_range: r.iRange,
   })),
   ranked: index.ranked.map((r) => r.arm),
   reference: index.reference.map((r) => r.arm),
@@ -714,7 +841,9 @@ def test_grid_matches_independent_python_model():
                     assert g["destructive"] == exp["destructive"], (
                         label + " destructive"
                     )
-                    assert g["local_build"] == exp["local_build"], label + " local_build"
+                    assert g["local_build"] == exp["local_build"], (
+                        label + " local_build"
+                    )
                     assert g["upper_bound"] is False, label + " no upperBound flag"
                     for i in range(5):
                         _close(
@@ -841,6 +970,32 @@ def test_memroi_index_matches_independent_python_and_control_table():
         _close(got["total"], exp["total"], 1e-12, label + " total")
         assert got["rank"] == exp["rank"], label + " rank"
         assert got["local_build"] == exp["local_build"], label + " local_build"
+        assert len(got["i_per_repeat"]) == 5, label + " i_per_repeat length"
+        for j in range(5):
+            _close(
+                got["i_per_repeat"][j],
+                exp["i_per_repeat"][j],
+                1e-12,
+                label + f" i_per_repeat[{j}]",
+            )
+        _close(
+            got["i_range"]["min"], exp["i_range"]["min"], 1e-12, label + " i_range min"
+        )
+        _close(
+            got["i_range"]["max"], exp["i_range"]["max"], 1e-12, label + " i_range max"
+        )
+        assert got["i_range"]["min"] <= got["i_range"]["max"], (
+            label + " i_range ordered"
+        )
+        assert got["i_range"]["min"] <= got["I"] <= got["i_range"]["max"], (
+            label + " I inside i_range"
+        )
+        mean_ir = sum(got["i_per_repeat"]) / 5
+        # 1e-6 covers snapshot rounding of the mean fields (max diff ~5.7e-7).
+        _close(mean_ir, got["I"], 1e-6, label + " mean(I_r) ~ I")
+        # sqlite_fts5 has $0 build on every repeat -> B_r = 100 everywhere
+        if got["arm"] == "sqlite_fts5":
+            assert all(v == 100.0 for v in exp["b_per_repeat"]), "sqlite B_r = 100"
     # Control table (plan §3.3), one-decimal display values
     control = {
         "ledgermind": (1, 96.7, 77.3, 95.8, 89.9),
@@ -892,6 +1047,28 @@ def test_memroi_index_matches_independent_python_and_control_table():
     _close(node["ranges"]["agent"]["max"], 0.2441337, 1e-9, "agent max")
     for key in ("A", "B", "G"):
         _close(node["weights"][key], 1.0 / 3.0, 1e-12, "index weight " + key)
+    # Control 5-repeat min–max ranges (descriptive range, not a confidence interval)
+    control_ranges = {
+        "ledgermind": (89.13, 90.23),
+        "sqlite_fts5": (88.23, 88.54),
+        "langmem": (85.53, 86.78),
+        "hindsight": (85.49, 86.79),
+        "mem0_oss": (85.35, 86.07),
+        "claude_mem": (82.44, 83.35),
+        "honcho": (81.07, 81.80),
+        "reme": (79.08, 82.80),
+        "memobase": (68.27, 74.20),
+        "graphiti": (69.22, 72.07),
+        "letta": (66.21, 70.70),
+        "cognee": (63.56, 69.76),
+        "supermemory": (41.96, 48.71),
+        "raw_history": (66.64, 66.71),
+        "no_memory": (66.63, 66.69),
+    }
+    for arm, (lo, hi) in control_ranges.items():
+        got = by_arm[arm]
+        _close(got["i_range"]["min"], lo, 0.01, arm + " range min")
+        _close(got["i_range"]["max"], hi, 0.01, arm + " range max")
 
 
 def test_csv_view_uses_local_build_and_no_upper_bound_wording():

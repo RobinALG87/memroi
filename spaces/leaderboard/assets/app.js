@@ -112,6 +112,7 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function fmt1(v) { return v == null ? "—" : Number(v).toFixed(1); }
+function fmt2(v) { return v == null ? "—" : Number(v).toFixed(2); }
 function fmtPct(frac) { return frac == null ? "—" : (Number(frac) * 100).toFixed(2) + "%"; }
 function fmtPct1(frac) { return frac == null ? "—" : (Number(frac) * 100).toFixed(1) + "%"; }
 function fmtFields(v) {
@@ -385,22 +386,26 @@ function clearVerdictWithError(message) {
 }
 
 /* ---------- §01 MemROI Index (fixed, independent of controls) ---------- */
+function indexRangeText(r) {
+  return fmt2(r.iRange.min) + "–" + fmt2(r.iRange.max);
+}
 function indexTip(r, reference) {
   const ranges = state.index.ranges;
-  const partsA = r.A / 3, partsB = r.B / 3, partsG = r.G / 3;
+  const repVals = r.iPerRepeat.map((v) => fmt2(v)).join(", ");
   const lines = [];
   lines.push((reference ? "Reference anchor, not ranked" : "Rank " + r.rank) +
     " · MemROI Index I = " + fmt1(r.I));
-  lines.push("A = 100 × P / " + r.F + " = 100 × " + fmt1(r.P) + " / " + r.F + " = " + fmt1(r.A) +
+  lines.push("A (Accuracy) = 100 × P / " + r.F + " = 100 × " + fmt1(r.P) + " / " + r.F + " = " + fmt1(r.A) +
     " (correct_mean P = " + fmt1(r.P) + "/" + r.F + ")");
-  lines.push("B = 100 × (max C_build − C_build) / (max C_build − min C_build) = 100 × (" +
+  lines.push("B (Build cost) = 100 × (max C_build − C_build) / (max C_build − min C_build) = 100 × (" +
     fmtMoney(ranges.build.max) + " − " + fmtMoney(r.buildUsed) + ") / (" +
     fmtMoney(ranges.build.max) + " − " + fmtMoney(ranges.build.min) + ") = " + fmt1(r.B));
-  lines.push("G = 100 × (max C_agent − C_agent) / (max C_agent − min C_agent) = 100 × (" +
+  lines.push("G (Agent cost) = 100 × (max C_agent − C_agent) / (max C_agent − min C_agent) = 100 × (" +
     fmtMoney(ranges.agent.max) + " − " + fmtMoney(r.agent0) + ") / (" +
     fmtMoney(ranges.agent.max) + " − " + fmtMoney(ranges.agent.min) + ") = " + fmt1(r.G));
-  lines.push("Equal weights 1/3: A/3 = " + fmt1(partsA) + " + B/3 = " + fmt1(partsB) +
-    " + G/3 = " + fmt1(partsG) + " = I = " + fmt1(r.I));
+  lines.push("Equal weights 1/3: I = (A + B + G) / 3 = " + fmt1(r.I));
+  lines.push("5-repeat I range (min–max): " + indexRangeText(r) +
+    " (descriptive range, not a confidence interval; fixed min/max normalisation over all 15 arms; repeats: " + repVals + ")");
   lines.push("C_build = " + fmtMoney(r.buildUsed) + (r.localBuild ? " · local build (no API charge)" : "") +
     " · C_agent = " + fmtMoney(r.agent0));
   lines.push("simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded");
@@ -415,14 +420,16 @@ function indexAria(r, reference) {
   const prefix = reference ? "Reference anchor, not ranked. " : "Rank " + r.rank + ". ";
   return prefix + r.arm + ": MemROI Index I " + fmt1(r.I) + " of 100 = Accuracy A " + fmt1(r.A) +
     " + Build cost B " + fmt1(r.B) + " + Agent cost G " + fmt1(r.G) +
-    " with equal weights 1/3 (A/3 " + fmt1(r.A / 3) + " + B/3 " + fmt1(r.B / 3) +
-    " + G/3 " + fmt1(r.G / 3) + " = " + fmt1(r.I) + "). P " + fmt1(r.P) + " of " + r.F +
-    " correct fields; C_build " + fmtMoney(r.buildUsed) + "; C_agent " + fmtMoney(r.agent0) + "." +
+    " with equal weights 1/3, I = (A + B + G) / 3 = " + fmt1(r.I) + ". 5-repeat I range " +
+    fmt2(r.iRange.min) + " to " + fmt2(r.iRange.max) +
+    " (descriptive min–max range over 5 repeats, not a confidence interval; fixed min/max normalisation over all 15 arms). P " +
+    fmt1(r.P) + " of " + r.F + " correct fields; C_build " + fmtMoney(r.buildUsed) +
+    "; C_agent " + fmtMoney(r.agent0) + "." +
     " Ranges over all " + state.index.rows.length + " arms (anchors included): C_build " +
     fmtMoney(ranges.build.min) + "–" + fmtMoney(ranges.build.max) + ", C_agent " +
     fmtMoney(ranges.agent.min) + "–" + fmtMoney(ranges.agent.max) + "." +
     (r.localBuild ? " Local build (no API charge)." : "") +
-    " Bar length = I = (A + B + G) / 3. Simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded." +
+    " Column height = I on a 0–100 scale; whisker = 5-repeat min–max of I_r. Simulated empty-cache prices, k=1×, mean of 5 repeats, judge excluded." +
     (reference ? " Reference anchors only: not ranked; included in the min/max ranges." : "");
 }
 function indexRawHtml(r) {
@@ -436,20 +443,42 @@ function indexMetricsHtml(r) {
     '</span><span class="index-val">' + esc(fmt1(pair[1])) + "</span></span>"
   ).join("");
 }
+function indexAxisHtml() {
+  return '<div class="index-axis" aria-hidden="true">' + [0, 25, 50, 75, 100].map((v) =>
+    '<span class="index-gridline" style="bottom:' + v + '%"></span>' +
+    '<span class="index-y-label" style="bottom:' + v + '%">' + v + "</span>"
+  ).join("") + "</div>";
+}
+function indexColHtml(r) {
+  const m = meta(r.arm);
+  const style = armStyle(r) + ";--v:" + r.I.toFixed(4) + ";--lo:" + r.iRange.min.toFixed(4) + ";--hi:" + r.iRange.max.toFixed(4);
+  return '<div class="index-col" role="listitem" tabindex="0" style="' + style + '" data-arm="' + esc(r.arm) +
+    '" data-tip="' + esc(indexTip(r, false)) + '" aria-label="' + esc(indexAria(r, false)) + '">' +
+    '<div class="index-col-plot">' +
+    '<span class="index-bar" aria-hidden="true"></span>' +
+    '<span class="index-whisker" aria-hidden="true"></span>' +
+    '<span class="index-whisker-inner" aria-hidden="true"></span>' +
+    "</div>" +
+    '<div class="index-col-label">' +
+    '<span class="index-rank mono">' + esc(String(r.rank)) + "</span>" +
+    markerHtml(r) +
+    '<span class="arm-id">' + esc(r.arm) + "</span>" +
+    '<span class="arm-badge">' + esc(m.group) + "</span>" +
+    "</div></div>";
+}
 function indexRowHtml(r) {
   const m = meta(r.arm);
-  return '<div class="index-row" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
+  return '<tr class="index-row" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
     '" data-tip="' + esc(indexTip(r, false)) + '" aria-label="' + esc(indexAria(r, false)) + '">' +
-    '<span class="index-rank mono">' + esc(String(r.rank)) + "</span>" +
-    '<div class="index-name">' + markerHtml(r) +
+    '<td class="index-rank-cell mono">' + esc(String(r.rank)) + "</td>" +
+    '<td><div class="index-name">' + markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(m.group) + " · " + esc(m.kindLabel) + "</span>" +
-    indexRawHtml(r) + "</div>" +
-    '<span class="index-track" aria-hidden="true">' +
-    '<span class="index-seg index-seg-a" style="width:' + (r.A / 3).toFixed(4) + '%"></span>' +
-    '<span class="index-seg index-seg-b" style="width:' + (r.B / 3).toFixed(4) + '%"></span>' +
-    '<span class="index-seg index-seg-g" style="width:' + (r.G / 3).toFixed(4) + '%"></span>' +
-    "</span>" +
-    '<div class="index-values" aria-hidden="true">' + indexMetricsHtml(r) + "</div></div>";
+    indexRawHtml(r) + "</div></td>" +
+    '<td class="index-num">' + esc(fmt1(r.A)) + "</td>" +
+    '<td class="index-num">' + esc(fmt1(r.B)) + "</td>" +
+    '<td class="index-num">' + esc(fmt1(r.G)) + "</td>" +
+    '<td class="index-num index-i">' + esc(fmt1(r.I)) + "</td>" +
+    '<td class="index-range-cell"><span class="index-range-inline">' + esc(indexRangeText(r)) + "</span></td></tr>";
 }
 function indexRefRowHtml(r) {
   const roleLabel = r.role === "baseline" ? "baseline" : "calibration";
@@ -458,21 +487,28 @@ function indexRefRowHtml(r) {
     '<div class="index-name">' + markerHtml(r) +
     '<span class="arm-id">' + esc(r.arm) + '</span><span class="arm-badge">' + esc(roleLabel) +
     " · reference anchor, not ranked</span>" + indexRawHtml(r) + "</div>" +
-    '<div class="index-values" aria-hidden="true">' + indexMetricsHtml(r) + "</div></div>";
+    '<div class="index-ref-metrics"><div class="index-values" aria-hidden="true">' + indexMetricsHtml(r) + "</div>" +
+    '<span class="index-range-inline" aria-hidden="true">5-repeat min–max ' + esc(indexRangeText(r)) + "</span></div></div>";
 }
 function renderIndex() {
   const chart = document.getElementById("index-chart");
   const refs = document.getElementById("index-references");
   const rangesEl = document.getElementById("index-ranges");
-  if (!chart && !refs && !rangesEl) return;
+  const tableBody = document.getElementById("index-table-body");
+  if (!chart && !refs && !rangesEl && !tableBody) return;
   const idx = state.index;
   if (!idx) {
     if (chart) chart.innerHTML = "";
     if (refs) refs.innerHTML = "";
     if (rangesEl) rangesEl.textContent = "";
+    if (tableBody) tableBody.innerHTML = "";
     return;
   }
-  if (chart) chart.innerHTML = idx.ranked.map(indexRowHtml).join("");
+  if (chart) {
+    chart.innerHTML = '<div class="index-plot">' + indexAxisHtml() +
+      '<div class="index-cols">' + idx.ranked.map(indexColHtml).join("") + "</div></div>";
+  }
+  if (tableBody) tableBody.innerHTML = idx.ranked.map(indexRowHtml).join("");
   if (refs) {
     refs.innerHTML = '<p class="index-ref-head">Reference anchors — not ranked (included in min/max ranges)</p>' +
       '<div class="index-ref-list" role="list" aria-label="Reference anchors, not ranked">' +
@@ -482,7 +518,7 @@ function renderIndex() {
     rangesEl.textContent = "Ranges over all " + idx.rows.length + " arms (anchors included): C_build min " +
       fmtMoney(idx.ranges.build.min) + " · max " + fmtMoney(idx.ranges.build.max) +
       " · C_agent min " + fmtMoney(idx.ranges.agent.min) + " · max " + fmtMoney(idx.ranges.agent.max) +
-      " · weights A 1/3, B 1/3, G 1/3 · F = " + idx.ranges.F + " fields";
+      " · weights A 1/3, B 1/3, G 1/3 · F = " + idx.ranges.F + " fields · repeats 5";
   }
 }
 
@@ -1470,7 +1506,7 @@ function showSimulatedError() {
   clearVerdictWithError("Not rendered: data/cost-simulated.json failed validation or could not load — no booked-as-simulated fallback is shown.");
 }
 function ensureDynamicEmptyOnError() {
-  for (const id of ["index-chart", "index-references", "index-ranges", "verdict-body", "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body", "spread-body", "booked-body", "roi-bars", "roi-curves", "cost-stack"]) {
+  for (const id of ["index-chart", "index-references", "index-ranges", "index-table-body", "verdict-body", "triangle-body", "perf-body", "cost-body", "lambda-body", "nstar-body", "spread-body", "booked-body", "roi-bars", "roi-curves", "cost-stack"]) {
     const el = document.getElementById(id);
     if (el) el.innerHTML = "";
   }

@@ -340,16 +340,25 @@ function independentIndex(lbArg, foArg, simArg) {
       total: s.memory_usd_mean + s.agent_usd_mean,
       rank: null,
       localBuild: role === "memory" && Array.isArray(a.memory_cost_status) && a.memory_cost_status.includes("not_applicable"),
+      pRepeat: o.correct_per_repeat, buildRepeat: s.memory_usd_per_repeat, agentRepeat: s.agent_usd_per_repeat,
     };
   });
   const minB = Math.min(...raw.map((r) => r.buildUsed)), maxB = Math.max(...raw.map((r) => r.buildUsed));
   const minA = Math.min(...raw.map((r) => r.agent0)), maxA = Math.max(...raw.map((r) => r.agent0));
   const lower = (v, lo, hi) => (hi > lo ? Math.min(100, Math.max(0, 100 * (hi - v) / (hi - lo))) : 100);
+  const lowerLinear = (v, lo, hi) => (hi > lo ? 100 * (hi - v) / (hi - lo) : 100);
   for (const r of raw) {
     r.A = fields > 0 ? 100 * r.P / fields : 0;
     r.B = lower(r.buildUsed, minB, maxB);
     r.G = lower(r.agent0, minA, maxA);
     r.I = (r.A + r.B + r.G) / 3;
+    r.iPerRepeat = r.pRepeat.map((p, j) => {
+      const A_r = fields > 0 ? 100 * p / fields : 0;
+      const B_r = lowerLinear(r.buildRepeat[j], minB, maxB);
+      const G_r = lowerLinear(r.agentRepeat[j], minA, maxA);
+      return (A_r + B_r + G_r) / 3;
+    });
+    r.iRange = { min: Math.min(...r.iPerRepeat), max: Math.max(...r.iPerRepeat) };
   }
   const ranked = raw.filter((r) => r.role === "memory").slice().sort((x, y) =>
     (y.I - x.I) || (y.A - x.A) || ((x.buildUsed + x.agent0) - (y.buildUsed + y.agent0)) || x.arm.localeCompare(y.arm));
@@ -384,6 +393,18 @@ for (const r of idx.rows) {
   ok(r.localBuild === e.localBuild, "index localBuild " + r.arm);
   if (e.rank === null) ok(r.rank === null, "index rank null " + r.arm);
   else approx(r.rank, e.rank, 1e-12, "index rank " + r.arm);
+  ok(Array.isArray(r.iPerRepeat) && r.iPerRepeat.length === 5, "index iPerRepeat length " + r.arm);
+  for (let j = 0; j < 5; j++) {
+    ok(Number.isFinite(r.iPerRepeat[j]), "index iPerRepeat finite " + r.arm + " repeat " + j);
+    approx(r.iPerRepeat[j], e.iPerRepeat[j], 1e-12, "index iPerRepeat " + r.arm + " repeat " + j);
+  }
+  approx(r.iRange.min, e.iRange.min, 1e-12, "index iRange min " + r.arm);
+  approx(r.iRange.max, e.iRange.max, 1e-12, "index iRange max " + r.arm);
+  ok(r.iRange.min <= r.iRange.max, "index iRange ordered " + r.arm);
+  ok(r.iRange.min <= r.I && r.I <= r.iRange.max, "index I inside iRange " + r.arm);
+  const meanIr = r.iPerRepeat.reduce((sum, v) => sum + v, 0) / r.iPerRepeat.length;
+  /* 1e-6 covers snapshot rounding of the mean fields (max diff ~5.7e-7); synthetic fixtures use 1e-12. */
+  approx(meanIr, r.I, 1e-6, "index mean(I_r) ~ I " + r.arm);
 }
 approx(idx.ranges.F, 110, 1e-12, "index ranges F");
 approx(idx.ranges.build.min, 0, 1e-12, "index build min");
@@ -417,6 +438,33 @@ ok(noIdx.A === 0 && noIdx.B === 100 && noIdx.G === 100 && noIdx.rank === null, "
 approx(rawIdx.I, 200 / 3, 1e-12, "raw_history anchor I");
 approx(noIdx.I, 200 / 3, 1e-12, "no_memory anchor I");
 
+/* Control 5-repeat I_r min–max from the plan (descriptive range, 2 decimals) */
+const controlRanges = {
+  ledgermind: [89.13, 90.23], sqlite_fts5: [88.23, 88.54],
+  langmem: [85.53, 86.78], hindsight: [85.49, 86.79],
+  mem0_oss: [85.35, 86.07], claude_mem: [82.44, 83.35],
+  honcho: [81.07, 81.80], reme: [79.08, 82.80],
+  memobase: [68.27, 74.20], graphiti: [69.22, 72.07],
+  letta: [66.21, 70.70], cognee: [63.56, 69.76],
+  supermemory: [41.96, 48.71], raw_history: [66.64, 66.71],
+  no_memory: [66.63, 66.69],
+};
+for (const [arm, vals] of Object.entries(controlRanges)) {
+  const r = idxBy.get(arm);
+  approx(r.iRange.min, vals[0], 0.01, arm + " control iRange min");
+  approx(r.iRange.max, vals[1], 0.01, arm + " control iRange max");
+}
+/* sqlite_fts5: $0 build on every repeat -> B_r = 100 on every repeat */
+const sqlOut = outByArm.get("sqlite_fts5");
+const sqlSim = simByArm.get("sqlite_fts5");
+for (let j = 0; j < 5; j++) {
+  ok(sqlSim.memory_usd_per_repeat[j] === 0, "sqlite repeat " + j + " build is 0");
+  const A_r = 100 * sqlOut.correct_per_repeat[j] / F;
+  const G_r = 100 * (idx.ranges.agent.max - sqlSim.agent_usd_per_repeat[j]) /
+    (idx.ranges.agent.max - idx.ranges.agent.min);
+  approx(sqlIdx.iPerRepeat[j], (A_r + 100 + G_r) / 3, 1e-12, "sqlite iPerRepeat uses B_r=100 repeat " + j);
+}
+
 /* Dynamic ranges: mutate simulated data (per-repeat, mean, total) and validate */
 const mutatedSim = cloneSim();
 const supEntry = mutatedSim.arms.find((a) => a.arm === "supermemory");
@@ -436,6 +484,11 @@ for (const r of mutatedIdx.rows) {
   approx(r.B, e.B, 1e-12, "mutated B " + r.arm);
   approx(r.G, e.G, 1e-12, "mutated G " + r.arm);
   approx(r.I, e.I, 1e-12, "mutated I " + r.arm);
+  for (let j = 0; j < 5; j++) {
+    approx(r.iPerRepeat[j], e.iPerRepeat[j], 1e-12, "mutated iPerRepeat " + r.arm + " repeat " + j);
+  }
+  approx(r.iRange.min, e.iRange.min, 1e-12, "mutated iRange min " + r.arm);
+  approx(r.iRange.max, e.iRange.max, 1e-12, "mutated iRange max " + r.arm);
 }
 approx(mutatedIdx.ranges.build.max, 0.52180661, 1e-9, "mutated build max changes to cognee");
 ok(Math.abs(mutatedIdx.ranked.find((r) => r.arm === "supermemory").B - idxBy.get("supermemory").B) > 1, "mutated build changes supermemory B");
@@ -460,20 +513,59 @@ const flatLb = { fields_total: 110, arms: [
   { arm: "no_memory", memory_cost_status: ["not_applicable"] },
 ] };
 const flatOutcomes = { fields_total: 110, arms: [
-  { arm: "raw_history", correct_mean: 110 },
-  { arm: "a", correct_mean: 55 },
-  { arm: "no_memory", correct_mean: 0 },
+  { arm: "raw_history", correct_mean: 110, correct_per_repeat: [110, 110, 110, 110, 110] },
+  { arm: "a", correct_mean: 55, correct_per_repeat: [55, 55, 55, 55, 55] },
+  { arm: "no_memory", correct_mean: 0, correct_per_repeat: [0, 0, 0, 0, 0] },
 ] };
 const flatSim = { arms: [
-  { arm: "raw_history", memory_usd_mean: 0, agent_usd_mean: 1 },
-  { arm: "a", memory_usd_mean: 0, agent_usd_mean: 1 },
-  { arm: "no_memory", memory_usd_mean: 0, agent_usd_mean: 1 },
+  { arm: "raw_history", memory_usd_mean: 0, agent_usd_mean: 1,
+    memory_usd_per_repeat: [0, 0, 0, 0, 0], agent_usd_per_repeat: [1, 1, 1, 1, 1] },
+  { arm: "a", memory_usd_mean: 0, agent_usd_mean: 1,
+    memory_usd_per_repeat: [0, 0, 0, 0, 0], agent_usd_per_repeat: [1, 1, 1, 1, 1] },
+  { arm: "no_memory", memory_usd_mean: 0, agent_usd_mean: 1,
+    memory_usd_per_repeat: [0, 0, 0, 0, 0], agent_usd_per_repeat: [1, 1, 1, 1, 1] },
 ] };
 const flatIdx = M.memroiIndex(flatLb, flatOutcomes, flatSim);
 ok(flatIdx.rows.every((r) => r.B === 100 && r.G === 100), "flat ranges yield B=G=100 for all rows");
 approx(flatIdx.rows.find((r) => r.arm === "a").I, (50 + 100 + 100) / 3, 1e-12, "flat row I");
 ok(flatIdx.rows.find((r) => r.arm === "a").localBuild === false, "metered arm localBuild false");
 ok(flatIdx.rows.find((r) => r.arm === "raw_history").localBuild === false, "reference arm localBuild false");
+/* Flat ranges -> B_r = G_r = 100 on every repeat; I_r linear and equal to I */
+for (const r of flatIdx.rows) {
+  ok(Array.isArray(r.iPerRepeat) && r.iPerRepeat.length === 5, "flat iPerRepeat length " + r.arm);
+  ok(r.iRange.min === r.I && r.iRange.max === r.I, "flat iRange equals I " + r.arm);
+  for (let j = 0; j < 5; j++) {
+    approx(r.iPerRepeat[j], r.I, 1e-12, "flat iPerRepeat " + r.arm + " repeat " + j);
+  }
+  const meanIr = r.iPerRepeat.reduce((sum, v) => sum + v, 0) / 5;
+  approx(meanIr, r.I, 1e-12, "flat mean(I_r) equals I " + r.arm);
+}
+/* Synthetic varying prices: unclamped linear per-repeat scores keep mean(I_r) == I */
+const linOutcomes = {
+  fields_total: 110,
+  arms: [
+    { arm: "raw_history", correct_mean: 109.4, correct_per_repeat: [110, 108, 110, 109, 110] },
+    { arm: "a", correct_mean: 55, correct_per_repeat: [50, 60, 55, 57, 53] },
+    { arm: "no_memory", correct_mean: 0, correct_per_repeat: [0, 0, 0, 0, 0] },
+  ],
+};
+const linSim = { arms: [
+  { arm: "raw_history", memory_usd_mean: 0.2, agent_usd_mean: 1.0,
+    memory_usd_per_repeat: [0.1, 0.3, 0.2, 0.15, 0.25],
+    agent_usd_per_repeat: [0.9, 1.1, 1.0, 0.95, 1.05] },
+  { arm: "a", memory_usd_mean: 2.0, agent_usd_mean: 0.5,
+    memory_usd_per_repeat: [1.5, 2.5, 2.0, 1.8, 2.2],
+    agent_usd_per_repeat: [0.4, 0.6, 0.5, 0.45, 0.55] },
+  { arm: "no_memory", memory_usd_mean: 0.0, agent_usd_mean: 0.25,
+    memory_usd_per_repeat: [0, 0, 0, 0, 0],
+    agent_usd_per_repeat: [0.2, 0.3, 0.25, 0.22, 0.28] },
+] };
+const linIdx = M.memroiIndex(flatLb, linOutcomes, linSim);
+for (const r of linIdx.rows) {
+  const meanIr = r.iPerRepeat.reduce((sum, v) => sum + v, 0) / 5;
+  approx(meanIr, r.I, 1e-12, "linear mean(I_r) equals I " + r.arm);
+  ok(r.iRange.min <= r.I && r.I <= r.iRange.max, "linear I inside iRange " + r.arm);
+}
 
 /* Missing/invalid index inputs throw instead of silently falling back */
 const badIdxOutcomes = JSON.parse(JSON.stringify(fo));
@@ -501,6 +593,84 @@ const boolSim = JSON.parse(JSON.stringify(flatSim));
 boolSim.arms[1].agent_usd_mean = true;
 throws(() => M.memroiIndex(flatLb, flatOutcomes, boolSim), /finite/, "index boolean agent");
 throws(() => M.memroiIndex(lb, outcomes, { arms: "nope" }), /Map or an object/, "index malformed simulated");
+
+/* Per-repeat validation directly inside memroiIndex */
+const cloneFlatOutcomes = () => JSON.parse(JSON.stringify(flatOutcomes));
+const cloneFlatSim = () => JSON.parse(JSON.stringify(flatSim));
+const cloneFlatLb = () => JSON.parse(JSON.stringify(flatLb));
+throws(() => {
+  const o = cloneFlatOutcomes(); delete o.arms[1].correct_per_repeat;
+  M.memroiIndex(flatLb, o, flatSim);
+}, /memroiIndex: a correct_per_repeat must have 5 entries/, "per-repeat missing correct_per_repeat");
+throws(() => {
+  const s = cloneFlatSim(); delete s.arms[1].memory_usd_per_repeat;
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a memory_usd_per_repeat must have 5 entries/, "per-repeat missing memory_usd_per_repeat");
+throws(() => {
+  const s = cloneFlatSim(); delete s.arms[1].agent_usd_per_repeat;
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a agent_usd_per_repeat must have 5 entries/, "per-repeat missing agent_usd_per_repeat");
+throws(() => {
+  const l = cloneFlatLb(); l.repeats_per_arm = 5;
+  const o = cloneFlatOutcomes(); o.arms[1].correct_per_repeat.pop();
+  M.memroiIndex(l, o, flatSim);
+}, /memroiIndex: a correct_per_repeat must have 5 entries/, "per-repeat correct length mismatch");
+throws(() => {
+  const s = cloneFlatSim(); s.arms[1].memory_usd_per_repeat.pop();
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a memory_usd_per_repeat must have 5 entries/, "per-repeat build length mismatch");
+throws(() => {
+  const s = cloneFlatSim(); s.arms[1].agent_usd_per_repeat.pop();
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a agent_usd_per_repeat must have 5 entries/, "per-repeat agent length mismatch");
+throws(() => {
+  const o = cloneFlatOutcomes(); o.arms[1].correct_per_repeat[2] = NaN;
+  M.memroiIndex(flatLb, o, flatSim);
+}, /memroiIndex: a correct_per_repeat\[2\]: expected a finite number/, "per-repeat NaN correct");
+throws(() => {
+  const o = cloneFlatOutcomes(); o.arms[1].correct_per_repeat[2] = "55";
+  M.memroiIndex(flatLb, o, flatSim);
+}, /memroiIndex: a correct_per_repeat\[2\]: expected a finite number/, "per-repeat string correct");
+throws(() => {
+  const o = cloneFlatOutcomes(); o.arms[1].correct_per_repeat[2] = true;
+  M.memroiIndex(flatLb, o, flatSim);
+}, /memroiIndex: a correct_per_repeat\[2\]: expected a finite number/, "per-repeat boolean correct");
+throws(() => {
+  const s = cloneFlatSim(); s.arms[1].memory_usd_per_repeat[0] = "0";
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a memory_usd_per_repeat\[0\]: expected a finite number/, "per-repeat string build");
+throws(() => {
+  const s = cloneFlatSim(); s.arms[1].agent_usd_per_repeat[0] = true;
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a agent_usd_per_repeat\[0\]: expected a finite number/, "per-repeat boolean agent");
+throws(() => {
+  const s = cloneFlatSim(); s.arms[1].memory_usd_per_repeat[1] = -0.001;
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a memory_usd_per_repeat must be >= 0/, "per-repeat negative build");
+throws(() => {
+  const s = cloneFlatSim(); s.arms[1].agent_usd_per_repeat[1] = -0.001;
+  M.memroiIndex(flatLb, flatOutcomes, s);
+}, /memroiIndex: a agent_usd_per_repeat must be >= 0/, "per-repeat negative agent");
+throws(() => {
+  const o = cloneFlatOutcomes(); o.arms[1].correct_per_repeat[0] = -1;
+  M.memroiIndex(flatLb, o, flatSim);
+}, /memroiIndex: a correct_per_repeat must be within 0\.\.110/, "per-repeat correct below 0");
+throws(() => {
+  const o = cloneFlatOutcomes(); o.arms[1].correct_per_repeat[0] = 111;
+  M.memroiIndex(flatLb, o, flatSim);
+}, /memroiIndex: a correct_per_repeat must be within 0\.\.110/, "per-repeat correct above F");
+throws(() => {
+  const l = cloneFlatLb(); l.repeats_per_arm = 4;
+  M.memroiIndex(l, flatOutcomes, flatSim);
+}, /memroiIndex: raw_history correct_per_repeat must have 4 entries/, "repeats_per_arm mismatch");
+throws(() => {
+  const l = cloneFlatLb(); l.repeats_per_arm = 0;
+  M.memroiIndex(l, flatOutcomes, flatSim);
+}, /memroiIndex: repeats_per_arm must be a positive integer/, "repeats_per_arm invalid");
+throws(() => {
+  const l = cloneFlatLb(); l.repeats_per_arm = true;
+  M.memroiIndex(l, flatOutcomes, flatSim);
+}, /memroiIndex: repeats_per_arm must be a positive integer/, "repeats_per_arm boolean");
 
 /* compareIndexRows tie-breaks and validation */
 const rowOf = (arm, I, A, b, a) => ({ arm, I, A, buildUsed: b, agent0: a });
@@ -540,6 +710,19 @@ throws(() => M.validateOutcomes(lb, badFo), /sum|mismatch/, "outcomes sum/mean e
 const badFo2 = JSON.parse(JSON.stringify(fo));
 badFo2.arms[1].correct_per_repeat.pop();
 throws(() => M.validateOutcomes(lb, badFo2), /must have 5 entries/, "outcomes repeat length");
+/* Outcomes per-repeat values must be real numbers (numeric strings / booleans reject) */
+const strRepeatFo = JSON.parse(JSON.stringify(fo));
+strRepeatFo.arms[0].correct_per_repeat[0] = String(strRepeatFo.arms[0].correct_per_repeat[0]);
+throws(() => M.validateOutcomes(lb, strRepeatFo), /expected a finite number/, "outcomes numeric string per-repeat rejected");
+const boolRepeatFo = JSON.parse(JSON.stringify(fo));
+boolRepeatFo.arms[0].incorrect_per_repeat[0] = false;
+throws(() => M.validateOutcomes(lb, boolRepeatFo), /expected a finite number/, "outcomes boolean per-repeat rejected");
+const rangeRepeatFo = JSON.parse(JSON.stringify(fo));
+rangeRepeatFo.arms[0].unknown_per_repeat[0] = 111;
+throws(() => M.validateOutcomes(lb, rangeRepeatFo), /within 0\.\.110/, "outcomes range per-repeat rejected");
+const strSim = cloneSim();
+strSim.arms[1].memory_usd_per_repeat[0] = String(strSim.arms[1].memory_usd_per_repeat[0]);
+throws(() => M.validateSimulated(lb, strSim), /expected a finite number/, "simulated numeric string per-repeat rejected");
 
 M.validateOutcomes(lb, (() => { const c = JSON.parse(JSON.stringify(fo)); c.dataset = "memroi/memroi-runs"; return c; })());
 throws(() => M.validateOutcomes(lb, (() => { const c = JSON.parse(JSON.stringify(fo)); c.dataset = "memroi/other"; return c; })()), /dataset/, "outcomes dataset alias");

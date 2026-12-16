@@ -108,8 +108,16 @@ function validateOutcomes(lb, fo) {
       if (!Array.isArray(o[key]) || o[key].length !== repeats) {
         throw new Error("field-outcomes: " + key + " must have " + repeats + " entries for " + arm.arm);
       }
-      if (!o[key].every((v) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= F)) {
-        throw new Error("field-outcomes: invalid " + key + " values for " + arm.arm);
+      for (let i = 0; i < repeats; i++) {
+        const v = o[key][i];
+        if (!isNumber(v)) {
+          throw new Error("field-outcomes: invalid " + key + " values for " + arm.arm +
+            ": " + key + "[" + i + "] expected a finite number, got " + JSON.stringify(v));
+        }
+        if (v < 0 || v > F) {
+          throw new Error("field-outcomes: invalid " + key + " values for " + arm.arm +
+            ": " + key + "[" + i + "] must be within 0.." + F + ", got " + v);
+        }
       }
     }
     for (let i = 0; i < repeats; i++) {
@@ -470,6 +478,19 @@ function lowerIsBetterScore(value, min, max) {
   return Math.min(100, Math.max(0, score));
 }
 
+/* Linear lower-is-better score for per-repeat I_r: same fixed mean-based
+   min/max ranges, flat range -> 100, but no clamping (a repeat may sit
+   outside the range of the arm means), so mean(I_r) stays linear in the
+   mean fields. */
+function lowerIsBetterRepeatScore(value, min, max) {
+  if (!isNumber(value) || !isNumber(min) || !isNumber(max)) {
+    throw new Error("lowerIsBetterRepeatScore: expected finite numbers, got " +
+      JSON.stringify([value, min, max]));
+  }
+  if (!(max > min)) return INDEX_RANGE_ZERO_SCORE;
+  return 100 * (max - value) / (max - min);
+}
+
 function compareIndexRows(a, b) {
   for (const pair of [["a", a], ["b", b]]) {
     const label = pair[0], row = pair[1];
@@ -519,6 +540,19 @@ function memroiIndex(leaderboard, outcomes, simulated) {
     throw new Error("memroiIndex: fields_total must be a non-negative finite number, got " + JSON.stringify(rawF));
   }
   const F = rawF;
+  let repeats;
+  if (leaderboard.repeats_per_arm != null) {
+    const rawRepeats = leaderboard.repeats_per_arm;
+    const n = typeof rawRepeats === "boolean" ? NaN : Number(rawRepeats);
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1) {
+      throw new Error("memroiIndex: repeats_per_arm must be a positive integer, got " + JSON.stringify(rawRepeats));
+    }
+    repeats = n;
+  }
+  const indexRepeatCount = (pRepeat) => {
+    if (repeats != null) return repeats;
+    return Array.isArray(pRepeat) && pRepeat.length ? pRepeat.length : 5;
+  };
   const rawRows = leaderboard.arms.map((lbArm) => {
     if (!lbArm || typeof lbArm.arm !== "string" || !lbArm.arm) {
       throw new Error("memroiIndex: leaderboard arm entry must have a name");
@@ -528,6 +562,36 @@ function memroiIndex(leaderboard, outcomes, simulated) {
     if (!out) throw new Error("memroiIndex: missing outcome for " + arm);
     const simArm = simByArm instanceof Map ? simByArm.get(arm) : simByArm[arm];
     if (!simArm) throw new Error("memroiIndex: missing simulated price for " + arm);
+    const repeatCount = indexRepeatCount(out.correct_per_repeat);
+    const pRepeat = [];
+    if (!Array.isArray(out.correct_per_repeat) || out.correct_per_repeat.length !== repeatCount) {
+      throw new Error("memroiIndex: " + arm + " correct_per_repeat must have " + repeatCount + " entries");
+    }
+    for (let j = 0; j < repeatCount; j++) {
+      const v = finiteIndexNumber(out.correct_per_repeat[j], arm + " correct_per_repeat[" + j + "]");
+      if (v < 0 || v > F) {
+        throw new Error("memroiIndex: " + arm + " correct_per_repeat must be within 0.." + F + ", got " + v);
+      }
+      pRepeat.push(v);
+    }
+    const buildRepeat = [];
+    if (!Array.isArray(simArm.memory_usd_per_repeat) || simArm.memory_usd_per_repeat.length !== repeatCount) {
+      throw new Error("memroiIndex: " + arm + " memory_usd_per_repeat must have " + repeatCount + " entries");
+    }
+    for (let j = 0; j < repeatCount; j++) {
+      const v = finiteIndexNumber(simArm.memory_usd_per_repeat[j], arm + " memory_usd_per_repeat[" + j + "]");
+      if (v < 0) throw new Error("memroiIndex: " + arm + " memory_usd_per_repeat must be >= 0");
+      buildRepeat.push(v);
+    }
+    const agentRepeat = [];
+    if (!Array.isArray(simArm.agent_usd_per_repeat) || simArm.agent_usd_per_repeat.length !== repeatCount) {
+      throw new Error("memroiIndex: " + arm + " agent_usd_per_repeat must have " + repeatCount + " entries");
+    }
+    for (let j = 0; j < repeatCount; j++) {
+      const v = finiteIndexNumber(simArm.agent_usd_per_repeat[j], arm + " agent_usd_per_repeat[" + j + "]");
+      if (v < 0) throw new Error("memroiIndex: " + arm + " agent_usd_per_repeat must be >= 0");
+      agentRepeat.push(v);
+    }
     const P = finiteIndexNumber(out.correct_mean, arm + " correct_mean");
     if (P < 0 || P > F) {
       throw new Error("memroiIndex: " + arm + " correct_mean must be within 0.." + F + ", got " + P);
@@ -548,6 +612,9 @@ function memroiIndex(leaderboard, outcomes, simulated) {
       total: buildUsed + agent0,
       rank: null,
       localBuild: role === "memory" && statusRaw.indexOf("not_applicable") !== -1,
+      pRepeat: pRepeat,
+      buildRepeat: buildRepeat,
+      agentRepeat: agentRepeat,
     };
   });
   const buildMin = minOf(rawRows.map((r) => r.buildUsed));
@@ -563,6 +630,18 @@ function memroiIndex(leaderboard, outcomes, simulated) {
     r.B = B;
     r.G = G;
     r.I = (A + B + G) / 3;
+    const iPerRepeat = [];
+    for (let j = 0; j < r.pRepeat.length; j++) {
+      const A_r = F > 0 ? (100 * r.pRepeat[j]) / F : 0;
+      const B_r = lowerIsBetterRepeatScore(r.buildRepeat[j], buildMin, buildMax);
+      const G_r = lowerIsBetterRepeatScore(r.agentRepeat[j], agentMin, agentMax);
+      iPerRepeat.push((A_r + B_r + G_r) / 3);
+    }
+    r.iPerRepeat = iPerRepeat;
+    r.iRange = { min: minOf(iPerRepeat), max: maxOf(iPerRepeat) };
+    delete r.pRepeat;
+    delete r.buildRepeat;
+    delete r.agentRepeat;
   }
   const ranked = rawRows.filter((r) => r.role === "memory").slice().sort(compareIndexRows);
   ranked.forEach((r, i) => { r.rank = i + 1; });

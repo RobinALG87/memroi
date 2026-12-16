@@ -121,20 +121,38 @@
 
   <section id="memroi-index" aria-labelledby="index-title">
     <h2 id="index-title"><span class="sec-no">01</span>MemROI Index — memory histogram</h2>
-    <p class="section-intro" id="index-intro">Fixed headline index over the 13 memory arms: three normalised axes 0–100 and equal weights 1/3 (editorial aggregate). Uses simulated empty-cache prices at k = 1×, means over 5 repeats, judge excluded; independent of N, λ, k, filter and sort controls.</p>
-    <p class="layer-fixed" id="index-assumptions"><strong>Fixed:</strong> simulated empty-cache prices, judge excluded; k = 1×; mean of 5 repeats; 13 ranked memory arms; equal weights 1/3 (Accuracy A, Build cost B, Agent cost G); does not depend on the §03–§04 controls.</p>
+    <p class="section-intro" id="index-intro">Fixed headline index over the 13 memory arms: vertical columns sorted by I descending, each column in the arm colour at height I on a 0–100 scale, with a whisker showing the 5-repeat min–max range of I_r (descriptive range, not a confidence interval). Three normalised axes 0–100 with equal weights 1/3 (editorial aggregate); A, B, G and raw P / C_build / C_agent are listed in the table below. Uses simulated empty-cache prices at k = 1×, means over 5 repeats, judge excluded; independent of N, λ, k, filter and sort controls.</p>
+    <p class="layer-fixed" id="index-assumptions"><strong>Fixed:</strong> simulated empty-cache prices, judge excluded; k = 1×; mean of 5 repeats; 13 ranked memory arms; equal weights 1/3 (Accuracy A, Build cost B, Agent cost G); vertical columns = I on a 0–100 scale; whisker = 5-repeat min–max of I_r (descriptive range, not a confidence interval); per-repeat B_r/G_r are linear rather than clamped (mean headline scores are 0–100); A/B/G shown in the table below; does not depend on the §03–§04 controls.</p>
     <div class="index-panel panel">
-      <div class="index-legend shape-legend" id="index-legend" aria-label="MemROI Index bar legend">
-        <span class="legend-item"><span class="index-swatch index-swatch-a" aria-hidden="true"></span>Accuracy (A) · 1/3 (solid)</span>
-        <span class="legend-item"><span class="index-swatch index-swatch-b" aria-hidden="true"></span>Build cost (B) · 1/3 (stripes)</span>
-        <span class="legend-item"><span class="index-swatch index-swatch-g" aria-hidden="true"></span>Agent cost (G) · 1/3 (dots)</span>
-        <span class="legend-note">Bar length = I = (A + B + G) / 3</span>
+      <div class="index-legend shape-legend" id="index-legend" aria-label="MemROI Index legend">
+        <span class="legend-item"><span class="index-swatch index-swatch-arm" aria-hidden="true"></span>Arm colour · single column = I on a 0–100 scale</span>
+        <span class="legend-item"><span class="index-swatch index-swatch-whisker" aria-hidden="true"></span>Whisker = 5-repeat min–max of I_r (descriptive range, not a confidence interval)</span>
+        <span class="legend-note">I = (A + B + G) / 3 with equal weights 1/3 · Accuracy (A), Build cost (B), Agent cost (G) and raw P / C_build / C_agent in the table below</span>
       </div>
-      <div id="index-chart" class="index-chart" role="list" aria-label="Ranked memory arms by MemROI Index"></div>
+      <div class="index-chart-wrap">
+        <div id="index-chart" class="index-chart" role="list" aria-label="Ranked memory arms by MemROI Index (vertical columns, 0–100 scale)"></div>
+      </div>
+      <div class="index-axis-note caption">Vertical scale 0–100; columns sorted by I descending (ranks 1–13). Whiskers show the 5-repeat min–max of I_r (not a confidence interval).</div>
       <p class="caption index-ranges" id="index-ranges"></p>
+      <div class="table-scroll index-table-scroll">
+        <table id="index-table" class="index-table">
+          <thead>
+            <tr>
+              <th scope="col">Rank</th>
+              <th scope="col">Arm</th>
+              <th scope="col">A</th>
+              <th scope="col">B</th>
+              <th scope="col">G</th>
+              <th scope="col">I</th>
+              <th scope="col">I 5-repeat range</th>
+            </tr>
+          </thead>
+          <tbody id="index-table-body"></tbody>
+        </table>
+      </div>
       <div id="index-references" class="index-references" aria-label="Reference anchors, not ranked"></div>
     </div>
-    <p class="caption" id="index-caption">A = 100 × P / 110, where P = correct_mean (P = 0 for no_memory, P = 110 for raw_history). B = 100 × (max C_build − C_build) / (max C_build − min C_build) and G = 100 × (max C_agent − C_agent) / (max C_agent − min C_agent), with min/max over all 15 arms including both reference anchors; each score is 0–100, a lower cost scores higher, and a zero range (max = min) scores 100. C_build = memory_usd_mean and C_agent = agent_usd_mean from cost-simulated.json (simulated empty-cache prices, k = 1×, mean of 5 repeats, judge excluded). Local computation and storage are not billed as an API charge; sqlite_fts5 has a local build at $0 (no API charge), and that $0 enters the formulas as its C_build. I = (A + B + G) / 3 is an editorial aggregate with equal weights 1/3, not a separate measurement; computed from unrounded values and displayed to 1 decimal. Bar segments show A/3 + B/3 + G/3 = I. Sort / tie-break: I descending, then A descending, then C_build + C_agent ascending, then arm name; ranks 1..13. Not ranked: raw_history (baseline ceiling, 110/110 correct, A = 100) and no_memory (calibration, 0 correct, A = 0) — reference anchors only; anchors are included in the min/max ranges. Equal weights are an editorial choice and min/max scores are sensitive to extreme arms and anchors (see Limitations in §05).</p>
+    <p class="caption" id="index-caption">Vertical columns show I = (A + B + G) / 3 on a 0–100 scale (column height = I, colour = arm); the whisker shows the 5-repeat min–max range of I_r computed from per-repeat accuracy and simulated prices with fixed min/max normalisation over all 15 arms (descriptive range, not a confidence interval). A, B, G are listed in the table below. A = 100 × P / 110, where P = correct_mean (P = 0 for no_memory, P = 110 for raw_history). B = 100 × (max C_build − C_build) / (max C_build − min C_build) and G = 100 × (max C_agent − C_agent) / (max C_agent − min C_agent), with min/max over all 15 arms including both reference anchors; each mean score is 0–100, a lower cost scores higher, and a zero range (max = min) scores 100. C_build = memory_usd_mean and C_agent = agent_usd_mean from cost-simulated.json (simulated empty-cache prices, k = 1×, mean of 5 repeats, judge excluded). Local computation and storage are not billed as an API charge; sqlite_fts5 has a local build at $0 (no API charge), and that $0 enters the formulas as its C_build. I = (A + B + G) / 3 is an editorial aggregate with equal weights 1/3, not a separate measurement; computed from unrounded values and displayed to 1 decimal. Per-repeat I_r = (A_r + B_r + G_r) / 3 uses the same fixed mean min/max ranges over all 15 arms, with per-repeat A_r = 100 × P_r / 110. Per-repeat values can fall outside the range of the arm means, so B_r/G_r are linear rather than clamped, which keeps mean(I_r) = I apart from snapshot rounding of the mean fields; a flat range scores 100 on every repeat, and all per-repeat I_r values in this snapshot lie within 0–100. I_r is unrounded and the 5-repeat min–max range is displayed to 2 decimals. Sort / tie-break: I descending, then A descending, then C_build + C_agent ascending, then arm name; ranks 1..13. Not ranked: raw_history (baseline ceiling, 110/110 correct, A = 100) and no_memory (calibration, 0 correct, A = 0) — reference anchors only, shown in a separate muted block below; anchors are included in the min/max ranges. Equal weights are an editorial choice and min/max scores are sensitive to extreme arms and anchors (see Limitations in §05).</p>
   </section>
 
   <section id="verdict" aria-labelledby="verdict-title">
