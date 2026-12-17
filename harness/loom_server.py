@@ -412,7 +412,12 @@ class LoomServer:
                 f"LOOM_OPENAI_BASE_URL={route_base}",
                 f"LOOM_ANTHROPIC_BASE_URL={route_base}",
                 f"LOOM_LLM_MODEL={cfg.llm_model}",
-                "LOOM_CONFLICT_RESOLVER_MODEL=",
+                # Explicit run model, not "": the resolver's client
+                # (get_llm_client_without_fallback) does not implement the
+                # catalogued "" = llm_model semantics and sent model=""
+                # (400s in the prelim full run; diagnosis in
+                # .opencode/analysis/loom-empty-model-diagnosis-2026-12-17.md).
+                f"LOOM_CONFLICT_RESOLVER_MODEL={cfg.llm_model}",
                 "LOOM_SESSION_BRIEF_LLM_MODEL=",
                 "LOOM_RETRIEVAL_JUDGE_MODEL=",
                 "LOOM_CODE_BISECT_LLM_RERANK_MODEL=",

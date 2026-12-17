@@ -337,6 +337,10 @@ def test_start_order_env_files_and_preflight(tmp_path, monkeypatch, secrets) -> 
         assert "LOOM_CODE_INTEL_ENABLED=false" in joined
         assert "LOOM_ADOPTION_TELEMETRY_ENABLED=false" in joined
         assert "LOOM_LLM_PROVIDER=local" in joined
+        # Conflict resolver explicitly on the run model (never empty,
+        # never disabled): the empty value sent model="" upstream.
+        assert "LOOM_CONFLICT_RESOLVER_MODEL=muse-ember-1.1" in joined
+        assert "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED" not in joined
         assert "LOOM_OPENAI_BASE_URL=http://host.docker.internal:" in joined
         assert "LOOM_ANTHROPIC_BASE_URL=http://host.docker.internal:" in joined
         assert "LOOM_EMBEDDING_PROVIDER=compatible" in joined

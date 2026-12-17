@@ -117,10 +117,17 @@ requires both hosted roots — `LOOM_OPENAI_BASE_URL` and
 provider selected, so both name the route too; phase-A smoke finding);
 job-model defaults that would
 otherwise name vendor models are emptied onto the run model
-(`LOOM_CONFLICT_RESOLVER_MODEL=`, `LOOM_SESSION_BRIEF_LLM_MODEL=`,
-`LOOM_RETRIEVAL_JUDGE_MODEL=`, code/tracker rerank jobs likewise),
-and `LOOM_MEMORY_EXTRACT_VERIFY_MODELS` names the run model so the
-durability verify stays on. Embeddings:
+(`LOOM_SESSION_BRIEF_LLM_MODEL=`, `LOOM_RETRIEVAL_JUDGE_MODEL=`,
+code/tracker rerank jobs likewise — those paths have the protected
+fallback to the deployment model), and
+`LOOM_MEMORY_EXTRACT_VERIFY_MODELS` names the run model so the
+durability verify stays on. The one exception is the conflict
+resolver (auto-enabled for non-fake providers): it gets
+`LOOM_CONFLICT_RESOLVER_MODEL=<run_model>` explicitly, because its
+client (`get_llm_client_without_fallback`) does not implement the
+catalogued `""` = `llm_model` semantics and sent `model=""` (400s in
+the prelim full run — a vendor defect, question 9 below). The
+resolver stays enabled as shipped; it is not disabled. Embeddings:
 `LOOM_EMBEDDING_PROVIDER=compatible` at the same route base,
 `nemotron-3-embed-1b-bf16`, 2048 dims, no `dimensions` parameter sent.
 The metering dummy key reaches both legs through the vendor's
@@ -279,3 +286,14 @@ For the issue-thread review of this adapter (no live run before it):
    `none` default intended — and should deployments pin
    `LOOM_LLM_OPENAI_REASONING_EFFORT` (or should `none` leave the
    default)?
+9. Conflict resolver empty-model path (measured in our full prelim
+   run: 25 ledger rows with `model=""` → upstream 400):
+   (a) `get_llm_client_without_fallback("")` builds a client with an
+   empty model and sends `model:""`; `model_missing()` does not
+   recognise it — while the catalog promises `""` = `llm_model`
+   (`catalog.py:4220-4224`). Product bug?
+   (b) The resolver's thresholds are calibrated on `gpt-6.1-sol`
+   (`catalog.py:4277-4279`); under the benchmark's shared-model rule
+   the job runs on the run model (`meta/muse-ember-1.1`), so its
+   verdicts apply on that model. Confirm this is acceptable /
+   recommended, or name the setting you would use instead.

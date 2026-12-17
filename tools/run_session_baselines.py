@@ -8617,6 +8617,17 @@ def _load_loom_overlay(
             "default — not every model/gateway accepts it (OpenRouter "
             "Meta endpoint: 400 Reasoning is mandatory), vendor question "
             "for phase C",
+            "conflict resolver (auto-enabled for the local provider, "
+            "kept enabled as shipped — not disabled) is pointed at the "
+            "run model with an explicit "
+            "LOOM_CONFLICT_RESOLVER_MODEL=<run_model> instead of the "
+            "shipped default gpt-6.1-sol (shared-model rule: every "
+            "memory LLM job runs on the run model; the resolver's "
+            "thresholds are calibrated on gpt-6.1-sol — vendor question "
+            "for phase C). The empty string is not used: the resolver's "
+            "client path does not implement the catalogued empty-string "
+            "(`\"\"`) = llm_model semantics and sent `model=\"\"` in the "
+            "prelim full run (25 upstream 400s)",
             "telemetry off server-side (LOOM_ADOPTION_TELEMETRY_ENABLED=false "
             "on the Loom server; the extractor replica receives no "
             "telemetry knob — no such env is documented for it, vendor "

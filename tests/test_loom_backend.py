@@ -1143,6 +1143,7 @@ def test_runner_offline_full_run_with_fake_loom_server_and_backend(tmp_path) -> 
         "mechanically gated",
         "0644",
         "reasoning_effort_original",
+        "loom_conflict_resolver_model=",
     ):
         assert needle in deviations_blob, needle
 
