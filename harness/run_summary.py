@@ -274,6 +274,7 @@ ARM_LEDGER_PATTERNS: dict[str, tuple[str, ...]] = {
     "letta": ("letta_work/letta-proxy-ledger-*.jsonl",),
     "honcho": ("honcho_work/honcho-proxy-ledger-*.jsonl",),
     "supermemory": ("supermemory_work/supermemory-proxy-ledger-*.jsonl",),
+    "loom": ("loom_work/loom-proxy-ledger-*.jsonl",),
 }
 
 

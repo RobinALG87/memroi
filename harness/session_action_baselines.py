@@ -2891,6 +2891,7 @@ def aggregate_metrics(
             "supermemory",
             "memobase",
             "letta",
+            "loom",
         )
         and memory_stats is not None
     ):

@@ -1367,3 +1367,55 @@ def test_runner_ingest_failure_isolated_to_one_family(tmp_path) -> None:
     assert all(by_id[pid] == "memory_error" for pid in failed_ids)
     others = [s for pid, s in by_id.items() if pid not in failed_ids]
     assert others and all(s != "memory_error" for s in others)
+
+
+def test_aggregate_metrics_loom_memory_cost_split() -> None:
+    # Regression (prelim E2 bundle): loom was missing from the
+    # metered-memory arm tuple in aggregate_metrics, so its settled
+    # extraction money fell into cost_agent_usd with status
+    # unmetered_calls_capped despite metered_proxy metering.
+    trace = {
+        "probe_id": "P1",
+        "evaluation": {
+            "success": True,
+            "correct_field_count": 1,
+            "field_statuses": {"f": "correct"},
+            "manual_review_fields": [],
+            "incorrect_fields": [],
+            "forbidden_current_fields": [],
+            "judge": {"calls": 1, "fields": {}, "errors": {}, "cost_usd": 0.4},
+        },
+        "action_count": 1,
+        "invalid_action_count": 0,
+        "repeat_count": 0,
+        "termination_reason": "model_finish",
+        "steps": [{"payload_sha256": "x"}],
+        "memory_injection_tokens": 0,
+        "memory_injected_item_count": 0,
+        "memory_injection_omitted_count": 0,
+        "context_overflow_count": 0,
+    }
+    metered = sab.aggregate_metrics(
+        arm="loom",
+        traces=[trace],
+        mode="live",
+        calls=[],
+        cost_usd=1.0,
+        memory_stats={"extraction_cost_usd": 0.25},
+    )
+    costs = metered["costs"]
+    assert costs["memory_cost_status"] == "metered_proxy"
+    assert costs["memory_cost_usd"] == 0.25
+    assert costs["agent_and_judge_cost_usd"] == 0.75
+    assert costs["cost_scope"] == "agent_and_judge_and_metered_memory"
+    assert (
+        costs["cost_agent_usd"] + costs["cost_judge_usd"] + costs["memory_cost_usd"]
+        == pytest.approx(costs["cost_usd"])
+    )
+
+    # Without memory stats the previous behaviour is unchanged.
+    plain = sab.aggregate_metrics(
+        arm="loom", traces=[trace], mode="live", calls=[], cost_usd=1.0
+    )
+    assert plain["costs"]["memory_cost_status"] == "not_applicable"
+    assert "memory_cost_usd" not in plain["costs"]
