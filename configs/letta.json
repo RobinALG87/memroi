@@ -23,7 +23,7 @@
     "model": null,
     "base_url": null,
     "api_key_env": "MODEL_API_KEY",
-    "api_key_token_file": "${MEMROI_SECRETS_DIR:-~/Проекты/ledgermind/ledgermind-platform/deploy/secrets}/meta_token"
+    "api_key_token_file": null
   },
   "limits": {
     "dream_timeout_s": 3600,

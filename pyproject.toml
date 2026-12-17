@@ -29,6 +29,7 @@ graphiti = [
 markers = [
     "live_mem0: live mem0_oss checks against real services (opt-in via MEMROI_MEM0_LIVE=1)",
     "live_ledgermind: live ledgermind checks against real services (opt-in via MEMROI_LEDGERMIND_LIVE=1)",
+    "live_loom: live loom checks against real services (opt-in via MEMROI_LOOM_LIVE=1)",
 ]
 
 [tool.setuptools]

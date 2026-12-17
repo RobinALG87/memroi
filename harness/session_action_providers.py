@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Protocol, runtime_checkable
 
+from .provider_defaults import DEFAULT_PROVIDER_BASE_URL
 from .session_action_baselines import (
     ACTION_PROTOCOL,
     AGENT_PROTOCOL_VERSION,
@@ -1417,7 +1418,7 @@ def create_chat_provider(
         raise SessionActionError("live mode requires an explicit reasoning_effort")
     cached_rate = config.get("cached_input_rate_usd_per_million")
     return OpenAICompatibleChatProvider(
-        base_url=str(config.get("base_url") or "https://api.meta.ai/v1"),
+        base_url=str(config.get("base_url") or DEFAULT_PROVIDER_BASE_URL),
         model=str(config["model"]),
         api_key_env=str(config["api_key_env"]),
         guard=guard,

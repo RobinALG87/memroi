@@ -60,7 +60,7 @@ whenever the plugin is pointed at any non-local or shared server.
    ```
 
 3. The memory model uses the run's own provider key (`MODEL_API_KEY`
-   or `meta_token`), through the metering proxy. The server's built-in
+   or the provider token file), through the metering proxy. The server's built-in
    embedding model downloads once into `SUPERMEMORY_MODEL_CACHE_DIR`
    (default `~/.supermemory/models`) on the first run.
 4. Run `python3 tools/run_session_baselines.py --config configs/scenarios/all-supermemory.json`.

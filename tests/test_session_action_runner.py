@@ -1435,9 +1435,9 @@ def test_live_config_provides_live_constants_and_derived_max_calls(
 ) -> None:
     config = runner.load_config(ROOT / "configs/scenarios/mini.json")
     assert config["provider"] == "openai_compatible"
-    assert config["model"] == "muse-ember-1.1"
-    assert config["base_url"] == "https://api.meta.ai/v1"
-    assert config["route"] is None
+    assert config["model"] == "meta/muse-ember-1.1"
+    assert config["base_url"] == "https://openrouter.ai/api/v1"
+    assert config["route"] == "meta"
     assert config["allow_fallbacks"] is False
     assert config["reasoning_effort"] == "low"
     assert config["agent_reasoning_effort"] == "low"
@@ -1513,7 +1513,7 @@ def test_config_overlay_overrides_default_values(tmp_path: Path) -> None:
     merged = runner.load_config(path)
     assert merged["model"] == "other-model"
     assert merged["reasoning_effort"] == "minimal"
-    assert merged["route"] is None
+    assert merged["route"] == "meta"  # from shipped provider.json
     assert merged["top_k"] == 8
 
 
@@ -1551,8 +1551,8 @@ def test_provider_file_merge_and_scenario_filter() -> None:
     config = runner.load_config(ROOT / "configs/scenarios/all.json")
     config["scenarios"] = ["I1"]
     # Model constants come from configs/provider.json via provider_file.
-    assert config["model"] == "muse-ember-1.1"
-    assert config["base_url"] == "https://api.meta.ai/v1"
+    assert config["model"] == "meta/muse-ember-1.1"
+    assert config["base_url"] == "https://openrouter.ai/api/v1"
     assert config["provider_file_sha256"]
     assert config["scenarios"] == ["I1"]
     jobs, _, _ = runner.build_jobs(config)

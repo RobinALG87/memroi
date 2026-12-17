@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Loom arm registered (protocol unchanged):** new external arm `loom`
+  (ClickHouse Loom self-hosted stack + pinned Codex plugin hooks +
+  readonly MCP) behind `configs/scenarios/all-loom.json`; 16 arms /
+  14 cycle invocations. Shipped pin is 1.4.2 and live runs through the
+  runner are mechanically gated until the pin reaches 1.5.0
+  (`validate_config`); the arm is exercised by offline tests and the
+  direct-backend live smoke (`MEMROI_LOOM_LIVE=1`). Published season
+  `v9-season1` is not recomputed.
+
 ## 1.0.0 — 2026-12-15
 
 - **Public leaderboard Space:** added the interactive static Space

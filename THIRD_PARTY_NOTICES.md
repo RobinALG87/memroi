@@ -60,6 +60,10 @@ Pin source: `configs/<arm>.json` (`image`, `plugin`, `server`,
 | `supermemory` server | binary 0.0.9, per-platform sha256 in config | see `LICENSING.md` (proprietary/lite server binary); upstream repo LICENSE on `main` is MIT, but coverage of the pinned `server-v0.0.9` binary was not verified — treat as not verified |
 | `supermemory` plugin | `codex-supermemory` 1.2.1, tarball `e15201e2…` | see upstream; not verified in this revision |
 | `ledgermind` | release 5.7.0, bundle sha256 `0a72e3da…` | BUSL-1.1 for `local/`; Rust Core closed; live runs owner-only (see `GOVERNANCE.md` / `LICENSING.md`) |
+| `loom` image | `ghcr.io/clickhouse/loom:1.4.2@sha256:4996cffa…` | Apache-2.0 (image label `org.opencontainers.image.licenses` at tag `v1.4.2`) |
+| `loom-extractor` image | `ghcr.io/clickhouse/loom-extractor:1.4.2@sha256:c89d1899…` | Apache-2.0 (same label at tag `v1.4.2`) |
+| `loom` database | `clickhouse/clickhouse-server:26.9.18.11@sha256:e5bc0bf2…` | see upstream; not verified in this revision |
+| `loom` plugin | `integrations/codex-plugin` 1.2.158 (per-file sha256 in config) | Apache-2.0 (`plugin.json` license at tag `v1.4.2`) |
 
 ## Notes
 

@@ -1128,9 +1128,14 @@ class ResolvedMem0Config:
 
 
 def validate_mem0_config(
-    raw: Mapping[str, Any], *, run_base_url: str | None
+    raw: Mapping[str, Any], *, run_base_url: str | None, run_model: str | None = None
 ) -> ResolvedMem0Config:
-    """Validate the mem0 template strictly; resolve llm.base_url inheritance."""
+    """Validate the mem0 template strictly; resolve llm inheritance.
+
+    ``llm.model``/``llm.base_url`` null inherit the run model/endpoint
+    (configs/provider.json is the single source of truth; arm templates
+    do not duplicate them).
+    """
 
     if not isinstance(raw, Mapping):
         raise SessionActionError("mem0 config: expected a JSON object")
@@ -1147,8 +1152,12 @@ def validate_mem0_config(
     if llm.get("provider") != "openai":
         raise SessionActionError("mem0 config: llm.provider must be 'openai' (phase 1)")
     llm_model = llm.get("model")
+    if llm_model is None:
+        llm_model = run_model
     if not isinstance(llm_model, str) or not llm_model.strip():
-        raise SessionActionError("mem0 config: llm.model must be a non-empty string")
+        raise SessionActionError(
+            "mem0 config: llm.model is null and no run model to inherit"
+        )
     _no_placeholder(llm_model, "llm.model")
     llm_base_url = llm.get("base_url")
     if llm_base_url is None:

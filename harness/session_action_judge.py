@@ -30,6 +30,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
+from .provider_defaults import DEFAULT_PROVIDER_BASE_URL
 from .session_action_baselines import (
     SessionActionError,
     canonical_literal_v3,
@@ -776,7 +777,7 @@ def make_live_semantic_judge(
     )
     cached_rate = config.get("cached_input_rate_usd_per_million")
     provider = OpenAICompatibleChatProvider(
-        base_url=str(config.get("base_url") or "https://api.meta.ai/v1"),
+        base_url=str(config.get("base_url") or DEFAULT_PROVIDER_BASE_URL),
         model=resolved["model"],
         api_key_env=str(config.get("api_key_env") or "MODEL_API_KEY"),
         guard=guard,

@@ -146,9 +146,13 @@ ROUND = [
 
 def test_shipped_config_validates_and_inherits_run_settings():
     raw = json.loads(SHIPPED.read_text(encoding="utf-8"))
-    cfg = lmb.validate_langmem_config(raw, run_base_url="https://api.example/v1")
+    cfg = lmb.validate_langmem_config(
+        raw, run_base_url="https://api.example/v1", run_model="run/model-x"
+    )
     assert cfg.llm_base_url == "https://api.example/v1"
-    assert cfg.llm_model == "muse-ember-1.1"
+    # llm.model is null in the shipped template: inherited from the run
+    # (configs/provider.json is the single source of truth).
+    assert cfg.llm_model == "run/model-x"
     assert cfg.embedder_model == "nemotron-3-embed-1b-bf16"
     assert cfg.embedder_dimensions == 2048
     assert cfg.llm_api_key_env == "MODEL_API_KEY"

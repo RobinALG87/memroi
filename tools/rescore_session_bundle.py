@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from harness.config_env import ConfigEnvError, expand_config_env  # noqa: E402
+from harness.provider_defaults import DEFAULT_PROVIDER_BASE_URL  # noqa: E402
 from harness.session_action_baselines import (  # noqa: E402
     evaluate_action_task,
     frozen_task,
@@ -332,7 +333,7 @@ def _live_judge(args: argparse.Namespace, parser: argparse.ArgumentParser):
         "judge_reasoning_effort": str(args.judge_reasoning_effort),
         "judge_temperature": float(args.judge_temperature),
         "judge_max_output_tokens": 1024,
-        "base_url": provider_cfg.get("base_url") or "https://api.meta.ai/v1",
+        "base_url": provider_cfg.get("base_url") or DEFAULT_PROVIDER_BASE_URL,
         "api_key_env": provider_cfg.get("api_key_env") or "MODEL_API_KEY",
     }
     guard = BudgetGuard(max_calls=max_calls, budget_cap_usd=float(args.budget_cap_usd))

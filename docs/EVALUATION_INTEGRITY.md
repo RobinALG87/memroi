@@ -138,7 +138,7 @@ and salt later can confirm them with
 - Retrieval mode matches each product's native read surface. Seven active
   arms (`mem0_oss`, `ledgermind`, `reme`, `hindsight`, `cognee`, `memobase`,
   `langmem`) inject memory once per probe before the action loop (with the
-  probe goal as query; `memory_tools=None`). Five tool-backed arms expose
+  probe goal as query; `memory_tools=None`). Six tool-backed arms expose
   their own read-only agent tools (capped at
   `DEFAULT_MEMORY_TOOL_MAX_CALLS = 8` per probe, extra turns not consuming
   task `max_actions` and billed to agent/total cost, while any server-side
@@ -152,7 +152,11 @@ and salt later can confirm them with
   unconditioned on query) with its read-only API tools (`honcho_search`,
   `honcho_get_peer_context`, `honcho_chat`); and `supermemory` pairs its
   `SessionStart` + `UserPromptSubmit` hooks with read-only `search_memory`
-  over local REST v5 (`POST /ns/{containerTag}/search`, unclipped results).
+  over local REST v5 (`POST /ns/{containerTag}/search`, unclipped results);
+  and `loom` pairs its `SessionStart` primer (fresh probe session, injected
+  whole) with read-only MCP tools over Streamable HTTP
+  `?toolset=readonly&mode=memory` on a per-family viewer-token connection
+  (every listed tool must carry `readOnlyHint`, capped at 8).
 - mem0 OSS `add()` takes no timestamp, so that arm stores messages at
   ingest time. Other arms see each message's recorded time, except
   families declared on logical clocks (`family_uses_logical_clock`:

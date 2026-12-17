@@ -138,21 +138,24 @@ def _offline_in_memory(config: dict) -> dict:
 # Metrics, probes and calls are byte-identical. Refreshed once more
 # when the snapshot gained ``rates_source`` alongside ``params_source``
 # (the resolver's anti-laundering guard for fallback snapshots).
+# Manifest hashes refreshed for the shipped provider preset switch to
+# OpenRouter (model slug/base_url/route/token-file in the manifest
+# provider block; metrics/probes/calls unchanged).
 LEGACY_GOLDEN = {
     "no_memory": {
-        "manifest.json": "6fc8f24cabeba2ec45b992d4cb02ea8833b9f5f754e278798a99bb8265b6ca5a",
+        "manifest.json": "9e0ad028c2963f0e18d4412034ac58b17390e933b9709269160309afc1548d71",
         "metrics.json": "1c22c3649e63b7853da3aa9f5bb02fd539d4d0abd984242a0aa4aad88a1bc829",
         "probes.jsonl": "33d031d6b8d590f58dec34f0c0b3927422475cd50fd9720073878d5ac7c1a1ff",
         "calls.jsonl": "fc1eb7e2b4168259640f1a828b80161092e736f6436b3fc71ee95a0ceef85d2d",
     },
     "raw_history": {
-        "manifest.json": "6fc8f24cabeba2ec45b992d4cb02ea8833b9f5f754e278798a99bb8265b6ca5a",
+        "manifest.json": "9e0ad028c2963f0e18d4412034ac58b17390e933b9709269160309afc1548d71",
         "metrics.json": "9c68c2871ae652fe01ab7d0b8d9017e5930605aa16d80b223579d64ae7dca17e",
         "probes.jsonl": "de467fe926ed2d29b39094e3786dd5d9ab37dbd441ff2412716618d6a92fbc5b",
         "calls.jsonl": "09abd9a50645aa502cc2012866b740732cfbc26a969de3f86b2a753be571414e",
     },
     "sqlite_fts5": {
-        "manifest.json": "f789007ff1f23310903111f3f723e8835ddb1d242f91e222e5ae55b43f9f6b4a",
+        "manifest.json": "92e7d94e8d675fa112cf2f59430fb91af6077a2c0de99a2575aa567cf618fe1e",
         "metrics.json": "90e08282e51ed1ee485a56b37bed31aabb61922285e558977c60761c630f0d1e",
         "probes.jsonl": "fe24505d28f03b0b130d83ba33836241555d8062fa3556880f115230bc2a35e4",
         "calls.jsonl": "7f3721a7beb786119c8f8261b0349374580acf171bef3b9486af19a858f9ead0",

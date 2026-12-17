@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "llm": {
-    "model": "muse-ember-1.1",
+    "model": null,
     "base_url": null,
     "api_key_env": "MODEL_API_KEY",
     "api_key_token_file": null

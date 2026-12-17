@@ -71,6 +71,9 @@ def test_shipped_config_resolves_and_inherits_run_model() -> None:
     assert cfg.image_ref.startswith("letta/letta@sha256:")
     assert cfg.version == cfg.image_tag == "0.34.98"
     assert cfg.llm_api_key_env == "MODEL_API_KEY"
+    # No token-file duplicate in the shipped template (key arrives via
+    # the runner's MODEL_API_KEY from configs/provider.json).
+    assert cfg.llm_api_key_token_file is None
     # The pinned prompt file is the vendored bundle prompt.
     assert lb.load_dream_prompt(cfg).count("{{corpus}}") >= 1
     redacted = cfg.redacted_dict()

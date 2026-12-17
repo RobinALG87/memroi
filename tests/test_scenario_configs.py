@@ -1,6 +1,6 @@
 """Canonical scenario-config inventory.
 
-The benchmark launches from exactly fifteen shipped scenario configs, all
+The benchmark launches from exactly sixteen shipped scenario configs, all
 of them live on the current corpus; live configs must declare their
 parallelism/budget explicitly in the scenario file and must enable the
 semantic judge ``judge_enabled=true`` there (the loader rejects silent
@@ -13,6 +13,7 @@ hindsight twin; ``all-cognee.json`` is the cognee twin;
 memobase twin; ``all-letta.json`` is the letta twin;
 ``all-supermemory.json`` is the supermemory twin;
 ``all-graphiti.json`` is the graphiti twin;
+``all-loom.json`` is the loom twin;
 ``all-langmem.json`` is the langmem twin;
 ``mini.json`` keeps the synthetic mini fixture by design.
 """
@@ -49,6 +50,7 @@ CANONICAL = {
     "all-langmem.json",
     "all-supermemory.json",
     "all-graphiti.json",
+    "all-loom.json",
 }
 LIVE_FILES = (
     "mini.json",
@@ -66,6 +68,7 @@ LIVE_FILES = (
     "all-langmem.json",
     "all-supermemory.json",
     "all-graphiti.json",
+    "all-loom.json",
 )
 LIVE_BUDGETS = {
     "mini.json": 3.0,
@@ -86,6 +89,7 @@ LIVE_BUDGETS = {
     "all-langmem.json": 3.0,
     "all-supermemory.json": 3.0,
     "all-graphiti.json": 3.0,
+    "all-loom.json": 3.0,
 }
 ALL_SIX_ARMS = [
     "no_memory",
@@ -111,6 +115,7 @@ LIVE_ARMS_BY_FILE = {
     "all-langmem.json": ["langmem"],
     "all-supermemory.json": ["supermemory"],
     "all-graphiti.json": ["graphiti"],
+    "all-loom.json": ["loom"],
 }
 MEM0_FILES = {"mini.json", "all.json", "all-mem0.json"}
 LEDGERMIND_FILES = {"mini.json", "all.json", "all-ledgermind.json"}
@@ -124,13 +129,14 @@ LETTA_FILES = {"all-letta.json"}
 LANGMEM_FILES = {"all-langmem.json"}
 SUPERMEMORY_FILES = {"all-supermemory.json"}
 GRAPHITI_FILES = {"all-graphiti.json"}
+LOOM_FILES = {"all-loom.json"}
 
 
 def _raw(name: str) -> dict:
     return json.loads((SCENARIOS_DIR / name).read_text(encoding="utf-8"))
 
 
-def test_scenario_inventory_is_exactly_the_canonical_fifteen() -> None:
+def test_scenario_inventory_is_exactly_the_canonical_sixteen() -> None:
     assert {path.name for path in SCENARIOS_DIR.glob("*.json")} == CANONICAL
 
 
@@ -220,6 +226,11 @@ def test_live_scenario_configs_declare_explicit_gates(name: str) -> None:
         assert (SCENARIOS_DIR / raw["graphiti_file"]).is_file()
     else:
         assert "graphiti_file" not in raw
+    if name in LOOM_FILES:
+        assert raw["loom_file"]
+        assert (SCENARIOS_DIR / raw["loom_file"]).is_file()
+    else:
+        assert "loom_file" not in raw
 
 
 @pytest.mark.parametrize("missing_key", ["workers", "budget_cap_usd"])
@@ -260,6 +271,7 @@ def _write_tmp_scenario(tmp_path: Path, raw: dict) -> Path:
         "langmem_file",
         "supermemory_file",
         "graphiti_file",
+        "loom_file",
     ):
         if ref_key in raw:
             raw[ref_key] = str(ROOT / "configs" / Path(raw[ref_key]).name)
@@ -470,13 +482,57 @@ def test_all_honcho_config_loads_with_corpus_paths() -> None:
     assert resolved is not None
     assert resolved.server_version == "3.8.0"
     assert resolved.embedding_dimensions == 1536
-    assert config["honcho"]["probe_read_path"] == "plugin_hook_fork_recall_plus_honcho_tools"
+    assert (
+        config["honcho"]["probe_read_path"]
+        == "plugin_hook_fork_recall_plus_honcho_tools"
+    )
     assert config["honcho"]["topology"] == "one_server"
     assert config["honcho"]["plugin"]["version"] == "0.1.1"
     assert "honcho.dev" not in json.dumps(resolved.redacted_dict())
     for key in ("corpus", "sessions", "rubric"):
         assert "memory-lifecycle-2026-11-22" in str(config[key])
         assert (ROOT / str(config[key])).is_file()
+
+
+def test_all_loom_config_gated_until_pin_bump_then_loads(tmp_path: Path) -> None:
+    # Shipped pin 1.4.2: load_config (which validates) refuses the live
+    # scenario at the mechanical >=1.5.0 gate (plan phase A). Resolution
+    # itself is proven on a tmp copy bumped to 1.5.0 — the same bump
+    # phase B applies to configs/loom.json.
+    with pytest.raises(SessionActionError, match=r"1\.5\.0"):
+        runner.load_config(SCENARIOS_DIR / "all-loom.json")
+    raw = _raw("all-loom.json")
+    loom_raw = json.loads((ROOT / "configs" / "loom.json").read_text(encoding="utf-8"))
+    loom_raw["server"]["version"] = "1.5.0"
+    for key in ("image", "extractor_image"):
+        loom_raw["server"][key]["tag"] = "1.5.0"
+        loom_raw["server"][key]["digest"] = "sha256:" + "d" * 64
+    loom_path = tmp_path / "loom.json"
+    loom_path.write_text(json.dumps(loom_raw), encoding="utf-8")
+    raw["provider_file"] = str(ROOT / "configs" / "provider.json")
+    raw["loom_file"] = str(loom_path)
+    raw["out_dir"] = str(tmp_path / "out")
+    scenario_path = tmp_path / "scenario.json"
+    scenario_path.write_text(json.dumps(raw), encoding="utf-8")
+    config = runner.load_config(scenario_path)
+    assert config["arms"] == ["loom"]
+    assert config["judge_enabled"] is True
+    assert config["workers"] == 12
+    assert float(config["budget_cap_usd"]) == 3.0
+    resolved = config["_loom_config"]
+    assert resolved is not None
+    assert resolved.server_version == "1.5.0"
+    # llm null -> the run's provider model and endpoint (pre-routing).
+    assert resolved.llm_model == config["model"]
+    assert resolved.llm_base_url == str(config["base_url"]).rstrip("/")
+    assert (
+        config["loom"]["probe_read_path"]
+        == "sessionstart_primer_plus_mcp_readonly_tools"
+    )
+    assert config["loom"]["topology"] == "one_server_per_run_namespace_per_family"
+    assert config["loom"]["metering"]["embedding_dimensions"] == 2048
+    for key in ("corpus", "sessions", "rubric"):
+        assert (ROOT / config[key]).is_file()
 
 
 def test_all_graphiti_config_loads_with_corpus_paths() -> None:

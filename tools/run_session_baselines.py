@@ -66,6 +66,7 @@ from harness.session_action_baselines import (  # noqa: E402
     write_bundle,
 )
 from harness.config_env import ConfigEnvError, expand_config_env  # noqa: E402
+from harness.provider_defaults import DEFAULT_PROVIDER_BASE_URL  # noqa: E402
 from harness.hooks import HookDispatcher, load_hook_registry  # noqa: E402
 
 # The adapter module is import-light (mem0ai itself is imported lazily only
@@ -127,6 +128,16 @@ from harness.claude_mem_backend import (  # noqa: E402
     resolve_claude_mem_secret,
     validate_claude_mem_config,
 )
+from harness.loom_backend import (  # noqa: E402
+    LOOM_INGEST_FORMAT,
+    LOOM_MIN_LIVE_VERSION,
+    LOOM_RENDER_DEVIATION,
+    LOOM_VERSION,
+    LoomBackend,
+    plan_hook_events,
+    validate_loom_config,
+)
+from harness.loom_server import LoomServer  # noqa: E402
 
 # Import-light: the memobase SDK is imported lazily inside the
 # production client only.
@@ -231,6 +242,7 @@ VALID_ARMS = (
     "supermemory",
     "graphiti",
     "langmem",
+    "loom",
 )
 LEGACY_ARMS = ("no_memory", "raw_history", "sqlite_fts5")
 
@@ -278,7 +290,7 @@ DEFAULTS: dict[str, Any] = {
     "max_calls": None,
     "allow_live": False,
     "mock_reject_probe_ids": [],
-    "base_url": "https://api.meta.ai/v1",
+    "base_url": DEFAULT_PROVIDER_BASE_URL,
     "api_key_env": "MODEL_API_KEY",
     "provider_rpm": None,
     "provider_tpm": None,
@@ -376,6 +388,15 @@ DEFAULTS: dict[str, Any] = {
     "graphiti_config_digest": "",
     "graphiti": {},
     "_graphiti_config": None,
+    "loom_file": None,
+    "loom_file_sha256": "",
+    "loom_config_digest": "",
+    "loom_plugin_sha256": "",
+    "loom_image_digest": "",
+    "loom_extractor_image_digest": "",
+    "loom_clickhouse_image_digest": "",
+    "loom": {},
+    "_loom_config": None,
 }
 
 
@@ -484,6 +505,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
         resolved_mem0 = validate_mem0_config(
             load_json(mem0_path),
             run_base_url=str(config.get("base_url") or "") or None,
+            run_model=str(config.get("model") or "") or None,
         )
         config["mem0_file"] = mem0_ref
         config["_mem0_config"] = resolved_mem0
@@ -927,6 +949,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
             ],
         }
     _load_claude_mem_overlay(config, overlay, path)
+    _load_loom_overlay(config, overlay, path)
     # The Honcho template is measured run configuration, read only from
     # the scenario overlay (same pattern as cognee_file). Secret values
     # are never stored here, only env names/token-file refs.
@@ -1600,6 +1623,30 @@ def validate_config(config: Mapping[str, Any]) -> None:
                 "its Codex hooks and inference services); offline is allowed "
                 "only with a test _claude_mem_backend_factory seam"
             )
+    if "loom" in config["arms"]:
+        if not config.get("_loom_config"):
+            raise SessionActionError(
+                "loom arm requires loom_file with a resolvable loom config"
+            )
+        if config["mode"] == "offline" and not (
+            config.get("_loom_server_factory") or config.get("_loom_backend_factory")
+        ):
+            raise SessionActionError(
+                "loom arm requires live mode (local Loom stack, plugin hook "
+                "entrypoints and inference services); offline is allowed only "
+                "with test _loom_server_factory or _loom_backend_factory seams"
+            )
+        if config["mode"] != "offline":
+            resolved_loom = config["_loom_config"]
+            version_tuple = getattr(resolved_loom, "server_version_tuple", None)
+            minimum = LOOM_MIN_LIVE_VERSION
+            if version_tuple is None or tuple(version_tuple) < minimum:
+                raise SessionActionError(
+                    "loom arm is gated until the image pin reaches "
+                    f"{'.'.join(str(p) for p in minimum)} (shipped pin "
+                    f"{getattr(resolved_loom, 'server_version', '?')}); bump "
+                    "configs/loom.json tags/digests to 1.5.0+ before live runs"
+                )
     if "memobase" in config["arms"]:
         if not config.get("_memobase_config"):
             raise SessionActionError(
@@ -2370,6 +2417,101 @@ def _hindsight_rates(config: Mapping[str, Any]) -> dict[str, float]:
         "cached_input": float(config.get("cached_input_rate_usd_per_million") or 0.0),
         "output": float(config.get("output_rate_usd_per_million") or 0.0),
     }
+
+
+# Loom part2 is a clean split: the pinned plugin is payload-driven (its
+# hooks journal whatever prompts/replies the host fires), so no opener
+# round needs re-sealing — phase-0 G6, same shape as claude_mem.
+_LOOM_PART2_FULL_ROUND = False
+
+
+def _loom_families(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Loom family plan (thin wrapper over ``_scenario_families``)."""
+
+    return _scenario_families(jobs, part2_full_round=_LOOM_PART2_FULL_ROUND)
+
+
+def _loom_expected_captures(
+    config: Mapping[str, Any], families: list[dict[str, Any]]
+) -> int:
+    """Offline expected capture count for the loom family plan.
+
+    One capture per stage whose journaled turns jointly satisfy the
+    hand-off predicate (user prompt + final assistant text, >= 40 UTF-8
+    bytes), simulated with ``plan_hook_events`` over the stage's
+    segments in order — the same stage unit the backend accounts.
+    """
+
+    if config.get("_loom_config") is None:
+        return 0
+    total = 0
+    for family in families:
+        pending_calls: dict[str, tuple[str, Any]] = {}
+        for entry in family["entries"]:
+            users = 0
+            stops = 0
+            turn_bytes = 0
+            for record in entry["segments"]:
+                plan = plan_hook_events(record["messages"], pending_calls)
+                users += plan.user_prompts
+                stops += plan.stops
+                for item in plan.events:
+                    if item.event == "UserPromptSubmit":
+                        turn_bytes += len(
+                            str(item.payload.get("prompt") or "").encode("utf-8")
+                        )
+                    elif item.event == "Stop":
+                        turn_bytes += len(
+                            str(
+                                item.payload.get("last_assistant_message") or ""
+                            ).encode("utf-8")
+                        )
+            if users >= 1 and stops >= 1 and turn_bytes >= 40:
+                total += 1
+    return total
+
+
+def _update_loom_manifest_families(
+    config: Any,
+    families: list[dict[str, Any]],
+    *,
+    expected_captures: int,
+) -> None:
+    """Record the continuous family plan in ``config["loom"]["continuous"]``."""
+
+    block = config.get("loom") if isinstance(config, dict) else None
+    if not isinstance(block, dict):
+        return
+    block["continuous"] = {
+        "mode": "family",
+        "scope": "loom-namespace:{scenario_id}",
+        "probe_read_path": "sessionstart_primer_plus_mcp_readonly_tools",
+        "part2_format": "clean_split",
+        "expected_captures": int(expected_captures),
+        "calls_per_capture_reserve": 1,
+        "families": [
+            {
+                "scenario_id": str(family["scenario_id"]),
+                "rounds_planned": int(family["rounds_planned"]),
+                "probes": [
+                    {
+                        "probe_id": str(entry["job"]["probe_id"]),
+                        "segments": len(entry["segments"]),
+                    }
+                    for entry in family["entries"]
+                ],
+            }
+            for family in families
+        ],
+    }
+
+
+def loom_work_root(config: Mapping[str, Any], arm: str) -> Path:
+    return Path(config["out_dir"]) / str(config["name"]) / "loom_work"
+
+
+def _loom_rates(config: Mapping[str, Any]) -> dict[str, float]:
+    return _hindsight_rates(config)
 
 
 def _cognee_families(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -3154,6 +3296,103 @@ def _make_hindsight_backend(
     )
 
 
+def _make_loom_server(
+    config: Mapping[str, Any],
+    *,
+    run_token: str,
+    workdir: str | Path | None = None,
+    limiter: Any | None = None,
+    gateway: Any | None = None,
+) -> Any:
+    factory = config.get("_loom_server_factory")
+    if workdir is None:
+        workdir = loom_work_root(config, "loom")
+    resolved = config["_loom_config"]
+    if factory is not None:
+        kwargs: dict[str, Any] = {
+            "workdir": workdir,
+            "run_token": run_token,
+            "limiter": limiter,
+            "gateway": gateway,
+            "memory_reasoning_effort": config.get("memory_reasoning_effort"),
+            "cache_chain_block_tokens": _cache_chain_block_tokens(config),
+        }
+        try:
+            parameters = list(inspect.signature(factory).parameters.values())
+        except (TypeError, ValueError):
+            parameters = []
+        names = {p.name for p in parameters}
+        has_var_kw = any(p.kind == p.VAR_KEYWORD for p in parameters)
+        accepted = {
+            key: value for key, value in kwargs.items() if has_var_kw or key in names
+        }
+        positional = [
+            p
+            for p in parameters
+            if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        ]
+        if has_var_kw or "resolved_config" in names or len(positional) >= 1:
+            return factory(resolved, **accepted)
+        return factory(**accepted)
+    return LoomServer(
+        resolved,
+        workdir=workdir,
+        run_token=run_token,
+        rates=_loom_rates(config),
+        limiter=limiter,
+        gateway=gateway,
+        memory_reasoning_effort=config.get("memory_reasoning_effort"),
+        cache_chain_block_tokens=_cache_chain_block_tokens(config),
+    )
+
+
+def _make_loom_backend(
+    config: Mapping[str, Any],
+    scenario_id: str,
+    *,
+    server: Any,
+    run_counter: dict[str, Any],
+    run_lock: threading.Lock,
+    run_token: str,
+    guard: BudgetGuard,
+    workdir: str | Path | None = None,
+) -> Any:
+    factory = config.get("_loom_backend_factory")
+    kwargs: dict[str, Any] = {
+        "scenario_id": str(scenario_id),
+        "workdir": workdir if workdir is not None else loom_work_root(config, "loom"),
+        "budget_tokens": MEMORY_ARM_INJECTION_BUDGET,
+        "top_k": config["top_k"],
+        "server": server,
+        "run_token": run_token,
+        "run_counter": run_counter,
+        "run_lock": run_lock,
+        "guard": guard,
+    }
+    if factory is not None:
+        try:
+            parameters = list(inspect.signature(factory).parameters.values())
+        except (TypeError, ValueError):
+            parameters = []
+        names = {p.name for p in parameters}
+        has_var_kw = any(p.kind == p.VAR_KEYWORD for p in parameters)
+        accepted = {
+            key: value for key, value in kwargs.items() if has_var_kw or key in names
+        }
+        positional = [
+            p
+            for p in parameters
+            if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        ]
+        if has_var_kw or "resolved_config" in names or len(positional) >= 1:
+            return factory(config["_loom_config"], **accepted)
+        return factory(**accepted)
+    return LoomBackend(
+        config["_loom_config"],
+        **kwargs,
+    )
+
+
 def _make_cognee_server(
     config: Mapping[str, Any],
     *,
@@ -3904,6 +4143,44 @@ def _update_hindsight_manifest_server(
     }
 
 
+def _update_loom_manifest_server(config: Any, server_info: Mapping[str, Any]) -> None:
+    """Record the one-server loom topology; digests must match the template."""
+
+    block = config.get("loom") if isinstance(config, dict) else None
+    if not isinstance(block, dict):
+        return
+    resolved = config.get("_loom_config") if isinstance(config, dict) else None
+    digests = {
+        "image_digest": str(server_info.get("image_digest") or ""),
+        "extractor_image_digest": str(server_info.get("extractor_image_digest") or ""),
+        "clickhouse_image_digest": str(
+            server_info.get("clickhouse_image_digest") or ""
+        ),
+    }
+    if resolved is not None:
+        expected = {
+            "image_digest": str(resolved.image_digest),
+            "extractor_image_digest": str(resolved.extractor_image_digest),
+            "clickhouse_image_digest": str(resolved.clickhouse_image_digest),
+        }
+        for key, value in digests.items():
+            if value and value != expected[key]:
+                raise SessionActionError(
+                    f"loom server {key} disagrees with the template"
+                )
+    block["server"] = {
+        **(block.get("server") or {}),
+        **digests,
+        "workdir": str(server_info.get("workdir") or ""),
+        "families": list(server_info.get("families") or []),
+        "rounds_planned": int(server_info.get("rounds_planned") or 0),
+        "container_starts_ms": [
+            float(value) for value in server_info.get("container_starts_ms") or []
+        ],
+        "api_version": str(server_info.get("api_version") or ""),
+    }
+
+
 def _hindsight_telescope_reconciles(
     server: Any,
     run_counter: Mapping[str, Any],
@@ -4512,6 +4789,94 @@ def _aggregate_supermemory_stats(
     }
 
 
+def _aggregate_loom_stats(
+    config: Mapping[str, Any],
+    arm_memory_stats: list[dict[str, Any]],
+) -> dict[str, Any]:
+    resolved = config["_loom_config"]
+
+    def total(key: str) -> int:
+        return sum(int(row.get(key) or 0) for row in arm_memory_stats)
+
+    def total_cost(key: str) -> float:
+        return sum(float(row.get(key) or 0.0) for row in arm_memory_stats)
+
+    metering_complete = all(
+        bool(row.get("metering_complete")) for row in arm_memory_stats
+    )
+    family_errors = []
+    for row in arm_memory_stats:
+        parts: list[str] = []
+        if row.get("error"):
+            parts.append(str(row["error"]))
+        probe_errors = row.get("probe_errors") or []
+        if isinstance(probe_errors, list):
+            parts.extend(str(item) for item in probe_errors)
+        if parts:
+            family_errors.append(
+                {
+                    "scenario_id": str(
+                        row.get("scenario_id") or row.get("probe_id") or ""
+                    ),
+                    "error": "; ".join(parts),
+                }
+            )
+    return {
+        "rounds": total("rounds_claimed"),
+        "captures": total("captures"),
+        "hook_calls": total("hook_calls"),
+        "hook_failures": total("hook_failures"),
+        "session_starts": total("session_starts"),
+        "user_prompts": total("user_prompts"),
+        "tool_uses": total("tool_uses"),
+        "stops": total("stops"),
+        "orphan_tool_results": total("orphan_tool_results"),
+        "unanswered_tool_calls": total("unanswered_tool_calls"),
+        "skipped_messages": total("skipped_messages"),
+        "primer_calls": total("primer_calls"),
+        "primer_failures": total("primer_failures"),
+        "probe_reads": total("probe_reads"),
+        "barrier_polls": total("barrier_polls"),
+        "barrier_waits": total("barrier_waits"),
+        "barrier_wait_s_max": float(
+            max(
+                (
+                    float(row.get("barrier_wait_s_max") or 0.0)
+                    for row in arm_memory_stats
+                ),
+                default=0.0,
+            )
+        ),
+        "status_poll_failures": total("status_poll_failures"),
+        "worker_unhealthy_polls": total("worker_unhealthy_polls"),
+        "extraction_failed_items": total("extraction_failed_items"),
+        "extraction_calls": total("extraction_calls"),
+        "extraction_prompt_tokens": total("extraction_prompt_tokens"),
+        "extraction_completion_tokens": total("extraction_completion_tokens"),
+        "extraction_cached_tokens": total("extraction_cached_tokens"),
+        "extraction_cost_usd": total_cost("extraction_cost_usd"),
+        "embedding_calls": total("embedding_calls"),
+        "embedding_tokens": total("embedding_tokens"),
+        "embedding_cost_usd": 0.0,
+        **_route_failure_metrics(arm_memory_stats),
+        "mcp_tool_calls": total("mcp_tool_calls"),
+        "mcp_tool_errors": total("mcp_tool_errors"),
+        "mcp_tool_limit_hits": total("mcp_tool_limit_hits"),
+        "metering_complete": metering_complete,
+        "family_errors": family_errors,
+        "caps": {
+            "max_rounds_per_family": resolved.limits.max_rounds_per_family,
+            "max_rounds_per_run": resolved.limits.max_rounds_per_run,
+        },
+        "cap_exceeded_probes": [
+            str(row.get("probe_id") or row.get("scenario_id"))
+            for row in arm_memory_stats
+            if row.get("cap_exceeded")
+        ],
+        "status": "metered_proxy" if metering_complete else "incomplete",
+    }
+
+
 def _aggregate_memory_stats(
     config: Mapping[str, Any],
     arm_memory_stats: list[dict[str, Any]],
@@ -4532,6 +4897,8 @@ def _aggregate_memory_stats(
         return _aggregate_reme_stats(config, arm_memory_stats)
     if arm == "hindsight":
         return _aggregate_hindsight_stats(config, arm_memory_stats)
+    if arm == "loom":
+        return _aggregate_loom_stats(config, arm_memory_stats)
     if arm == "cognee":
         return _aggregate_cognee_stats(config, arm_memory_stats)
     if arm == "claude_mem":
@@ -5137,6 +5504,19 @@ def run_arm(
             proxy_limiter=proxy_limiter,
             gateway=gateway,
         )
+    if arm == "loom":
+        return _run_loom_family_parallel(
+            config,
+            arm,
+            jobs,
+            hashes,
+            derived,
+            guard,
+            generation_gate,
+            quota_limiter=quota_limiter,
+            proxy_limiter=proxy_limiter,
+            gateway=gateway,
+        )
     if arm == "letta":
         return _run_letta_family_parallel(
             config,
@@ -5475,6 +5855,19 @@ def _run_arm_parallel(
         )
     if arm == "hindsight":
         return _run_hindsight_family_parallel(
+            config,
+            arm,
+            jobs,
+            hashes,
+            derived,
+            guard,
+            generation_gate,
+            quota_limiter=quota_limiter,
+            proxy_limiter=proxy_limiter,
+            gateway=gateway,
+        )
+    if arm == "loom":
+        return _run_loom_family_parallel(
             config,
             arm,
             jobs,
@@ -8101,6 +8494,139 @@ def _load_claude_mem_overlay(
     }
 
 
+def _load_loom_overlay(
+    config: dict[str, Any], overlay: Mapping[str, Any], path: str | Path
+) -> None:
+    """Resolve ``loom_file`` from the scenario overlay (sidecar pattern).
+
+    Secret values are never stored: only env names / token-file refs.
+    ``llm.model``/``llm.base_url`` null resolve to the run's provider
+    model and endpoint as loaded here, before live egress routing
+    rewrites ``base_url`` to the runner route.
+    """
+
+    config["loom_file"] = overlay.get("loom_file")
+    config["loom_file_sha256"] = ""
+    config["loom_config_digest"] = ""
+    config["loom_plugin_sha256"] = ""
+    config["loom_image_digest"] = ""
+    config["loom_extractor_image_digest"] = ""
+    config["loom_clickhouse_image_digest"] = ""
+    config["loom"] = {}
+    config.pop("_loom_config", None)
+    ref = config["loom_file"]
+    if ref is None:
+        return
+    if not isinstance(ref, str) or not ref.strip():
+        raise SessionActionError("loom_file must be a non-empty string")
+    loom_path = _resolve_sidecar_file(ref, path, "loom_file")
+    resolved = validate_loom_config(
+        load_json(loom_path),
+        run_base_url=str(config.get("base_url") or "") or None,
+        run_model=str(config.get("model") or "") or None,
+    )
+    config["_loom_config"] = resolved
+    config["loom_file_sha256"] = digest_file(loom_path)
+    config["loom_config_digest"] = digest_json(resolved.redacted_dict())
+    config["loom_image_digest"] = resolved.image_digest
+    config["loom_extractor_image_digest"] = resolved.extractor_image_digest
+    config["loom_clickhouse_image_digest"] = resolved.clickhouse_image_digest
+    plugin_pins = {
+        "version": resolved.plugin_version,
+        "hooks_json_sha256": resolved.hooks_json_sha256,
+        "file_sha256": dict(sorted(resolved.file_sha256.items())),
+        "node": resolved.node,
+    }
+    config["loom_plugin_sha256"] = digest_json(plugin_pins)
+    config["loom"] = {
+        "render_deviation": LOOM_RENDER_DEVIATION,
+        "ingest_format": LOOM_INGEST_FORMAT,
+        "server": {
+            "version": resolved.server_version,
+            "image": resolved.image_ref,
+            "extractor_image": resolved.extractor_image_ref,
+            "clickhouse_image": resolved.clickhouse_image_ref,
+        },
+        "plugin": {
+            "version": resolved.plugin_version,
+            "root": resolved.plugin_root,
+            "hooks_json_sha256": resolved.hooks_json_sha256,
+            "file_sha256": dict(sorted(resolved.file_sha256.items())),
+        },
+        "probe_read_path": "sessionstart_primer_plus_mcp_readonly_tools",
+        "part2_format": "clean_split",
+        "topology": "one_server_per_run_namespace_per_family",
+        "metering": {
+            "status": "metered_proxy",
+            "route": "loom",
+            "llm_model": resolved.llm_model,
+            "embedding_model": resolved.embedding_model,
+            "embedding_dimensions": resolved.embedding_dimensions,
+            "rates_usd_per_million": {
+                "input": float(config.get("input_rate_usd_per_million") or 0.0),
+                "cached_input": float(
+                    config.get("cached_input_rate_usd_per_million") or 0.0
+                ),
+                "output": float(config.get("output_rate_usd_per_million") or 0.0),
+            },
+        },
+        "deviations": [
+            LOOM_RENDER_DEVIATION,
+            "per-stage seed sessions with a SessionEnd hand-off subset at "
+            "every stage end (capture + run + session-memory; live Codex "
+            "hands off once at the real SessionEnd, but mid-family probes "
+            "require each stage's facts extracted before its probe — "
+            "phase-0 G3 measured the primer blind without it); "
+            "loom-session-brief not fired",
+            "live runs are mechanically gated until the image pin reaches "
+            f"{'.'.join(str(p) for p in LOOM_MIN_LIVE_VERSION)} (shipped pin "
+            f"{resolved.server_version}); the 1.5.0 bump is a mechanical "
+            "tag/digest change in configs/loom.json (loom + extractor "
+            "images only)",
+            "ClickHouse image pinned independently of the Loom version "
+            "(clickhouse/clickhouse-server:26.9.18.11, the vendor's shipped "
+            "pairing): the compose default `latest` currently breaks loom "
+            "1.4.2 boot migrations; the CH pin changes only when the "
+            "vendor's compose/helm changes it",
+            "auth is real JWT, minted per run via the vendor operator path "
+            "(docker exec loom mint-token): one writer token (hooks + "
+            "barrier), one platform-admin token (workers.status), one "
+            "viewer token per family bound by namespace-role for the probe "
+            "MCP connection; generated secrets live only in 0600 env files "
+            "and host memory, never in bundles",
+            "model egress authenticates to the metering route with the "
+            "per-run dummy proxy key presented as a workload bearer "
+            "(LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer + token file); real "
+            "upstream credentials never enter the containers; both hosted "
+            "roots (LOOM_OPENAI_BASE_URL, LOOM_ANTHROPIC_BASE_URL) name the "
+            "/loom/ route because the gateway-required validator checks "
+            "them even with the local provider selected",
+            "container-mounted generated files (named_collections.xml "
+            "synthesized from the pinned template, inference-token file) "
+            "are mode 0644 inside the 0700 workdir so the container user "
+            "can read them; env files stay 0600 (read by the docker "
+            "daemon only)",
+            "the benchmark memory route replaces the reasoning effort "
+            "Loom sends (its shipped default is `none`, the lowest of "
+            "EFFORT_ORDER in server/llm/openai.py effort_for) with the "
+            "run's single memory_reasoning_effort from provider.json in "
+            "the provider's style (currently OpenRouter nested); the "
+            "ledger keeps reasoning_effort_original (`none` as sent by "
+            "Loom) per row. The route override is benchmark policy (one "
+            "memory effort for every arm); `none` itself is the product "
+            "default — not every model/gateway accepts it (OpenRouter "
+            "Meta endpoint: 400 Reasoning is mandatory), vendor question "
+            "for phase C",
+            "telemetry off server-side (LOOM_ADOPTION_TELEMETRY_ENABLED=false "
+            "on the Loom server; the extractor replica receives no "
+            "telemetry knob — no such env is documented for it, vendor "
+            "question for phase C) and code intelligence off "
+            "(LOOM_CODE_INTEL_ENABLED=false, mode=memory throughout: no "
+            "code.* tools, no code repo, code-plane hooks never fire)",
+        ],
+    }
+
+
 def _claude_mem_planned_stages(jobs: list[dict[str, Any]]) -> int:
     families = _scenario_families(jobs, part2_full_round=False)
     return sum(len(family["entries"]) for family in families)
@@ -10163,6 +10689,463 @@ def _run_hindsight_family_parallel(
 
 
 # ---------------------------------------------------------------------------
+# loom arm (ClickHouse Loom; harness/loom_backend.py, loom_server.py)
+# ---------------------------------------------------------------------------
+
+
+def _loom_recall(backend: Any, query: str, probe_id: str) -> Any:
+    """Recall with explicit probe_id when the backend accepts it."""
+
+    recall = backend.recall
+    try:
+        parameters = list(inspect.signature(recall).parameters.values())
+    except (TypeError, ValueError):
+        parameters = []
+    names = {p.name for p in parameters}
+    has_var_kw = any(p.kind == p.VAR_KEYWORD for p in parameters)
+    if has_var_kw or "probe_id" in names:
+        return recall(query, probe_id=probe_id)
+    return recall(query)
+
+
+def _run_loom_family_parallel(
+    config: Mapping[str, Any],
+    arm: str,
+    jobs: list[dict[str, Any]],
+    hashes: Mapping[str, str],
+    derived: bool,
+    guard: BudgetGuard,
+    generation_gate: GenerationGate | None = None,
+    quota_limiter: Any | None = None,
+    proxy_limiter: Any | None = None,
+    gateway: Any | None = None,
+) -> dict[str, Any]:
+    """Family-parallel loom execution (one server, namespace per family).
+
+    One local Loom stack (registered on the gateway as route ``loom``
+    by the server module) serves every family concurrently under the
+    single ``workers`` knob; isolation is the per-family namespace
+    resolved by the plugin from the synthesized per-family config.
+    One backend per family seeds cumulatively (per-stage hand-off +
+    extraction barrier inside ``ingest_rounds``); probes read through
+    the SessionStart primer plus the server's readonly MCP tools.
+    Failure semantics mirror the ReMe arm: ingest/barrier/metering
+    failures poison the rest of the family, a recall or probe-tools
+    failure marks only that probe ``memory_error``, and agent
+    ``ProviderError`` never poisons.
+    """
+
+    workers = _workers_of(config)
+    families = _loom_families(jobs)
+    expected_captures = _loom_expected_captures(config, families)
+    run_token = uuid.uuid4().hex[:8]
+
+    limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
+    thread_state = threading.local()
+    created_providers: list[Any] = []
+    providers_lock = threading.Lock()
+    mock_reject = set(config["mock_reject_probe_ids"])
+
+    def thread_provider() -> Any:
+        provider = getattr(thread_state, "provider", None)
+        if provider is None:
+            provider = create_chat_provider(
+                dict(config),
+                guard=guard,
+                mock_reject_probe_ids=mock_reject,
+                quota_limiter=limiter,
+                generation_semaphore=(
+                    generation_gate.semaphore if generation_gate is not None else None
+                ),
+            )
+            thread_state.provider = provider
+            with providers_lock:
+                created_providers.append(provider)
+        return provider
+
+    hooks_registry = config.get("_hooks_registry")
+    judge_client = _make_judge_client(
+        config, guard, generation_gate, quota_limiter=limiter
+    )
+    loom_run_counter: dict[str, Any] = {
+        "rounds": 0,
+        "loom_memory_settled_usd": 0.0,
+    }
+    loom_run_lock = threading.Lock()
+    workdir = loom_work_root(config, arm)
+    prepared: dict[str, Any] = {}
+    family_backends: dict[str, Any] = {}
+
+    def stage_row(
+        backend: Any, before: Mapping[str, Any], job: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        stats_delta = getattr(backend, "stats_delta", None)
+        if callable(stats_delta):
+            row = dict(stats_delta(before))
+        else:
+            row = dict(backend.stats())
+        row["probe_id"] = str(job["probe_id"])
+        return row
+
+    server_holder: list[Any] = []
+
+    def process_family(
+        family: dict[str, Any],
+    ) -> dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]]:
+        out: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
+        server = server_holder[0]
+        scenario_id = str(family["scenario_id"])
+        start_family = getattr(server, "start_family", None)
+        if callable(start_family):
+            start_family(scenario_id)
+        if scenario_id in prepared:
+            backend = prepared.pop(scenario_id)
+        else:
+            backend = _make_loom_backend(
+                config,
+                scenario_id,
+                server=server,
+                run_counter=loom_run_counter,
+                run_lock=loom_run_lock,
+                run_token=run_token,
+                guard=guard,
+                workdir=workdir,
+            )
+        family_backends[scenario_id] = backend
+        poison_kind: str | None = None
+        poison_exc: BaseException | None = None
+        try:
+            prepare = getattr(backend, "prepare", None)
+            if callable(prepare):
+                prepare()
+            for entry in family["entries"]:
+                job = entry["job"]
+                index = entry["job_index"]
+                query = retrieval_query(job["task"])
+                dispatcher = None
+                if hooks_registry is not None and hooks_registry.entries:
+                    dispatcher = HookDispatcher(
+                        hooks_registry,
+                        probe_id=str(job["probe_id"]),
+                        task_id=str(job["task"].get("id") or job["probe_id"]),
+                        arm=arm,
+                        scenario_id=scenario_id,
+                    )
+                if poison_exc is not None:
+                    if poison_kind == "overflow":
+                        assert isinstance(poison_exc, ContextOverflow)
+                        trace = _empty_overflow_trace(job, arm, poison_exc)
+                    else:
+                        assert isinstance(poison_exc, MemoryBackendError)
+                        trace = _memory_error_trace(job, arm, poison_exc)
+                    out[index] = (_attach_hook_events(trace, dispatcher), [], None)
+                    continue
+                before = backend.stats()
+                try:
+                    backend.ingest_rounds(entry["segments"])
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    poison_kind = "memory"
+                    poison_exc = exc
+                    continue
+                except ContextOverflow as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _empty_overflow_trace(job, arm, exc), dispatcher
+                        ),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    poison_kind = "overflow"
+                    poison_exc = exc
+                    continue
+                try:
+                    memory = _loom_recall(backend, query, str(job["probe_id"]))
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                except ContextOverflow as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _empty_overflow_trace(job, arm, exc), dispatcher
+                        ),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                probe_tools = getattr(backend, "probe_tools", None)
+                memory_tools = None
+                if callable(probe_tools):
+                    try:
+                        memory_tools = probe_tools()
+                    except MemoryBackendError as exc:
+                        out[index] = (
+                            _attach_hook_events(
+                                _memory_error_trace(job, arm, exc), dispatcher
+                            ),
+                            [],
+                            stage_row(backend, before, job),
+                        )
+                        continue
+                row = stage_row(backend, before, job)
+                if dispatcher is not None:
+                    dispatcher.emit(
+                        "memory_recalled",
+                        step=None,
+                        fields={
+                            "backend": str(memory.diagnostics.get("backend") or arm),
+                            "tokens": memory.tokens,
+                            "item_count": memory.item_count,
+                            "omitted_count": memory.omitted_count,
+                            "diagnostics_digest": digest_json(memory.diagnostics),
+                            "memory_text_digest": digest_text(memory.text),
+                            "query_digest": digest_text(query),
+                        },
+                    )
+                provider = thread_provider()
+                calls_start = len(provider.records)
+                try:
+                    result = run_action_probe(
+                        task=job["task"],
+                        rubric=job["rubric"],
+                        memory=memory,
+                        provider=provider,
+                        arm=arm,
+                        language=config["language"],
+                        max_actions=config["max_actions"],
+                        hooks=dispatcher,
+                        judge_client=judge_client,
+                        forbidden_by_field=job.get("forbidden"),
+                        judge_config=judge_config_from_config(config)
+                        if judge_client is not None
+                        else None,
+                        live_capture=None,
+                        memory_tools=memory_tools,
+                    )
+                except ProviderError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _provider_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        row,
+                    )
+                    continue
+                out[index] = (result["trace"], list(result["calls"]), row)
+        finally:
+            close = getattr(backend, "close", None)
+            if callable(close):
+                close()
+        return out
+
+    results: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
+    try:
+        server = _make_loom_server(
+            config,
+            run_token=run_token,
+            workdir=workdir,
+            limiter=proxy_limiter if proxy_limiter is not None else limiter,
+            gateway=gateway,
+        )
+        server_holder.append(server)
+        server.start()
+        resolved_image_digest = str(
+            getattr(config.get("_loom_config"), "image_digest", "") or ""
+        )
+        resolved_extractor_digest = str(
+            getattr(config.get("_loom_config"), "extractor_image_digest", "") or ""
+        )
+        resolved_clickhouse_digest = str(
+            getattr(config.get("_loom_config"), "clickhouse_image_digest", "") or ""
+        )
+        _update_loom_manifest_server(
+            config,
+            {
+                "image_digest": str(
+                    getattr(server, "image_digest", "") or resolved_image_digest
+                ),
+                "extractor_image_digest": str(
+                    getattr(server, "extractor_image_digest", "")
+                    or resolved_extractor_digest
+                ),
+                "clickhouse_image_digest": str(
+                    getattr(server, "clickhouse_image_digest", "")
+                    or resolved_clickhouse_digest
+                ),
+                "workdir": "loom_work",
+                "families": [str(family["scenario_id"]) for family in families],
+                "rounds_planned": sum(
+                    int(family["rounds_planned"]) for family in families
+                ),
+                "container_starts_ms": list(
+                    getattr(server, "container_starts_ms", []) or []
+                ),
+                "api_version": str(getattr(server, "api_version", "") or ""),
+            },
+        )
+        _update_loom_manifest_families(
+            config, families, expected_captures=expected_captures
+        )
+        if families:
+            first_family = families[0]
+            first_id = str(first_family["scenario_id"])
+            start_family = getattr(server, "start_family", None)
+            if callable(start_family):
+                start_family(first_id)
+            backend = _make_loom_backend(
+                config,
+                first_id,
+                server=server,
+                run_counter=loom_run_counter,
+                run_lock=loom_run_lock,
+                run_token=run_token,
+                guard=guard,
+                workdir=workdir,
+            )
+            prepare = getattr(backend, "prepare", None)
+            if callable(prepare):
+                prepare()
+            prepared[first_id] = backend
+        pool_workers = max(1, min(workers, len(families) or 1))
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futures = [pool.submit(process_family, family) for family in families]
+            for future in as_completed(futures):
+                results.update(future.result())
+        # Arm-end final settle: book any ledger tail that landed after
+        # each family's last per-probe settle (primer embeddings and
+        # MCP-search embeddings that completed late), attributed to the
+        # family's last stage row so aggregate sums stay exact.
+        arm_end_errors: dict[str, str] = {}
+        for family_id, fam_backend in family_backends.items():
+            settle_after = getattr(fam_backend, "settle_after_probes", None)
+            if not callable(settle_after):
+                continue
+            try:
+                settle_after()
+            except MemoryBackendError as exc:
+                arm_end_errors[family_id] = f"{type(exc).__name__}: {exc}"
+                continue
+            stats_fn = getattr(fam_backend, "stats", None)
+            if not callable(stats_fn):
+                continue
+            after_stats = stats_fn()
+            fam_rows = [
+                row
+                for _trace, _calls, row in results.values()
+                if isinstance(row, dict)
+                and str(row.get("scenario_id") or "") == family_id
+            ]
+            if not fam_rows:
+                continue
+            for key in (
+                "extraction_calls",
+                "extraction_prompt_tokens",
+                "extraction_completion_tokens",
+                "extraction_cached_tokens",
+                "embedding_calls",
+                "embedding_tokens",
+            ):
+                residual = int(after_stats.get(key) or 0) - sum(
+                    int(row.get(key) or 0) for row in fam_rows
+                )
+                if residual:
+                    fam_rows[-1][key] = int(fam_rows[-1].get(key) or 0) + residual
+            residual_cost = float(after_stats.get("extraction_cost_usd") or 0.0) - sum(
+                float(row.get("extraction_cost_usd") or 0.0) for row in fam_rows
+            )
+            if residual_cost:
+                fam_rows[-1]["extraction_cost_usd"] = (
+                    float(fam_rows[-1].get("extraction_cost_usd") or 0.0)
+                    + residual_cost
+                )
+            fam_rows[-1]["metering_complete"] = bool(
+                after_stats.get("metering_complete")
+            )
+        manifest_errors: dict[str, str] = dict(arm_end_errors)
+        for family_id, fam_backend in family_backends.items():
+            stats_fn = getattr(fam_backend, "stats", None)
+            if not callable(stats_fn):
+                continue
+            fam_stats = stats_fn()
+            parts: list[str] = []
+            if fam_stats.get("error"):
+                parts.append(str(fam_stats["error"]))
+            for item in fam_stats.get("probe_errors") or []:
+                parts.append(str(item))
+            if parts:
+                manifest_errors[family_id] = "; ".join(
+                    [manifest_errors[family_id]] + parts
+                    if family_id in manifest_errors
+                    else parts
+                )
+        if manifest_errors:
+            continuous = (config.get("loom") or {}).get("continuous") or {}
+            for entry in continuous.get("families") or []:
+                if (
+                    isinstance(entry, dict)
+                    and str(entry.get("scenario_id")) in manifest_errors
+                ):
+                    entry["error"] = manifest_errors[str(entry["scenario_id"])]
+            for _trace, _calls, row in results.values():
+                if (
+                    isinstance(row, dict)
+                    and str(row.get("scenario_id") or "") in arm_end_errors
+                ):
+                    row["metering_complete"] = False
+        _stamp_route_failure_counts(
+            results,
+            _route_failure_counts(
+                getattr(server, "proxy", None),
+                loom_run_counter.get("loom_proxy_baseline0")
+                or getattr(server, "proxy_baseline0", None),
+            ),
+        )
+        if (
+            _hindsight_telescope_reconciles(server, loom_run_counter, prefix="loom")
+            is False
+        ):
+            for _trace, _calls, row in results.values():
+                if isinstance(row, dict):
+                    row["metering_complete"] = False
+    finally:
+        for backend in prepared.values():
+            try:
+                close = getattr(backend, "close", None)
+                if callable(close):
+                    close()
+            except Exception:
+                pass
+        prepared.clear()
+        for server in server_holder:
+            try:
+                server.close()
+            except Exception:
+                pass
+        for provider in created_providers:
+            close = getattr(provider, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+    return _assemble_and_write_arm_bundle(
+        config, arm, jobs, hashes, derived, guard, generation_gate, results
+    )
+
+
+# ---------------------------------------------------------------------------
 # letta arm (Letta Code + dream; harness/letta_backend.py, letta_server.py)
 # ---------------------------------------------------------------------------
 
@@ -11144,6 +12127,14 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
         # Graphiti reserves one guard call per planned episode plus MCP search turns.
         if "graphiti" in config["arms"] and config.get("_graphiti_config") is not None:
             derived_calls += _graphiti_planned_episodes(jobs)
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
+        # Loom captures reserve one guard call per planned segment plus
+        # readonly MCP search turns; the /loom/ gateway route is
+        # registered by the loom server module at arm start (same
+        # pattern as hindsight).
+        if "loom" in config["arms"] and config.get("_loom_config") is not None:
+            loom_family_rows = _loom_families(jobs)
+            derived_calls += sum(int(row["rounds_planned"]) for row in loom_family_rows)
             derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
         # Semantic judge: at most one per-probe batch call per job.
         if config.get("judge_enabled"):

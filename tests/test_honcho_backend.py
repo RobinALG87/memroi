@@ -97,6 +97,11 @@ def test_shipped_config_validates_and_is_local_only():
     assert "honcho.dev" not in redacted
     # LLM inherits the run's model; no Honcho cloud key exists anywhere.
     assert "HONCHO_API_KEY" not in json.dumps(load_raw())
+    assert resolved.llm_model == RUN_MODEL
+    assert resolved.llm_api_key_env == "MODEL_API_KEY"
+    # No token-file duplicate in the shipped template: the runner's
+    # ensure_api_key puts the provider key into MODEL_API_KEY.
+    assert resolved.llm_api_key_token_file is None
 
 
 def test_config_rejects_unknown_key():

@@ -1277,7 +1277,11 @@ def test_config_fixed_store_path_rejected():
 
 def test_battle_template_config_validates():
     raw = sab.load_json(ROOT / "configs" / "mem0_oss.json")
-    cfg = mob.validate_mem0_config(raw, run_base_url="https://api.meta.ai/v1")
+    cfg = mob.validate_mem0_config(
+        raw, run_base_url="https://api.meta.ai/v1", run_model="run/model-x"
+    )
+    # llm.model is null in the shipped template: inherited from the run.
+    assert cfg.llm_model == "run/model-x"
     assert cfg.embedder_model == "nemotron-3-embed-1b-bf16"
     assert cfg.embedder_dimensions == 2048
     # Shipped as the mem0 Codex plugin: no reranker (the plugin searches

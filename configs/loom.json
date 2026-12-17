@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "server": {
+    "image": {
+      "name": "ghcr.io/clickhouse/loom",
+      "tag": "1.4.2",
+      "digest": "sha256:4996cffae155d37d8b4bad7a156bf440b3b1fd6e2f455fb4ce241c9da9485d71"
+    },
+    "extractor_image": {
+      "name": "ghcr.io/clickhouse/loom-extractor",
+      "tag": "1.4.2",
+      "digest": "sha256:c89d189977ccf949c055df8c04fea6c68a4f39d632f1aecd5dcd4a86c2e387dc"
+    },
+    "clickhouse_image": {
+      "name": "clickhouse/clickhouse-server",
+      "tag": "26.9.18.11",
+      "digest": "sha256:e5bc0bf2c7770f35c7e43f06a4ecb497a01f552afe14cc34526a183f8e30b0fd"
+    },
+    "version": "1.4.2",
+    "port": 7777,
+    "timezone": "UTC",
+    "clickhouse_config": {
+      "file_sha256": {
+        "deploy/clickhouse-config/lemmatizers.xml": "705effe9af385792760ae759cde995d436a8c6f57956293230d98ab59b1598e5",
+        "deploy/clickhouse-config/keeper.xml": "c505b7841f3880c6651a1cc05923b762f78d8c545756470e4096ac9d55040f4c",
+        "deploy/clickhouse-config/access_control.xml": "5a62857e191ee55180e681d64146e83c089f62c417e7f91f9fd260643da720a7",
+        "deploy/clickhouse-config/system_logs.xml": "4b67055bd8e27ac6cc17e878b4b2e3bef5342cd2cc05825bf5f96808dafe7316",
+        "deploy/clickhouse-config/nlp_user_settings.xml": "459805af84e5005107235ca8cffe3639ddfa23cad3783cb25539337d270a7c15",
+        "deploy/clickhouse-config/named_collections.xml.template": "ac15b3ae32731b39a079bbf882d17603b87c1623e5511dd78c4a41f5b9192d30",
+        "deploy/lemmagen3/en.bin": "7320a49f7e6eb02a38c8c3d820c63b7e94a3a69449dfe73e920c9da47891910d"
+      }
+    }
+  },
+  "plugin": {
+    "root": "${LOOM_PLUGIN_ROOT:-~/Проекты/loom-1.4.2/integrations/codex-plugin}",
+    "version": "1.2.158",
+    "hooks_json_sha256": "b4137ce32688ffeaaa4680490989b450e221f2e4a30a57e079e2960c9db5eb2f",
+    "file_sha256": {
+      "hooks/loom-blast-radius.mjs": "1ff4f4aec9f574a536aebeaeb20c101a9b88b00eeb02ee8f20beb6ed003dc9eb",
+      "hooks/loom-capture.mjs": "551541315a9d4c95f87191f1f9a22be2dea2d9427cf03c016f7e4038108ee21f",
+      "hooks/loom-code-shunt.mjs": "e2efd41b21022501796dead4b0fce9166e3e0d819d7a562b4d8807a7949b134b",
+      "hooks/loom-conversation.mjs": "d388f9601cfb65ed3c02b125fbe7e18736fe757f28035e4db1bb67d8f987b488",
+      "hooks/loom-file-context.mjs": "a657114e338ec0fa3897f13de5ccc895efb0a3022df1797546be1ea51645c744",
+      "hooks/loom-flush.mjs": "8b48742059e0c7bdc1fe724a78df31f28af646dc9e9325aace7bae3a7d2a86ab",
+      "hooks/loom-mentor-hint.mjs": "c61c81735b699ff088a106f0dbb6256b6f682faa92fc7c6d86eb3170fdd10453",
+      "hooks/loom-namespace-health.mjs": "5f2bd718a88587c5f66b9823317bc77c18ce6a124f0602368b254d2c8c733ddb",
+      "hooks/loom-prompt-pack.mjs": "763f90d1291ffc41843cdbca4c2add6331642f21244d273b146dfac7df173904",
+      "hooks/loom-prompt-recall.mjs": "559564f86120879d2bbaa0aca7cf7c6a1a6dcd3fbe907cfb5e45438cb22f2bdc",
+      "hooks/loom-record.mjs": "f5645edf1a98850a4deca4256d722dfb7afe5e289f86f79e1fa35815b277ce79",
+      "hooks/loom-run.mjs": "47199c9cfe86b7315f6822426e297cfa46a32455ed16e112a5ba76ccab43b907",
+      "hooks/loom-session-brief.mjs": "e3c3b9d15f2725d0b3d9fff59a2a7b7bc0b14655f84ddc25cdc57c5bb263152b",
+      "hooks/loom-session-memory.mjs": "8fb0ddc8864e9420ec3d15539bf679b5e300a571a8f8be91e4e19d1f171ceb37",
+      "hooks/loom-session-start.mjs": "ee40c5add6a2737a9c4ac3d4202491f22689e1b904186a1e3dfdb0e58c15b86e",
+      "hooks/loom-test-gate.mjs": "b4616c67068dec28b506d35b2a23d3457e3f1c3d9d86cf6ff6133e51b10fd98e",
+      "hooks/loom-test-report.mjs": "312b9138e25d04a4fbc52843ae7cf4c8027fe09acf66e2409fe1eed4ead812aa",
+      "hooks/loom-usage.mjs": "a3e79ebacaa21f33ef06ea496dec15a1eb31394c838f01c83130801c7bdb9d35",
+      "hooks/loom-validate-gate.mjs": "af19de506742fd9b62b5da0b2469e748f29f10299da564a06a260621a1e0bfc5",
+      "hooks/loom-working-memory.mjs": "7791ade290997ee628766ca49844b7bd3a63bdbb3df6edb580d71699f27f0e15",
+      "lib/after-tool.mjs": "09587b514817c6e6948b4233005dedc89462374d4a86b3aa787ccf4d2e3d4190",
+      "lib/agent-instructions.mjs": "9d425d360697fc6e1513f48814a04a262dd63613eafdb14cc8fb3884221ba7ea",
+      "lib/blast-radius.mjs": "fdcd18b93595b2567aabcad46bc507762df3e25a697a59c2895f8b3ae569b63a",
+      "lib/code-shunt.mjs": "e1e89fe5fc482095b209f4c4dc718211c1d2b3f097526cc5af4ff921505ea77e",
+      "lib/collections-line.mjs": "5c8e1eb430708f5039583a0810bfad9768ed554669624e5084aa6330aa70c498",
+      "lib/file-context.mjs": "a8176dd778fca68747b5f4d07c4601b03cc1572875869fc80bc33cc572ebdece",
+      "lib/first-session.mjs": "e9183d950899f3ef78bdd17ba677d25e9ff5baffddc97ca282fecc5a80a92651",
+      "lib/flush-job.mjs": "e6c4ae5e42a54cba0e171b727688be621a81245023bf85a8ac093d334bc9bfd5",
+      "lib/hook-bounds.mjs": "98f1a861b91b3b4ebbc53adad26bccb2e11ac2bc3e53de075dce5257feae2e9f",
+      "lib/loom-client.mjs": "e4bf6fe545e0527bb793f05d92240d462ecf19e7fabb1f88dedeca6c08ab9500",
+      "lib/mcp-duplicate.mjs": "0f947ea30e998e39076cb1cf5aa1f246d94c32128e144e1e60d5faed0be88e46",
+      "lib/mentor-hint.mjs": "db0fc853d599aa2f312eff1714bd41f2adb0384e6df9f875fc500d555a661161",
+      "lib/namespace-health.mjs": "c8a9aab01f1e996c97643aee7b8f367bf6447f7a6c74dec01a70dc50a0caa182",
+      "lib/plugin-options.mjs": "92bde7bdc0a8d7e6c4e117f52ff36738d03f605b0d3335e146c1fd96ba5b50f1",
+      "lib/pointers-status.mjs": "f9d7128fc4e8eb50be29874437043a41e3d5a68779fa85ec87795b12cd19f003",
+      "lib/prompt-context.mjs": "d54749ea0225e953791fa78649e3f3f068c5258400685d19cb694bf4c624a284",
+      "lib/prompt-pack.mjs": "efd318401aebf0a13fb51289b971ae4bab6138b4d175cc8150902f325a5d9101",
+      "lib/prompt-recall.mjs": "3d6a0c95503c0f1749c6e2d1655a84db58b91736b1ed4510b8ae57bef1fdd121",
+      "lib/recording.mjs": "f45422787653c320f0074af2c2d17aa31e03214600d8c79292edc740447ade15",
+      "lib/repo-scope.mjs": "961eafc828f667daf59e94407bf363c7243890e3f4d1d35c5b9d04e2db72eefe",
+      "lib/run-hook.mjs": "4fbc908d36972fcb1c1acf4b6b4e825a5058d9f7648ac9180b591e7951cad970",
+      "lib/server-version.mjs": "e876dd05576e175f3ca4dc834c777e643f7d7cb432dd13c451636d30c518112f",
+      "lib/session-brief.mjs": "3aee492198a400ed0fa5fee733b4a4e04463efcc4d0b22ff760e1b765a76e28b",
+      "lib/session-memory.mjs": "128172b2b4d9918d19df88ba3ce273d028d4315cc38cdc33953ced92e5c271cf",
+      "lib/session-protection.mjs": "2d5dcf3a7c26d7b55728f6aea1134502ba9c8da83e80e8b6c641ac75773e2b8b",
+      "lib/session-start.mjs": "6b410afc84c63d539f539b9f6e9325a91ab6d8431637541c3b6c8a8e58079ca1",
+      "lib/shell-command.mjs": "a686b6b9542b722c67713a5ec480f51d01cc50ba9f21b522026990fbecd8f6d0",
+      "lib/shunt-ledger.mjs": "3d4e2ad6210625095327dd4af45de18c37dbfa8aab24181c3dbc1e646b0c01c9",
+      "lib/task-inbox.mjs": "33fbb1040e9b6db936928a66e4b90555a556220415f4e6394f6d2cd67821dcfc",
+      "lib/test-gate.mjs": "8fec3dc46e407e00f2b388e2afe1943cc12d3a0595c55091019e4a10a6e18037",
+      "lib/test-report.mjs": "fc61fda25d4d93fce5d86a03dd1c1474ebb8cda7b58a4ffbca225bdfe2131d4c",
+      "lib/tmp-state.mjs": "2187420186006f4725e98957a137ee8163803eb5f4b4bd1b9804e8e4d23865c7",
+      "lib/transcript.mjs": "982d107de963c0eff76e55519c63ebf62828f0cc7ebaba36b5e4b904807fe19e",
+      "lib/turn-journal.mjs": "6ee91bd3277408bdfa0d84b3f6de4cd8db3ac72f58acdc1b18cf4ba8d3e0404e",
+      "lib/usage.mjs": "4e732b7f36e0a6ffca0648ce39ae07f0754bf505cb08a42b1c95842e229d1b40",
+      "lib/validate-gate.mjs": "5dc0442adce6a3028d887f0fc462f6d533bb5c7a9fd6b3007bc1a6a37f9686ae",
+      "lib/working-memory.mjs": "4ad6173064078b30b7d602c1b595a9e763eac66936d62255b4105b3874ed7edf",
+      ".codex-plugin/plugin.json": "ddaa2ebe7ea435ebde68906ea31b5583da05f5961af41a7a789261dc026f30bf"
+    }
+  },
+  "runtime": {
+    "node": "${MEMROI_NODE:-node}"
+  },
+  "llm": {
+    "model": null,
+    "base_url": null,
+    "max_output_tokens": null,
+    "api_key_env": "MODEL_API_KEY",
+    "api_key_token_file": null
+  },
+  "embedding": {
+    "upstream_base_url": "${MEMROI_INFERENCE_URL:-http://127.0.0.1:8766/v1}",
+    "model": "nemotron-3-embed-1b-bf16",
+    "dimensions": 2048,
+    "api_key_env": "LEDGERMIND_INFERENCE_TOKEN",
+    "api_key_token_file": "${MEMROI_SECRETS_DIR:-~/Проекты/ledgermind/ledgermind-platform/deploy/secrets}/inference.token"
+  },
+  "probe": {
+    "mcp_toolset": "readonly",
+    "mcp_mode": "memory",
+    "mcp_schema_profile": null,
+    "max_calls_per_probe": 8
+  },
+  "limits": {
+    "max_rounds_per_family": 240,
+    "max_rounds_per_run": 4000,
+    "hook_timeout_s": 60,
+    "barrier_timeout_s": 1800,
+    "poll_interval_s": 2.0,
+    "settle_polls": 3,
+    "startup_timeout_s": 600,
+    "status_timeout_s": 30,
+    "worker_unhealthy_timeout_s": 120
+  }
+}

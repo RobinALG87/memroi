@@ -2664,6 +2664,19 @@ def build_manifest(
         manifest["letta"] = (
             dict(letta_block) if isinstance(letta_block, Mapping) else {}
         )
+    if config.get("loom_file_sha256"):
+        manifest["loom_file_sha256"] = str(config["loom_file_sha256"])
+        manifest["loom_config_digest"] = str(config.get("loom_config_digest") or "")
+        manifest["loom_plugin_sha256"] = str(config.get("loom_plugin_sha256") or "")
+        manifest["loom_image_digest"] = str(config.get("loom_image_digest") or "")
+        manifest["loom_extractor_image_digest"] = str(
+            config.get("loom_extractor_image_digest") or ""
+        )
+        manifest["loom_clickhouse_image_digest"] = str(
+            config.get("loom_clickhouse_image_digest") or ""
+        )
+        loom_block = config.get("loom")
+        manifest["loom"] = dict(loom_block) if isinstance(loom_block, Mapping) else {}
     if config.get("judge_enabled"):
         from .session_action_judge import judge_manifest_block
 
@@ -3333,6 +3346,32 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         memobase_block = manifest.get("memobase")
         if memobase_block is not None and not isinstance(memobase_block, Mapping):
             errors.append("manifest memobase is not an object")
+    # Additive loom checks: only branch on loom keys, so bundles without
+    # the loom arm verify exactly as before.
+    if "loom_file_sha256" in manifest:
+        digest_value = manifest.get("loom_file_sha256")
+        if not (isinstance(digest_value, str) and hex_digest.match(digest_value)):
+            errors.append("manifest loom_file_sha256 is not a 64-hex digest")
+        for digest_key in (
+            "loom_config_digest",
+            "loom_plugin_sha256",
+            "loom_image_digest",
+            "loom_extractor_image_digest",
+            "loom_clickhouse_image_digest",
+        ):
+            config_digest = manifest.get(digest_key)
+            if config_digest is not None:
+                core = (
+                    config_digest[len("sha256:") :]
+                    if isinstance(config_digest, str)
+                    and config_digest.startswith("sha256:")
+                    else config_digest
+                )
+                if not (isinstance(core, str) and hex_digest.match(core)):
+                    errors.append(f"manifest {digest_key} is not a sha256 digest")
+        loom_block = manifest.get("loom")
+        if loom_block is not None and not isinstance(loom_block, Mapping):
+            errors.append("manifest loom is not an object")
     # Additive semantic-judge checks (judge does not change the protocol
     # version; rubric v3 scoring unchanged):
     # only branch on the manifest judge block / per-probe judge keys, so

@@ -97,9 +97,10 @@ def test_legacy_manifest_without_snapshot_resolves_from_config():
 
 
 def test_legacy_manifest_reads_repo_model_config():
-    # The shipped configs/provider.json carries the Direct Meta values
+    # The shipped configs/provider.json carries the measured cache values
     # (128-token blocks/minimum, 12-token reporting offset measured on
-    # cycle1: every nonzero cached_tokens is exactly 128*k - 12).
+    # cycle1 via the Meta endpoint: every nonzero cached_tokens is
+    # exactly 128*k - 12; the OpenRouter route pins that same endpoint).
     legacy = {"provider_settings": {"model": "muse-ember-1.1"}}
     params = resolve_cache_params(legacy)
     assert params.block_tokens == 128

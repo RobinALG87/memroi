@@ -53,7 +53,7 @@ def test_validator_expands_placeholders(monkeypatch):
     monkeypatch.setenv("MEMROI_SECRETS_DIR", "/srv/secrets")
     monkeypatch.setenv("MEMROI_INFERENCE_URL", "http://inference.local/v1")
     resolved = validate_mem0_config(
-        raw, run_base_url="https://api.example/v1"
+        raw, run_base_url="https://api.example/v1", run_model="run/model-x"
     ).redacted_dict()
     text = json.dumps(resolved)
     assert "${" not in text
@@ -77,7 +77,7 @@ def test_runner_expands_provider_and_scenario(tmp_path, monkeypatch):
     path = tmp_path / "scenario.json"
     path.write_text(json.dumps(scenario), encoding="utf-8")
     config = runner.load_config(path)
-    assert config["provider_token_file"] == "/srv/secrets/meta_token"
+    assert config["provider_token_file"] == "/srv/secrets/openrouter.token"
     assert config["out_dir"] == str(tmp_path / "out")
 
 
