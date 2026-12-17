@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-15",
+  "generated_at": "2026-12-17",
   "dataset": "memroi/memroi-runs",
   "dataset_revision": "v9-season1",
-  "benchmark_version": "1.0.0",
+  "benchmark_version": "1.0.1",
   "protocol_version": 9,
   "rubric_version": 3,
   "corpus_version": "3-long-history-actions-memory-necessary-v5",
@@ -16,15 +16,15 @@
   "manual_audit": {
     "artifact": "analysis/manual_judge_audit_summary.json",
     "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values)",
-    "reviewed_at": "2026-12-15",
-    "scope": "all 75 bundles; 658 judged field rows (451 judge upgrades + 207 judge refusals), including raw_history parsed with strict=False",
+    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs)",
+    "scope": "all 75 bundles; 650 judged field rows (443 judge upgrades + 207 judge refusals), including raw_history parsed with strict=False",
     "score": {
-      "labeled": 658,
-      "agreement": 0.9362,
-      "cohen_kappa": 0.8438,
-      "upgrade_precision": 0.9978,
+      "labeled": 650,
+      "agreement": 0.9354,
+      "cohen_kappa": 0.8431,
+      "upgrade_precision": 0.9977,
       "confusion": {
-        "human_correct__judge_correct": 450,
+        "human_correct__judge_correct": 442,
         "human_correct__judge_incorrect": 41,
         "human_incorrect__judge_correct": 1,
         "human_incorrect__judge_incorrect": 166
@@ -35,11 +35,12 @@
     "manifest_git_heads": {
       "91037c766096311a8791a092ac1d652026b76d246aff577d04a642587e6f2ba4": 3,
       "71fd85387aeca959dd6e524da8a637931920a544f745c43558a02dc34d147256": 56,
-      "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 10,
-      "e53c5aa80560f67ad07a42becbf7a3bb992f6617ada5fba262ce15f88e0bf4c8": 6
+      "a239e17853930d7393b5943b51d28a36eaabe5f0f2e81ca130378ca9f5f4b0d4": 5,
+      "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
+      "e53c5aa80560f67ad07a42becbf7a3bb992f6617ada5fba262ce15f88e0bf4c8": 5
     },
-    "manifest_git_dirty_bundles": 53,
-    "manifest_git_clean_bundles": 22
+    "manifest_git_dirty_bundles": 54,
+    "manifest_git_clean_bundles": 21
   },
   "arms": [
     {
@@ -243,45 +244,45 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 90.8,
-      "judged_field_accuracy": 0.8255,
-      "judged_fields_correct_min": 89,
-      "judged_fields_correct_max": 92,
+      "judged_fields_correct_mean": 92.2,
+      "judged_field_accuracy": 0.8382,
+      "judged_fields_correct_min": 91,
+      "judged_fields_correct_max": 93,
       "judged_fields_correct_per_repeat": [
-        89,
-        92,
-        92,
         91,
-        90
+        92,
+        93,
+        93,
+        92
       ],
-      "judged_probes_passed_mean": 13.2,
+      "judged_probes_passed_mean": 14.4,
       "judged_probes_passed_per_repeat": [
-        12,
-        14,
-        14,
-        14,
-        12
+        13,
+        15,
+        15,
+        15,
+        14
       ],
-      "manual_fields_correct_mean": 90.6,
-      "manual_field_accuracy": 0.8236,
+      "manual_fields_correct_mean": 92.0,
+      "manual_field_accuracy": 0.8364,
       "manual_fields_correct_per_repeat": [
-        88,
-        92,
-        92,
         91,
-        90
+        92,
+        93,
+        92,
+        92
       ],
-      "manual_probes_passed_mean": 13.2,
+      "manual_probes_passed_mean": 14.4,
       "manual_probes_passed_per_repeat": [
-        12,
-        14,
-        14,
-        14,
-        12
+        13,
+        15,
+        15,
+        15,
+        14
       ],
       "manual_delta_fields_mean": -0.2,
-      "literal_fields_correct_mean": 83.0,
-      "judge_upgraded_mean": 7.8,
+      "literal_fields_correct_mean": 86.0,
+      "judge_upgraded_mean": 6.2,
       "memory_cost_status": [
         "metered_proxy"
       ],

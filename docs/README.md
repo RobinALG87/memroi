@@ -15,26 +15,25 @@ canonical details that the entry point links to.
 | [`SUPERMEMORY.md`](SUPERMEMORY.md) | `supermemory` arm setup (release binary + sha256 check), stage rules | Current |
 | [`LOOM.md`](LOOM.md) | `loom` arm details, pins, barrier/probe rules (live gated until 1.5.0) | Current |
 | [`BENCHMARK_STANDARD_IDEAS.md`](BENCHMARK_STANDARD_IDEAS.md) | Deferred axes (forgetting, scale, black-box) | Ideas parking lot, not a roadmap |
-| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (104 entries, append-only; all 15 arms) | Registry data — do not edit by hand |
+| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (109 entries, append-only; all 15 arms) | Registry data — do not edit by hand |
 | [memroi/memroi-benchmark](https://huggingface.co/datasets/memroi/memroi-benchmark) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
 | [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard) (HF Space) | Interactive static display of the `v9-season1` snapshot (source: [`../spaces/leaderboard/`](../spaces/leaderboard/)) | Published/display — not a source of data |
 
 The public runs dataset
 [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
-(revision `v9-season1`) is published: 75 protocol v9 bundles (15 arms ×
+(revision `v9-season1`, reissued as benchmark 1.0.1) is published: 75 protocol v9 bundles (15 arms ×
 5 repeats), trace archives, a leaderboard snapshot, and the manual
 judge audit. Formal season artifacts (`RULES-<season>.md`,
 `AUDIT_LOG.md`, a submission registry file) are **not** published yet;
 where `GOVERNANCE.md` mentions them, they describe the intended model.
-The digest registry now holds 104 entries (29 from the earlier cycles
-plus 75 `v9-season1` entries added 2026-12-15) and covers all 15 arms.
+The digest registry now holds 109 entries (29 from the earlier cycles, 75 v9-season1 entries added 2026-12-15, and 5 honcho re-run entries added 2026-12-17) and covers all 15 arms.
 The Space is a display of that snapshot, not a source of data.
 
 ## Version terminology
 
 | Term | Meaning |
 |---|---|
-| benchmark 1.0.0 | Project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`) — the first version |
+| benchmark 1.0.1 | Project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`) — the first version (patch 1.0.1, 2026-12-17: Honcho arm adapter fix and re-run; v9-season1 reissued) |
 | protocol v9 | Current bundle protocol (`ACTION_PROTOCOL_VERSION = 9`); verifier accepts v4–v9. Changed only the provider/gateway retry policy |
 | wire (unchanged since v5) | Action envelope and `action_history` injection contract, unchanged since protocol v5 |
 | rubric v3 | Scoring rubric version (`rubric.json`, schema 1) |

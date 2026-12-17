@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries.",
+  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history.",
   "bundles": [
     {
       "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/no_memory",
@@ -1249,6 +1249,66 @@
         "calls.jsonl": "9f826ad4ecbc69b683949399a28d678c776003a299692c9c2ddd8d3c2014c70d"
       },
       "digest": "2b119bec7ca971372f80f98b9239ac672dc495e645ced9fead7009b419c48b8b"
+    },
+    {
+      "bundle": "session-actions-all-honcho-r1-2026-12-17/all-live-honcho/honcho",
+      "arm": "honcho",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "a855afcafc819341b458ea0a6df808e109c61eb635bf397c6acd4658027e2a50",
+        "metrics.json": "cb3585a2ef03391bccea0503459f5f1c8a54731bdb113e0383b5e8ad3b8d000b",
+        "probes.jsonl": "f1a468f56e0b9a95e29e3ce29524c1c40bab68343c6faf60f0f7f2fb09db4976",
+        "calls.jsonl": "207a549dd6b9d2f19f55ae146e0bf766b2335476e517c8fb303d90d9173917c0"
+      },
+      "digest": "8e42a1a442548bef262adda50b0d7530878cd55061cc5d16fa08c3abe9aa39e4"
+    },
+    {
+      "bundle": "session-actions-all-honcho-r2-2026-12-17/all-live-honcho/honcho",
+      "arm": "honcho",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "aacde24957e38b752685c985a147dd278a9d97d9e609c67847fbc4139bf27310",
+        "metrics.json": "bd28f638188febe756f2fd3f68101265972b7ac6815b424c0a3739fcacce5c06",
+        "probes.jsonl": "db77818c6dc57bac74966a88974244e20cd51b58c1e551f026d0e3f01db932a5",
+        "calls.jsonl": "b1d32fa42c181b37087475bf40e11f31bd1a3e8ec8c7cf1bf8ffc636a033d289"
+      },
+      "digest": "86004a46ff2702eac3a9f4181b7dead29aef9fcc48f1977cbd4da348a0e5a4a4"
+    },
+    {
+      "bundle": "session-actions-all-honcho-r3-2026-12-17/all-live-honcho/honcho",
+      "arm": "honcho",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "ee568f0f86ccbf917f4fc5665cf718ebddafe0e56a7865451a1b5edfd7e302d8",
+        "metrics.json": "5bb03db1f32e2c1b2c33960a5f910836027f02fc919bc5eb9d7f9120401a103a",
+        "probes.jsonl": "c323a6ceb6f88b7bf99101b6f5e4915273869eb22137a9068d00e07594b6ad90",
+        "calls.jsonl": "4d091d34732522869cd1b88d0506e674c7d31f50604d9b7a6c140ec5fade2b2c"
+      },
+      "digest": "aecb1887c993532dfaea08a8b36da868fa9afcb23cb95d86bccf4b58fd60e961"
+    },
+    {
+      "bundle": "session-actions-all-honcho-r4-2026-12-17/all-live-honcho/honcho",
+      "arm": "honcho",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "17ad84c19376a678506d417a720cf695f7ee3bdc03df9dcbb03b6eccbdbd3c49",
+        "metrics.json": "dd03a512109e60f6e4f3ea5edd1fe4e3bd6feddcbdafc42d2fedd51b86c3a6a0",
+        "probes.jsonl": "631c638f6b643c73b285b05b6475f30effd9287ad6eb0428174fb1ed2974f65c",
+        "calls.jsonl": "869b15bc2f8a3e9ce2c28ab52db8b94d927f3da648a851c05a14d01fd0d10d12"
+      },
+      "digest": "1f51a47a24c432247ec40664123298d1250562d95d88a3608926a467b44e8baf"
+    },
+    {
+      "bundle": "session-actions-all-honcho-r5-2026-12-17/all-live-honcho/honcho",
+      "arm": "honcho",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "2f39765fca7b0379ecedbacf50fe467b76ba3e3349e4367090c0e7b832274a11",
+        "metrics.json": "d3249f4d0ecc618a1ea44903517a5d8b69d567951a246bedf222159c21813e30",
+        "probes.jsonl": "6842f3eda5e8c8576d80f90bfa97ee729a6170bc6b0e4b1d68e623daf3e2d790",
+        "calls.jsonl": "6272457789ff04e299bf6822600e0cc81871ae29051d937ff8e91e601ea68524"
+      },
+      "digest": "bd0be4e65da331723582ada26ab63c8a83052bde4c30bee2c999fed8924953e5"
     }
   ]
 }

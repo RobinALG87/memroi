@@ -86,11 +86,14 @@ the score.
 
 ## What happens to published results
 
-- A merged fix changes `main`, not published results. The published
-  revision `v9-season1` in `memroi/memroi-benchmark` stays as it is;
-  nothing is rescored retroactively (`GOVERNANCE.md`, "Seasons and the
-  rulebook" — the season-artifact parts remain a target model; no
-  season artifacts are published yet).
+- A merged fix changes `main`. Published results are updated only
+  together with a new benchmark version / deliberate reissue of a
+  revision. Benchmark **1.0.1** (2026-12-17) reissued revision
+  `v9-season1` in place after the Honcho adapter fix and a 5-repeat
+  re-run; the scoring/rubric rules did not change, and earlier
+  `docs/bundle-digests.json` entries remain append-only history
+  (`GOVERNANCE.md`, "Seasons and the rulebook" — the season-artifact
+  parts remain a target model; no season artifacts are published yet).
 - The public leaderboard Space
   [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
   is display-only: it is updated only together with a new dataset
@@ -110,7 +113,8 @@ the score.
   `memory_cost_status`, and update the pinned hashes.
 - For future releases the same logic applies: the affected arm is
   rerun with the same number of runs as the other arms, its new
-  bundles and digests are published under a new dataset tag, and the
+  bundles and digests are published under a new dataset tag or a
+  deliberate reissue, and the
   next leaderboard release lists the new row with the tag it came
   from. The old row stays in history.
 - A fix to the rubric or the gold answers is a new protocol version,
@@ -174,7 +178,7 @@ local bundle you produced also works.
 - [ ] Bundles still verify (`tools/audit_bundle.py`).
 - [ ] Documentation links resolve (`docs/README.md` is the index).
 - [ ] No stale project-version references in docs/CHANGELOG (the
-      benchmark version is 1.0.0; external product pins are not
+      benchmark version is 1.0.1; external product pins are not
       project versions).
 - [ ] Deviations from the shipped product are declared.
 - [ ] `CHANGELOG.md` entry under the current version heading.

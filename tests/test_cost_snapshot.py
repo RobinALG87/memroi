@@ -354,7 +354,7 @@ def test_committed_snapshot_matches_leaderboard_and_plan_facts():
         "hindsight": (0.2261, 0.0131),
         "claude_mem": (0.4143, 0.0287),
         "mem0_oss": (0.0224, 0.0166),
-        "honcho": (0.2941, 0.0304),
+        "honcho": (0.2612, 0.0271),
         "reme": (0.2695, 0.0207),
         "graphiti": (0.4946, 0.0341),
         "letta": (0.3984, 0.0254),

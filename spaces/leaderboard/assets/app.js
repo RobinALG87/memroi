@@ -14,7 +14,7 @@ if (location.hash === "#method" || location.hash === "#data") {
    three dimensionless indices (S_build, S_agent, I_final) and two independent
    efficiency planes, each sorted by its own index descending (best left first).
    Accuracy comes solely from the independent rubric review of recorded
-   values (reviewer model: opencode/deepseek-v4.1-flash, 2026-12-15), not
+   values (reviewer model: opencode/deepseek-v4.1-flash, 2026-12-15; honcho re-runs 2026-12-17), not
    from a human audit. */
 
 const MODEL = window.MemROIModel;

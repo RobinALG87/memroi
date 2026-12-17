@@ -18,6 +18,24 @@
   files, the ranking and prices from `cost-simulated.json` are
   unchanged; `memory_cost_status` is retained.
 
+## 1.0.1 — 2026-12-17
+
+- **Honcho adapter fix and re-run:** corrected the Honcho arm adapter
+  (workspace-wide search, official `peer_id`/`session_id` semantics,
+  `get_peer_context`) and re-ran Honcho 5 times
+  (r1–r5-2026-12-17): judged 90.8 → 92.2, manual 90.6 → 92.0,
+  probes 13.2 → 14.4, simulated total cost $0.3246 → $0.2883 per run
+  (simulated memory $0.2612, agent $0.0271).
+- **Revision `v9-season1` reissued in place as benchmark 1.0.1:** updated
+  leaderboard and manual audit (650 judged field rows: 443 judge
+  upgrades, 207 judge refusals, agreement 93.54%, Cohen κ 0.8431,
+  upgrade precision 99.77%); digest registry now holds 109 entries;
+  READMEs and histograms updated. Derived index at defaults (λ=10,
+  w=0.5): honcho 17.176 → 24.640, M_build 0.29414218 → 0.26950180,
+  ledgermind 42.083 → 41.267, langmem 40.989 → 40.026,
+  claude_mem 38.835 → 37.837; top-5 order unchanged. Rubric and scoring
+  rules are unchanged.
+
 ## 1.0.0 — 2026-12-15
 
 - **Public leaderboard Space:** added the interactive static Space

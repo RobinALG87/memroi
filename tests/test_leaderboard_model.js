@@ -224,7 +224,7 @@ const idx = M.memroiIndex(lb, outcomes, sim);
 const idxRef = independentMemroiIndex(lb, fo, sim);
 compareIndexResult(idx, idxRef, "default index", 1e-9);
 ok(idx.lambda === 10 && idx.w === 0.5 && idx.t === 0.9, "default lambda/w/t");
-approx(idx.medians.build, 0.29414218, 1e-9, "M_build median reference");
+approx(idx.medians.build, 0.2695018, 1e-9, "M_build median reference");
 approx(idx.medians.agent, 0.02068598, 1e-9, "M_agent median reference");
 ok(!("ranges" in idx) && !("weights" in idx) && !("reference" in idx), "old index result fields removed");
 const idxBy = new Map(idx.rows.map((r) => [r.arm, r]));
@@ -236,21 +236,21 @@ ok(idx.rows.length === 15, "15 index rows");
 
 /* Control points (λ=10, w=0.5) from the plan */
 const controlI = {
-  ledgermind: 42.083, langmem: 40.989, claude_mem: 38.835, hindsight: 32.846,
-  honcho: 17.176, reme: 11.052, graphiti: 10.030, mem0_oss: 9.266,
-  letta: 7.780, memobase: -2.089, sqlite_fts5: -6.142, cognee: -60.016,
-  supermemory: -751.512, raw_history: 27.949, no_memory: 0,
+  ledgermind: 41.267, langmem: 40.026, claude_mem: 37.837, hindsight: 32.212,
+  honcho: 24.640, reme: 10.818, graphiti: 9.754, mem0_oss: 9.237,
+  letta: 7.583, memobase: -2.103, sqlite_fts5: -6.142, cognee: -61.746,
+  supermemory: -777.624, raw_history: 27.949, no_memory: 0,
 };
 for (const [arm, expected] of Object.entries(controlI)) {
   approx(idxBy.get(arm).I_final, expected, 0.002, arm + " control I_final");
 }
 const ctrl = {
-  ledgermind: { S_build: 44.340, S_agent: 39.940, Qpct: 78.727, buildMult: 0.776, agentMult: 0.971 },
-  langmem: { S_build: 38.592, S_agent: 43.534, Qpct: 82.545 },
-  claude_mem: { S_build: 38.651, S_agent: 39.021, Qpct: 93.091 },
-  hindsight: { S_build: 31.557, S_agent: 34.188, Qpct: 55.818 },
+  ledgermind: { S_build: 42.638, S_agent: 39.940, Qpct: 78.727, buildMult: 0.846, agentMult: 0.971 },
+  langmem: { S_build: 36.801, S_agent: 43.534, Qpct: 82.545 },
+  claude_mem: { S_build: 36.689, S_agent: 39.021, Qpct: 93.091 },
+  hindsight: { S_build: 30.351, S_agent: 34.188, Qpct: 55.818 },
   sqlite_fts5: { S_build: -4.364, S_agent: -8.644, C_build: 0 },
-  supermemory: { S_build: -815.590, S_agent: -692.468, Qpct: -184.909 },
+  supermemory: { S_build: -873.253, S_agent: -692.468, Qpct: -184.909 },
 };
 for (const [arm, e] of Object.entries(ctrl)) {
   const r = idxBy.get(arm);
@@ -296,7 +296,7 @@ for (const [w, expected] of [[0.25, 52.867], [0.5, 27.949], [0.75, 14.776]]) {
   ok(res.rows.find((r) => r.arm === "no_memory").I_final === 0, "no_memory 0 at w=" + w);
 }
 /* λ effects */
-for (const [lam, expected] of [[2, 6.397], [5, -215.77], [10, -751.512], [20, -1822.99]]) {
+for (const [lam, expected] of [[2, 6.18], [5, -223.27], [10, -777.624], [20, -1886.33]]) {
   const res = M.memroiIndex(lb, outcomes, sim, { lambda: lam, w: 0.5 });
   approx(res.rows.find((r) => r.arm === "supermemory").I_final, expected, 0.05, "supermemory λ=" + lam);
 }
@@ -304,30 +304,30 @@ const lam2Idx = M.memroiIndex(lb, outcomes, sim, { lambda: 2, w: 0.5 });
 ok(lam2Idx.rows.find((r) => r.arm === "supermemory").I_final > 0, "supermemory positive at λ=2");
 const lam20Idx = M.memroiIndex(lb, outcomes, sim, { lambda: 20, w: 0.5 });
 ok(lam20Idx.ranked[0].arm === "claude_mem", "λ=20 top-1 claude_mem");
-approx(lam20Idx.ranked[0].I_final, 36.56, 0.01, "λ=20 claude_mem I_final");
-approx(lam20Idx.rows.find((r) => r.arm === "ledgermind").I_final, 31.39, 0.01, "λ=20 ledgermind I_final");
+approx(lam20Idx.ranked[0].I_final, 35.62, 0.01, "λ=20 claude_mem I_final");
+approx(lam20Idx.rows.find((r) => r.arm === "ledgermind").I_final, 30.78, 0.01, "λ=20 ledgermind I_final");
 
 /* Per-repeat statistics of the top 4 (λ=10, w=0.5), sample SD, headline from mean fields */
 const perRepeatControl = {
   ledgermind: {
-    S_build: [39.488, 44.338, 50.724, 4.514],
+    S_build: [37.975, 42.635, 48.778, 4.339],
     S_agent: [34.906, 39.945, 44.185, 3.956],
-    I_final: [37.127, 42.080, 47.342, 4.171],
+    I_final: [36.408, 41.264, 46.425, 4.089],
   },
   langmem: {
-    S_build: [36.904, 38.582, 41.581, 2.016],
+    S_build: [35.204, 36.791, 39.648, 1.913],
     S_agent: [40.096, 43.552, 47.259, 2.835],
-    I_final: [38.467, 40.990, 44.329, 2.384],
+    I_final: [37.571, 40.027, 43.286, 2.323],
   },
   claude_mem: {
-    S_build: [36.846, 38.654, 41.111, 1.973],
+    S_build: [34.959, 36.693, 39.037, 1.876],
     S_agent: [35.759, 39.068, 41.957, 2.728],
-    I_final: [36.405, 38.858, 41.532, 2.320],
+    I_final: [35.471, 37.859, 40.471, 2.261],
   },
   hindsight: {
-    S_build: [26.925, 31.557, 38.264, 4.694],
+    S_build: [25.906, 30.351, 36.813, 4.516],
     S_agent: [28.629, 34.226, 41.655, 5.375],
-    I_final: [27.764, 32.864, 39.924, 5.021],
+    I_final: [27.233, 32.230, 39.159, 4.925],
   },
 };
 for (const [arm, stats] of Object.entries(perRepeatControl)) {
@@ -343,7 +343,7 @@ for (const [arm, stats] of Object.entries(perRepeatControl)) {
 /* Headline from mean fields, not mean(I_r); top-3 ranges overlap */
 const led = idxBy.get("ledgermind");
 ok(Math.abs(meanOfArray(led.I_final_r) - led.I_final) > 1e-4, "headline I_final is not mean(I_r)");
-approx(led.I_final, 42.083, 0.002, "headline ledgermind from mean fields");
+approx(led.I_final, 41.267, 0.002, "headline ledgermind from mean fields");
 const overlap = (a, b) => a.min <= b.max && b.min <= a.max;
 const rLed = led.I_finalRange, rLang = idxBy.get("langmem").I_finalRange, rClaude = idxBy.get("claude_mem").I_finalRange;
 ok(overlap(rLed, rLang) && overlap(rLed, rClaude) && overlap(rLang, rClaude), "top-3 I_final ranges overlap");
@@ -630,7 +630,7 @@ ok(JSON.stringify(buildDesc.map((r) => r.arm)) !== JSON.stringify(idx.ranked.map
   "S_build plane order differs from I_final order");
 ok(JSON.stringify(agentDesc.map((r) => r.arm)) !== JSON.stringify(idx.ranked.map((r) => r.arm)),
   "S_agent plane order differs from I_final order");
-ok(buildDesc[1].arm === "claude_mem" && buildDesc[2].arm === "langmem", "S_build desc claude_mem before langmem");
+ok(buildDesc[1].arm === "langmem" && buildDesc[2].arm === "claude_mem", "S_build desc langmem before claude_mem");
 ok(agentDesc[1].arm === "ledgermind" && agentDesc[7].arm === "letta" && agentDesc[8].arm === "mem0_oss",
   "S_agent desc order positions");
 for (const key of ["S_build", "S_agent"]) {

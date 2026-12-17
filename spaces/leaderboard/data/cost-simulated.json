@@ -178,36 +178,36 @@
     {
       "arm": "honcho",
       "repeats": 5,
-      "memory_usd_mean": 0.29414218,
-      "agent_usd_mean": 0.03042782,
-      "total_usd_mean": 0.32457,
+      "memory_usd_mean": 0.26118597,
+      "agent_usd_mean": 0.0270882,
+      "total_usd_mean": 0.28827417,
       "memory_usd_per_repeat": [
-        0.28616226,
-        0.30078724,
-        0.29511102,
-        0.29720695,
-        0.29144343
+        0.25757168,
+        0.26473718,
+        0.25951726,
+        0.26710917,
+        0.25699454
       ],
       "agent_usd_per_repeat": [
-        0.02963727,
-        0.02961056,
-        0.03235854,
-        0.03040734,
-        0.0301254
+        0.0292465,
+        0.02564788,
+        0.02702939,
+        0.02559315,
+        0.02792408
       ],
       "total_usd_per_repeat": [
-        0.31579953,
-        0.3303978,
-        0.32746956,
-        0.32761429,
-        0.32156883
+        0.28681818,
+        0.29038506,
+        0.28654665,
+        0.29270232,
+        0.28491862
       ],
       "source_runs": [
-        "honcho/session-actions-all-honcho-r1-2026-12-14/all-live-honcho/summary.json",
-        "honcho/session-actions-all-honcho-r2-2026-12-14/all-live-honcho/summary.json",
-        "honcho/session-actions-all-honcho-r3-2026-12-14/all-live-honcho/summary.json",
-        "honcho/session-actions-all-honcho-r4-2026-12-14/all-live-honcho/summary.json",
-        "honcho/session-actions-all-honcho-r5-2026-12-14/all-live-honcho/summary.json"
+        "honcho/session-actions-all-honcho-r1-2026-12-17/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r2-2026-12-17/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r3-2026-12-17/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r4-2026-12-17/all-live-honcho/summary.json",
+        "honcho/session-actions-all-honcho-r5-2026-12-17/all-live-honcho/summary.json"
       ],
       "repeat_ids": [
         1,

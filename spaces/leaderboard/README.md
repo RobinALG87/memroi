@@ -14,7 +14,7 @@ tags:
 
 # MemROI Leaderboard
 
-Public display of the published MemROI benchmark snapshot (`v9-season1`):
+Public display of the published MemROI benchmark snapshot (`v9-season1`, benchmark 1.0.1, reissued 2026-12-17):
 15 agent-memory arms (3 built-in, 12 external), 5 repeats each, scored over
 110 fields by independent rubric review. The Space has two static pages:
 
@@ -32,10 +32,10 @@ efficiency planes, plus a stacked accuracy chart and two cost tables for the
 13 memory arms.
 
 Accuracy on this Space comes solely from the independent rubric review of
-recorded values (reviewer model: `opencode/deepseek-v4.1-flash`, 2026-12-15),
+recorded values (reviewer model: `opencode/deepseek-v4.1-flash`, 2026-12-15; honcho re-runs 2026-12-17),
 averaged over the 5 repeats. The judged rows were reviewed by a language
 model against the rubric's field definitions and accepted values (scope:
-all 75 bundles, 658 judged field rows — 451 judge upgrades and 207 judge
+all 75 bundles, 650 judged field rows — 443 judge upgrades and 207 judge
 refusals); this is not a human judge audit, and a separate human judge
 audit has not been conducted. Every field has three outcomes — correct,
 wrong or unknown — carried by the derived snapshot `data/field-outcomes.json`

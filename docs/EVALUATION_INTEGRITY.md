@@ -23,7 +23,7 @@ envelope, memory injection inside `action_history`) is unchanged since
 v5; **rubric v3** is the scoring rubric; **corpus v5** is the version of
 `data/memory-lifecycle-2026-11-22/corpus.json`
 (`3-long-history-actions-memory-necessary-v5`, `schema_version` 4;
-`sessions.json` schema 3, `rubric.json` schema 1); **benchmark 1.0.0**
+`sessions.json` schema 3, `rubric.json` schema 1); **benchmark 1.0.1**
 is the project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`).
 
 ## 1. How an answer is scored
@@ -281,13 +281,17 @@ published, not since the run. The cycle1 baseline entries were computed
 post-hoc (2026-12-13) from the on-disk bundles, and the registry `note`
 says so.
 
-Registry provenance and coverage (`docs/bundle-digests.json`, 104
+Registry provenance and coverage (`docs/bundle-digests.json`, 109
 entries, append-only): the 29 earlier entries are the cycle1 baseline
 (recorded post-hoc on 2026-12-13), cycle2 bundles (protocol v8), and
 cycle3 bundles (protocol v9). On 2026-12-15, 75 further entries were
 added from the published bundles of the public dataset
 `memroi/memroi-benchmark` (revision `v9-season1`: protocol v9, 15 arms × 5
-repeats). Coverage is now all 15 arms. The manual judge audit
+repeats). On 2026-12-17, 5 further honcho re-run entries
+(r1–r5-2026-12-17) were added after the Honcho adapter fix; the 5 earlier
+honcho entries (r1–r5-2026-12-14) remain in the append-only history.
+Revision `v9-season1` was reissued as benchmark 1.0.1 (rubric/scoring
+unchanged). Coverage is now all 15 arms. The manual judge audit
 sidecars in the dataset (`analysis/`) are audit records, not part of
 the four-file bundle digest. A digest proves the files unchanged
 since publication, not since the run (the registry `note` states the

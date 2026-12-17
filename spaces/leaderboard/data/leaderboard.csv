@@ -3,7 +3,7 @@ rank,arm,repeats,judged_fields_correct_mean,judged_field_accuracy,judged_fields_
 2,claude_mem,5,107.0,0.9727,105,108,21.0,107.8,0.98,21.8,0.8,95.4,11.6,metered_proxy
 3,ledgermind,5,105.4,0.9582,102,107,19.8,106.4,0.9673,20.6,1.0,98.2,7.2,metered_gateway_decision_telemetry
 4,langmem,5,103.2,0.9382,102,105,18.0,105.2,0.9564,19.6,2.0,92.4,10.8,metered_generation_gate
-5,honcho,5,90.8,0.8255,89,92,13.2,90.6,0.8236,13.2,-0.2,83.0,7.8,metered_proxy
+5,honcho,5,92.2,0.8382,91,93,14.4,92.0,0.8364,14.4,-0.2,86.0,6.2,metered_proxy
 6,hindsight,5,89.6,0.8145,88,91,12.2,90.2,0.82,12.8,0.6,82.2,7.4,metered_proxy
 7,reme,5,80.8,0.7345,75,86,10.2,81.4,0.74,10.8,0.6,75.8,5.0,metered_proxy
 8,graphiti,5,77.6,0.7055,73,83,8.2,78.0,0.7091,8.6,0.4,70.8,6.8,metered_proxy

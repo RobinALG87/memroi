@@ -16,12 +16,13 @@ An open benchmark for agent memory: does it hold the **current** state
 of work, and does it cost less than putting the raw history into
 context?
 
-Status: **benchmark 1.0.0 (first version)**, protocol v9, rubric v3,
+Status: **benchmark 1.0.1 (patch: corrected Honcho arm re-run)**, protocol v9, rubric v3,
 corpus v5, 15 arms. Published runs (75 protocol v9 bundles: 15 arms ×
 5 repeats), full traces, a leaderboard snapshot, and the manual judge
 audit are in the public dataset
 [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
-(revision `v9-season1`); results are produced by gated live runs
+(revision `v9-season1`, reissued 2026-12-17 after fixing the Honcho
+adapter); results are produced by gated live runs
 (below). The published snapshot also has a public interactive display —
 the static leaderboard Space
 [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
@@ -80,7 +81,7 @@ bundle protocol (`ACTION_PROTOCOL_VERSION = 9`; the verifier accepts
 v4–v9) and changed only the provider/gateway retry policy; the **wire**
 contract (envelope, injection point) is unchanged since v5; **rubric
 v3** is the scoring rubric; **corpus v5** is the corpus version. The
-benchmark version is 1.0.0 (above), unrelated to all of these.
+benchmark version is 1.0.1 (above), unrelated to all of these.
 
 Scoring is deterministic first: typed assertion rules
 (`closed_literal` / `quantity` / `csv_set`) over recorded action
@@ -229,7 +230,7 @@ hf download memroi/memroi-benchmark --repo-type dataset \
 # Trace archives match their published checksums.
 cd memroi-runs && sha256sum -c SHA256SUMS && cd ..
 
-# 1. The files match the published registry digest (104 entries in
+# 1. The files match the published registry digest (109 entries in
 #    docs/bundle-digests.json; v9-season1 bundles are under
 #    runs/protocol-v9/<out_dir>/<run>/<arm>).
 python3 tools/bundle_digest.py verify <bundle>
@@ -261,7 +262,7 @@ Published layout in `memroi/memroi-benchmark` (revision `v9-season1`):
 `SHA256SUMS`; `leaderboard/` — the leaderboard snapshot
 (`leaderboard.csv`, `leaderboard.json`, `manual_judge_audit_summary.json`);
 and `analysis/` — the manual judge audit sidecars. The digest
-registry in `docs/bundle-digests.json` (104 entries, append-only) is
+registry in `docs/bundle-digests.json` (109 entries, append-only) is
 the anchor tying published bundles to this repository.
 
 Boundary: the interactive display of the snapshot is a static Space,
@@ -375,7 +376,7 @@ dispatcher: `harness/hooks.py`.
   the NEVER-commit list for keys and secrets.
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) — issue forms,
   how arms are configured as shipped, DCO sign-off.
-- Citation: [`CITATION.cff`](CITATION.cff) (benchmark 1.0.0).
+- Citation: [`CITATION.cff`](CITATION.cff) (benchmark 1.0.1).
 - Licenses: [`LICENSING.md`](LICENSING.md) and
   [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); governance and
   the disclosed conflict of interest (the author also maintains

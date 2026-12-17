@@ -121,28 +121,28 @@
     {
       "arm": "honcho",
       "repeats": 5,
-      "correct_mean": 90.6,
-      "incorrect_mean": 5.4,
-      "unknown_mean": 14.0,
+      "correct_mean": 92.0,
+      "incorrect_mean": 3.8,
+      "unknown_mean": 14.2,
       "correct_per_repeat": [
-        88,
-        92,
-        92,
         91,
-        90
+        92,
+        93,
+        92,
+        92
       ],
       "incorrect_per_repeat": [
-        8,
+        4,
+        3,
         3,
         5,
-        5,
-        6
+        4
       ],
       "unknown_per_repeat": [
-        14,
         15,
-        13,
+        15,
         14,
+        13,
         14
       ]
     },

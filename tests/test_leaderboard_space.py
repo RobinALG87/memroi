@@ -21,10 +21,10 @@ DATA = SPACE / "data"
 ASSETS = SPACE / "assets"
 
 EXPECTED_SHA256 = {
-    "leaderboard.json": "b5add1ae8d42052239fbfba0f5c21455758cfb92d1e9581e23512be0321862e8",
-    "leaderboard.csv": "81232ce121b1196849c809c3455e3c8d5200cac7860e6f91ef9ef15c4b63f688",
-    "field-outcomes.json": "a28962644fe8d4cbf62351638ae9b6c52647c46d10105a02b975f1aa76421b2d",
-    "cost-simulated.json": "102c48ca4e310d7b71bce4cf526a0ec78d0632c85b23d34feb1fba257b5f1171",
+    "leaderboard.json": "671d9d132362e69983df75188fcaa3aa4bb512dceb26b89abeed34a7ef04d849",
+    "leaderboard.csv": "0ab7ede387e174ccf81926ea1aebfc1e3eb11f4b31818e1cff171d2621da58cb",
+    "field-outcomes.json": "c474fef9c9f777dfc5d07def19cbf65fdc8bda6c35245bbde140d5d3a3fa0302",
+    "cost-simulated.json": "2084795e5b3004d941154f2a8894c20447d9a2a3c55c4a12cabad9e5d53ebc5d",
 }
 F = 110
 
@@ -201,8 +201,8 @@ def test_required_space_texts_and_structure():
         "local build",
         "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
-        "658 judged field rows",
-        "451 judge upgrades",
+        "650 judged field rows",
+        "443 judge upgrades",
         "207 judge refusals",
         "language model",
         "not by a human",
@@ -467,7 +467,7 @@ def test_required_space_texts_and_structure():
     assert "View the ranking" not in index_html
     assert "Method &amp; calculations</a>" not in hero_html
     assert (
-        "13 memory arms · 658 judged rows · 5 repeats · simulated empty-cache prices"
+        "13 memory arms · 650 judged rows · 5 repeats · simulated empty-cache prices"
         in hero_html
     )
     assert (
@@ -1250,7 +1250,7 @@ def test_required_space_texts_and_structure():
         "cold-start prefix-cache simulation",
         "judge excluded",
         "not a human judge audit",
-        "658 judged field rows",
+        "650 judged field rows",
         "memroi/memroi-benchmark",
         "Apache-2.0",
         "CC BY 4.0",
@@ -1424,8 +1424,8 @@ def test_details_page_content_and_spec():
     for token in [
         "Raw data (simulated costs, 5 repeats)",
         "Summary v4",
-        "658 judged field rows",
-        "451 judge upgrades",
+        "650 judged field rows",
+        "443 judge upgrades",
         "207 judge refusals",
         "opencode/deepseek-v4.1-flash",
         "2026-12-15",
@@ -2429,7 +2429,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_w():
     node = _node_output()
     default = node["indexGrid"]["10-0.5"]
     by = default["rows"]
-    _close(default["medians"]["build"], 0.29414218, 1e-9, "M_build reference")
+    _close(default["medians"]["build"], 0.2695018, 1e-9, "M_build reference")
     _close(default["medians"]["agent"], 0.02068598, 1e-9, "M_agent reference")
     _close(default["t"], 0.9, 1e-12, "t at λ=10")
     expected_order = [
@@ -2452,19 +2452,19 @@ def test_memroi_index_control_points_per_repeat_and_lambda_w():
     assert [by[arm]["rank"] for arm in expected_order] == list(range(1, 14))
     assert by["raw_history"]["rank"] is None and by["no_memory"]["rank"] is None
     control_i = {
-        "ledgermind": 42.083,
-        "langmem": 40.989,
-        "claude_mem": 38.835,
-        "hindsight": 32.846,
-        "honcho": 17.176,
-        "reme": 11.052,
-        "graphiti": 10.030,
-        "mem0_oss": 9.266,
-        "letta": 7.780,
-        "memobase": -2.089,
+        "ledgermind": 41.267,
+        "langmem": 40.026,
+        "claude_mem": 37.837,
+        "hindsight": 32.212,
+        "honcho": 24.640,
+        "reme": 10.818,
+        "graphiti": 9.754,
+        "mem0_oss": 9.237,
+        "letta": 7.583,
+        "memobase": -2.103,
         "sqlite_fts5": -6.142,
-        "cognee": -60.016,
-        "supermemory": -751.512,
+        "cognee": -61.746,
+        "supermemory": -777.624,
         "raw_history": 27.949,
         "no_memory": 0.0,
     }
@@ -2472,17 +2472,17 @@ def test_memroi_index_control_points_per_repeat_and_lambda_w():
         _close(by[arm]["I_final"], val, 0.002, arm + " control I_final")
     ctrl = {
         "ledgermind": {
-            "S_build": 44.340,
+            "S_build": 42.638,
             "S_agent": 39.940,
             "Qpct": 78.727,
-            "buildMult": 0.776,
+            "buildMult": 0.846,
             "agentMult": 0.971,
         },
-        "langmem": {"S_build": 38.592, "S_agent": 43.534, "Qpct": 82.545},
-        "claude_mem": {"S_build": 38.651, "S_agent": 39.021, "Qpct": 93.091},
-        "hindsight": {"S_build": 31.557, "S_agent": 34.188, "Qpct": 55.818},
+        "langmem": {"S_build": 36.801, "S_agent": 43.534, "Qpct": 82.545},
+        "claude_mem": {"S_build": 36.689, "S_agent": 39.021, "Qpct": 93.091},
+        "hindsight": {"S_build": 30.351, "S_agent": 34.188, "Qpct": 55.818},
         "sqlite_fts5": {"S_build": -4.364, "S_agent": -8.644, "C_build": 0.0},
-        "supermemory": {"S_build": -815.590, "S_agent": -692.468, "Qpct": -184.909},
+        "supermemory": {"S_build": -873.253, "S_agent": -692.468, "Qpct": -184.909},
     }
     for arm, e in ctrl.items():
         r = by[arm]
@@ -2522,7 +2522,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_w():
         _close(grid["raw_history"]["I_final"], expected, 0.002, f"raw_history w={w}")
         assert grid["no_memory"]["I_final"] == 0.0, f"no_memory 0 w={w}"
     # λ effects
-    for lam, expected in ((2, 6.397), (5, -215.77), (10, -751.512), (20, -1822.99)):
+    for lam, expected in ((2, 6.18), (5, -223.27), (10, -777.624), (20, -1886.33)):
         _close(
             node["indexGrid"][f"{lam}-0.5"]["rows"]["supermemory"]["I_final"],
             expected,
@@ -2537,37 +2537,37 @@ def test_memroi_index_control_points_per_repeat_and_lambda_w():
     )
     _close(
         node["indexGrid"]["20-0.5"]["rows"]["claude_mem"]["I_final"],
-        36.56,
+        35.62,
         0.01,
         "λ=20 claude_mem",
     )
     _close(
         node["indexGrid"]["20-0.5"]["rows"]["ledgermind"]["I_final"],
-        31.39,
+        30.78,
         0.01,
         "λ=20 ledgermind",
     )
     # Per-repeat top-4 statistics (sample SD), headline from mean fields
     per_repeat = {
         "ledgermind": {
-            "S_build": (39.488, 44.338, 50.724, 4.514),
+            "S_build": (37.975, 42.635, 48.778, 4.339),
             "S_agent": (34.906, 39.945, 44.185, 3.956),
-            "I_final": (37.127, 42.080, 47.342, 4.171),
+            "I_final": (36.408, 41.264, 46.425, 4.089),
         },
         "langmem": {
-            "S_build": (36.904, 38.582, 41.581, 2.016),
+            "S_build": (35.204, 36.791, 39.648, 1.913),
             "S_agent": (40.096, 43.552, 47.259, 2.835),
-            "I_final": (38.467, 40.990, 44.329, 2.384),
+            "I_final": (37.571, 40.027, 43.286, 2.323),
         },
         "claude_mem": {
-            "S_build": (36.846, 38.654, 41.111, 1.973),
+            "S_build": (34.959, 36.693, 39.037, 1.876),
             "S_agent": (35.759, 39.068, 41.957, 2.728),
-            "I_final": (36.405, 38.858, 41.532, 2.320),
+            "I_final": (35.471, 37.859, 40.471, 2.261),
         },
         "hindsight": {
-            "S_build": (26.925, 31.557, 38.264, 4.694),
+            "S_build": (25.906, 30.351, 36.813, 4.516),
             "S_agent": (28.629, 34.226, 41.655, 5.375),
-            "I_final": (27.764, 32.864, 39.924, 5.021),
+            "I_final": (27.233, 32.230, 39.159, 4.925),
         },
     }
     for arm, stats in per_repeat.items():
@@ -2587,7 +2587,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_w():
     assert abs(sum(led["I_final_r"]) / 5 - led["I_final"]) > 1e-4, (
         "headline is not mean(I_final_r)"
     )
-    _close(led["I_final"], 42.083, 0.002, "headline ledgermind from mean fields")
+    _close(led["I_final"], 41.267, 0.002, "headline ledgermind from mean fields")
 
     def _ov(a, b):
         return a["min"] <= b["max"] and b["min"] <= a["max"]
@@ -2682,8 +2682,8 @@ def test_accuracy_cost_data_contract():
         "memobase",
         "hindsight",
         "ledgermind",
-        "reme",
         "honcho",
+        "reme",
         "langmem",
         "letta",
         "claude_mem",
@@ -2701,8 +2701,8 @@ def test_accuracy_cost_data_contract():
         "reme",
         "letta",
         "cognee",
-        "claude_mem",
         "honcho",
+        "claude_mem",
         "graphiti",
         "supermemory",
     ]
