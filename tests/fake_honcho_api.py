@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import urllib.parse
 from collections.abc import Callable
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +38,18 @@ class FakeHonchoApi:
                 "peer_id": "user",
                 "created_at": _NOW,
             }
+        ]
+        # Whole-workspace search sees every peer's messages, not only the
+        # user's: the codex row proves the workspace scope in HTTP tests.
+        self.workspace_search_results: list[dict[str, Any]] = [
+            {**self.search_results[0], "session_id": "s1"},
+            {
+                "id": "m2",
+                "content": "Assistant codex also uses pnpm",
+                "peer_id": "codex",
+                "session_id": "s1",
+                "created_at": _NOW,
+            },
         ]
         self.chat_reply: str = "User uses pnpm in all repositories."
         self.fail_messages = False
@@ -125,18 +138,41 @@ class FakeHonchoApi:
                         }
                     )
             return 200, out
+        m = re.fullmatch(r"/v3/workspaces/([^/]+)/search", bare)
+        if m and method == "POST":
+            limit = int((body or {}).get("limit") or 10)
+            rows = self._filter_rows(
+                self.workspace_search_results, (body or {}).get("filters") or {}
+            )
+            return 200, list(rows[:limit])
+        m = re.fullmatch(r"/v3/workspaces/([^/]+)/sessions/([^/]+)/search", bare)
+        if m and method == "POST":
+            limit = int((body or {}).get("limit") or 10)
+            rows = [
+                row
+                for row in self.workspace_search_results
+                if not row.get("session_id") or row.get("session_id") == m.group(2)
+            ]
+            return 200, list(rows[:limit])
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/peers/([^/]+)/context", bare)
         if m:
+            params = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+            target = (params.get("target") or [None])[0]
             return 200, {
                 "peer_id": m.group(2),
-                "target_id": m.group(2),
+                "target_id": target or m.group(2),
                 "representation": self.representation,
                 "peer_card": self.peer_card,
             }
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/peers/([^/]+)/search", bare)
         if m and method == "POST":
             limit = int((body or {}).get("limit") or 10)
-            return 200, list(self.search_results[:limit])
+            rows = [
+                row
+                for row in self.search_results
+                if not row.get("peer_id") or row.get("peer_id") == m.group(2)
+            ]
+            return 200, list(rows[:limit])
         m = re.fullmatch(r"/v3/workspaces/([^/]+)/peers/([^/]+)/representation", bare)
         if m and method == "POST":
             return 200, {"representation": self.representation}
@@ -171,6 +207,17 @@ class FakeHonchoApi:
             self.dreams.append({"workspace": m.group(1), **(body or {})})
             return 204, None
         return 404, {"detail": "not found"}
+
+    @staticmethod
+    def _filter_rows(
+        rows: list[dict[str, Any]], filters: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        out = list(rows)
+        for key in ("peer_id", "session_id"):
+            wanted = filters.get(key)
+            if wanted is not None:
+                out = [row for row in out if not row.get(key) or row.get(key) == wanted]
+        return out
 
     @staticmethod
     def _obj(ident: Any, **extra: Any) -> dict[str, Any]:
@@ -269,6 +316,84 @@ class ObservedFakeServer(FakeServer):
             }
         ][:limit]
 
+    def workspace_search(
+        self, workspace: str, query: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        if getattr(self, "fail_tool", False):
+            raise RuntimeError("honcho search HTTP 503")
+        if hasattr(self, "tool_calls"):
+            self.tool_calls.append(("workspace_search", workspace, query, limit))
+        proxy = getattr(self, "proxy", None)
+        if proxy is not None and hasattr(proxy, "bump"):
+            proxy.bump(calls=1, cost=0.0)
+        return [
+            {
+                "content": f"matched {query}",
+                "peer_id": "user",
+                "session_id": "s1",
+                "created_at": _NOW,
+            },
+            {
+                "content": f"matched {query}",
+                "peer_id": "codex",
+                "session_id": "s1",
+                "created_at": _NOW,
+            },
+        ][:limit]
+
+    def session_search(
+        self, workspace: str, session_id: str, query: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        if getattr(self, "fail_tool", False):
+            raise RuntimeError("honcho search HTTP 503")
+        if hasattr(self, "tool_calls"):
+            self.tool_calls.append(
+                ("session_search", workspace, session_id, query, limit)
+            )
+        proxy = getattr(self, "proxy", None)
+        if proxy is not None and hasattr(proxy, "bump"):
+            proxy.bump(calls=1, cost=0.0)
+        return [
+            {
+                "content": f"matched {query}",
+                "peer_id": "user",
+                "session_id": session_id,
+                "created_at": _NOW,
+            }
+        ][:limit]
+
+    def peer_context(
+        self,
+        workspace: str,
+        peer: str,
+        *,
+        target_peer_id: str | None = None,
+        search_query: str | None = None,
+        max_conclusions: int | None = None,
+    ) -> dict[str, Any]:
+        if getattr(self, "fail_tool", False):
+            raise RuntimeError("honcho context HTTP 503")
+        if hasattr(self, "tool_calls"):
+            self.tool_calls.append(
+                (
+                    "context",
+                    workspace,
+                    peer,
+                    target_peer_id,
+                    search_query,
+                    max_conclusions,
+                )
+            )
+        proxy = getattr(self, "proxy", None)
+        if proxy is not None and hasattr(proxy, "bump"):
+            proxy.bump(calls=1, cost=0.0)
+        return {
+            "peer_id": peer,
+            "target_id": target_peer_id or peer,
+            "representation": "- uses pnpm",
+            "peer_card": ["package manager: pnpm", "assistant codex"],
+        }
+
     def peer_representation(
         self, workspace: str, peer: str, search_query: str, *, search_top_k: int = 10
     ) -> str:
@@ -290,11 +415,23 @@ class ObservedFakeServer(FakeServer):
         query: str,
         *,
         reasoning_level: str | None = None,
+        target_peer_id: str | None = None,
+        session_id: str | None = None,
     ) -> str:
         if getattr(self, "fail_tool", False):
             raise RuntimeError("honcho chat HTTP 503")
         if hasattr(self, "tool_calls"):
-            self.tool_calls.append(("chat", workspace, peer, query, reasoning_level))
+            self.tool_calls.append(
+                (
+                    "chat",
+                    workspace,
+                    peer,
+                    query,
+                    reasoning_level,
+                    target_peer_id,
+                    session_id,
+                )
+            )
         proxy = getattr(self, "proxy", None)
         if proxy is not None and hasattr(proxy, "bump"):
             proxy.bump(calls=1, cost=0.0025)

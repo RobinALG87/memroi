@@ -733,6 +733,49 @@ class HonchoServer:
             return []
         return [dict(item) for item in body if isinstance(item, Mapping)]
 
+    def workspace_search(
+        self, workspace: str, query: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Semantic search over every message in the workspace.
+
+        Local Honcho v3.8.0 contract (``routers/workspaces.py``
+        ``search_workspace``): ``WorkspaceMessageSearchOptions`` body
+        ``{query, limit}`` (``scope``/``filters`` default unset, so the
+        search spans all peers) and a bare ``list[Message]`` response.
+        """
+
+        if self._api_port is None:
+            raise RuntimeError("honcho server is not started")
+        ws_quoted = urllib.parse.quote(str(workspace), safe="")
+        path = f"/v3/workspaces/{ws_quoted}/search"
+        status, body = self._request_json(
+            "POST", path, body_obj={"query": str(query), "limit": int(limit)}
+        )
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"honcho search HTTP {status}: {body!r:.200}")
+        if not isinstance(body, list):
+            return []
+        return [dict(item) for item in body if isinstance(item, Mapping)]
+
+    def session_search(
+        self, workspace: str, session_id: str, query: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """Semantic search over one session's messages (POST .../search)."""
+
+        if self._api_port is None:
+            raise RuntimeError("honcho server is not started")
+        ws_quoted = urllib.parse.quote(str(workspace), safe="")
+        session_quoted = urllib.parse.quote(str(session_id), safe="")
+        path = f"/v3/workspaces/{ws_quoted}/sessions/{session_quoted}/search"
+        status, body = self._request_json(
+            "POST", path, body_obj={"query": str(query), "limit": int(limit)}
+        )
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"honcho search HTTP {status}: {body!r:.200}")
+        if not isinstance(body, list):
+            return []
+        return [dict(item) for item in body if isinstance(item, Mapping)]
+
     def peer_representation(
         self, workspace: str, peer: str, search_query: str, *, search_top_k: int = 10
     ) -> str:
@@ -749,6 +792,66 @@ class HonchoServer:
             return str(rep) if rep is not None else ""
         return str(body or "")
 
+    def peer_context(
+        self,
+        workspace: str,
+        peer_id: str,
+        *,
+        target_peer_id: str | None = None,
+        search_query: str | None = None,
+        max_conclusions: int | None = None,
+    ) -> dict[str, Any]:
+        """Representation + peer card for a peer (GET .../peers/{id}/context).
+
+        Local v3.8.0 contract (``routers/peers.py`` ``get_peer_context``):
+        the target query parameter is named ``target`` (not
+        ``target_peer_id``); ``search_query``/``max_conclusions`` are
+        optional. The response is ``PeerContext``
+        ``{peer_id, target_id, representation, peer_card}`` with
+        ``peer_card`` a ``list[str] | None``.
+        """
+
+        if self._api_port is None:
+            raise RuntimeError("honcho server is not started")
+        ws_quoted = urllib.parse.quote(str(workspace), safe="")
+        peer_quoted = urllib.parse.quote(str(peer_id), safe="")
+        params: dict[str, Any] = {}
+        if target_peer_id is not None:
+            params["target"] = str(target_peer_id)
+        if search_query is not None:
+            params["search_query"] = str(search_query)
+        if max_conclusions is not None:
+            params["max_conclusions"] = int(max_conclusions)
+        query_string = urllib.parse.urlencode(params)
+        path = f"/v3/workspaces/{ws_quoted}/peers/{peer_quoted}/context"
+        if query_string:
+            path = f"{path}?{query_string}"
+        status, body = self._request_json("GET", path)
+        if status < 200 or status >= 300:
+            raise RuntimeError(f"honcho context HTTP {status}: {body!r:.200}")
+        if not isinstance(body, Mapping):
+            raise RuntimeError(f"honcho context malformed response: {body!r:.200}")
+        raw_card = body.get("peer_card")
+        if isinstance(raw_card, list):
+            peer_card = [str(item) for item in raw_card]
+        elif isinstance(raw_card, str):
+            peer_card = raw_card.splitlines()
+        else:
+            peer_card = []
+        representation = body.get("representation")
+        target_id = body.get("target_id")
+        peer_out = body.get("peer_id")
+        return {
+            "peer_id": str(peer_out) if peer_out is not None else str(peer_id),
+            "target_id": (
+                str(target_id)
+                if target_id is not None
+                else str(target_peer_id or peer_id)
+            ),
+            "representation": str(representation) if representation is not None else "",
+            "peer_card": peer_card,
+        }
+
     def peer_chat(
         self,
         workspace: str,
@@ -756,12 +859,22 @@ class HonchoServer:
         query: str,
         *,
         reasoning_level: str | None = None,
+        target_peer_id: str | None = None,
+        session_id: str | None = None,
     ) -> str:
-        """Natural-language dialectic question against Honcho (POST .../chat)."""
+        """Natural-language dialectic question against Honcho (POST .../chat).
+
+        Local v3.8.0 ``DialecticOptions`` names the observed-peer field
+        ``target`` (not ``target_peer_id``) and accepts ``session_id``.
+        """
 
         payload: dict[str, Any] = {"query": str(query), "stream": False}
         if reasoning_level:
             payload["reasoning_level"] = str(reasoning_level)
+        if target_peer_id is not None:
+            payload["target"] = str(target_peer_id)
+        if session_id is not None:
+            payload["session_id"] = str(session_id)
         body = self._peer_post(
             workspace,
             peer,

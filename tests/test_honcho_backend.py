@@ -466,26 +466,141 @@ def test_probe_tools_call_honcho_endpoints_and_settle_proxy(tmp_path):
         "honcho_chat",
     ]
     assert tools.max_calls == 8
+    schemas = {
+        d["function"]["name"]: d["function"]["parameters"] for d in tools.definitions
+    }
+    assert schemas["honcho_search"]["required"] == ["query"]
+    assert schemas["honcho_get_peer_context"]["required"] == ["peer_id"]
+    assert schemas["honcho_chat"]["required"] == ["peer_id", "query"]
+    assert {"query", "peer_id", "session_id", "limit"} <= set(
+        schemas["honcho_search"]["properties"]
+    )
+    assert {"peer_id", "target_peer_id", "search_query", "max_conclusions"} <= set(
+        schemas["honcho_get_peer_context"]["properties"]
+    )
+    assert "search_top_k" not in schemas["honcho_get_peer_context"]["properties"]
+    assert {
+        "peer_id",
+        "query",
+        "target_peer_id",
+        "session_id",
+        "reasoning_level",
+    } <= set(schemas["honcho_chat"]["properties"])
+    for schema in schemas.values():
+        assert schema["additionalProperties"] is False
 
+    # No scope: the whole workspace (both peers) is searched.
     search_text, err = tools.call("honcho_search", {"query": "pnpm", "limit": "5"})
     assert err is False and "matched pnpm" in search_text
+    assert "user: matched pnpm" in search_text
+    assert "codex: matched pnpm" in search_text
 
-    ctx_text, err = tools.call(
-        "honcho_get_peer_context", {"search_query": "package manager", "search_top_k": "4"}
+    # peer_id scopes the search to that peer only.
+    peer_text, err = tools.call("honcho_search", {"query": "pnpm", "peer_id": "codex"})
+    assert err is False and "codex: matched pnpm" in peer_text
+    assert "user: matched pnpm" not in peer_text
+
+    # session_id scopes the search to that session.
+    session_text, err = tools.call(
+        "honcho_search", {"query": "pnpm", "session_id": "sess-1"}
     )
+    assert err is False and "matched pnpm" in session_text
+
+    # Both scopes given: session_id wins in the official MCP, so this
+    # is a session search -- not a peer search and not an error.
+    both_text, err = tools.call(
+        "honcho_search",
+        {"query": "pnpm", "peer_id": "user", "session_id": "sess-1"},
+    )
+    assert err is False and "matched pnpm" in both_text
+
+    # Context without search_query: representation + peer card.
+    ctx_text, err = tools.call("honcho_get_peer_context", {"peer_id": "codex"})
     assert err is False and "uses pnpm" in ctx_text
+    assert "package manager: pnpm" in ctx_text
+    assert "assistant codex" in ctx_text
+
+    ctx2_text, err = tools.call(
+        "honcho_get_peer_context",
+        {
+            "peer_id": "codex",
+            "target_peer_id": "user",
+            "search_query": "package manager",
+            "max_conclusions": 5,
+        },
+    )
+    assert err is False and "uses pnpm" in ctx2_text
+    assert "package manager: pnpm" in ctx2_text
 
     chat_text, err = tools.call(
-        "honcho_chat", {"query": "which package manager?", "reasoning_level": "medium"}
+        "honcho_chat",
+        {
+            "peer_id": "codex",
+            "query": "which package manager?",
+            "reasoning_level": "medium",
+            "target_peer_id": "user",
+            "session_id": "sess-1",
+        },
     )
     assert err is False and "Answer for which package manager?: pnpm" in chat_text
 
-    bad_text, err = tools.call("honcho_chat", {"query": "  "})
+    ws = backend.workspace
+    assert ("workspace_search", ws, "pnpm", 5) in server.tool_calls
+    assert ("search", ws, "codex", "pnpm", 10) in server.tool_calls
+    assert ("session_search", ws, "sess-1", "pnpm", 10) in server.tool_calls
+    # The both-scopes call above is the second identical session search
+    # and never a peer search for 'user'.
+    assert server.tool_calls.count(("session_search", ws, "sess-1", "pnpm", 10)) == 2
+    assert ("search", ws, "user", "pnpm", 10) not in server.tool_calls
+    assert ("context", ws, "codex", None, None, None) in server.tool_calls
+    assert (
+        "context",
+        ws,
+        "codex",
+        "user",
+        "package manager",
+        5,
+    ) in server.tool_calls
+    assert (
+        "chat",
+        ws,
+        "codex",
+        "which package manager?",
+        "medium",
+        "user",
+        "sess-1",
+    ) in server.tool_calls
+    assert len(server.tool_calls) == 7
+
+    # Validation: no server call is made for any of these.
+    bad_text, err = tools.call("honcho_chat", {"query": "pnpm"})
+    assert err is True and "peer_id" in bad_text
+
+    bad_text, err = tools.call("honcho_get_peer_context", {"peer_id": "  "})
+    assert err is True and "peer_id" in bad_text
+
+    bad_text, err = tools.call("honcho_chat", {"peer_id": "codex", "query": "  "})
     assert err is True and "non-empty" in bad_text
 
+    bad_text, err = tools.call("honcho_search", {"query": "pnpm", "limit": 0})
+    assert err is True and "limit" in bad_text
+
+    bad_text, err = tools.call(
+        "honcho_get_peer_context", {"peer_id": "codex", "max_conclusions": 0}
+    )
+    assert err is True and "max_conclusions" in bad_text
+
+    bad_text, err = tools.call(
+        "honcho_chat",
+        {"peer_id": "codex", "query": "pnpm", "reasoning_level": "extreme"},
+    )
+    assert err is True and "reasoning_level" in bad_text
+
+    assert len(server.tool_calls) == 7
+
     delta = backend.stats_delta(before)
-    assert delta["mcp_tool_calls"] == 4
-    assert delta["mcp_tool_errors"] == 1
+    assert delta["mcp_tool_calls"] == 13
+    assert delta["mcp_tool_errors"] == 6
     # Embedding + LLM calls triggered inside probe_tools settled immediately.
     assert delta["embedding_calls"] >= 2
     assert delta["extraction_calls"] >= 1
@@ -493,9 +608,48 @@ def test_probe_tools_call_honcho_endpoints_and_settle_proxy(tmp_path):
 
     server.fail_tool = True
     with pytest.raises(MemoryBackendError, match="honcho_chat failed"):
-        tools.call("honcho_chat", {"query": "pnpm"})
+        tools.call("honcho_chat", {"peer_id": "codex", "query": "pnpm"})
     tools.note_limit_hit()
     assert backend.stats()["mcp_tool_limit_hits"] == 1
+
+
+def test_probe_tools_caps_and_empty_results(tmp_path):
+    hooks = FakePluginHooks()
+    server = ObservedFakeServer()
+    server.tool_calls = []
+    backend = _backend(tmp_path, hooks=hooks, server=server)
+    backend.ingest_rounds([segment("r1", BASE_TS)])
+    tools = backend.probe_tools()
+    ws = backend.workspace
+
+    # Harness caps: an over-limit request still goes out capped at 50.
+    text, err = tools.call("honcho_search", {"query": "pnpm", "limit": 999})
+    assert err is False and "matched pnpm" in text
+    assert ("workspace_search", ws, "pnpm", 50) in server.tool_calls
+
+    text, err = tools.call(
+        "honcho_get_peer_context", {"peer_id": "codex", "max_conclusions": 999}
+    )
+    assert err is False and "uses pnpm" in text
+    assert ("context", ws, "codex", None, None, 50) in server.tool_calls
+
+    # Empty workspace-search result: a clean message, no error.
+    server.workspace_search = lambda workspace, query, *, limit=10: []
+    text, err = tools.call("honcho_search", {"query": "nope"})
+    assert err is False
+    assert text == "No matching messages found in Honcho."
+
+    # Null representation/peer_card from the server: a clean
+    # placeholder text instead of a crash.
+    server.peer_context = lambda workspace, peer_id, **_kw: {
+        "peer_id": peer_id,
+        "target_id": peer_id,
+        "representation": None,
+        "peer_card": None,
+    }
+    text, err = tools.call("honcho_get_peer_context", {"peer_id": "codex"})
+    assert err is False
+    assert text == "No peer context conclusions found."
 
 
 # -- real plugin against the fake API ------------------------------------------------

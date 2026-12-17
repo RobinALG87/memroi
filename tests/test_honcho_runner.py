@@ -103,6 +103,12 @@ def test_runner_offline_full_run_with_real_backend_and_fake_hooks(tmp_path):
         "honcho_get_peer_context",
         "honcho_chat",
     ]
+    assert (
+        "mirroring the official Honcho MCP schemas contemporary with"
+        in block["agent_tools"]["source"]
+    )
+    assert "codex-honcho@0.1.1" in block["agent_tools"]["source"]
+    assert "local Honcho v3.8.0 API" in block["agent_tools"]["source"]
     for contract in manifest["output_contracts_by_probe"].values():
         names = [t["function"]["name"] for t in contract["tools"]]
         assert names[-1] == "finish"

@@ -150,7 +150,10 @@ and salt later can confirm them with
   committed git tree (`memfs_list`, `memfs_grep`, `memfs_read`); `honcho`
   pairs its `SessionStart` `<honcho-memory>` snapshot (`recall.ts`,
   unconditioned on query) with its read-only API tools (`honcho_search`,
-  `honcho_get_peer_context`, `honcho_chat`); and `supermemory` pairs its
+  `honcho_get_peer_context`, `honcho_chat`; `honcho_search` by default
+  searches the whole workspace — `user` and `codex` messages alike — while
+  `honcho_chat` and `honcho_get_peer_context` require an explicit
+  `peer_id`); and `supermemory` pairs its
   `SessionStart` + `UserPromptSubmit` hooks with read-only `search_memory`
   over local REST v5 (`POST /ns/{containerTag}/search`, unclipped results);
   and `loom` pairs its `SessionStart` primer (fresh probe session, injected

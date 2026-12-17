@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -478,7 +479,9 @@ def test_explicit_conclusion_total_counts_the_whole_workspace(tmp_path, monkeypa
 
 
 def test_peer_read_endpoints_send_v3_payloads(tmp_path, monkeypatch):
-    api = FakeHonchoApi(representation="- Uses pnpm in all repos").start()
+    api = FakeHonchoApi(
+        representation="- Uses pnpm in all repos", peer_card=["package manager: pnpm"]
+    ).start()
     monkeypatch.setattr(hs, "_free_port", lambda: api.port)
     server = _server(tmp_path)
     server._api_port = api.port
@@ -486,17 +489,100 @@ def test_peer_read_endpoints_send_v3_payloads(tmp_path, monkeypatch):
     try:
         hits = server.peer_search(workspace, "user", "pnpm", limit=5)
         assert hits and hits[0]["content"] == "Uses pnpm in all repos"
-        rep = server.peer_representation(workspace, "user", "package manager", search_top_k=4)
+        rep = server.peer_representation(
+            workspace, "user", "package manager", search_top_k=4
+        )
         assert rep == "- Uses pnpm in all repos"
-        answer = server.peer_chat(workspace, "user", "which package manager?", reasoning_level="low")
+        answer = server.peer_chat(
+            workspace, "user", "which package manager?", reasoning_level="low"
+        )
         assert answer == "User uses pnpm in all repositories."
-        posts = [(path, body) for method, path, body in api.requests if method == "POST"]
-        assert (f"/v3/workspaces/{workspace}/peers/user/search", {"query": "pnpm", "limit": 5}) in posts
-        assert (f"/v3/workspaces/{workspace}/peers/user/representation", {"search_query": "package manager", "search_top_k": 4}) in posts
+        # Workspace search spans every peer (user and codex alike).
+        ws_hits = server.workspace_search(workspace, "pnpm", limit=5)
+        assert {row["peer_id"] for row in ws_hits} == {"user", "codex"}
+        # Session-scoped search hits only that session's rows.
+        session_hits = server.session_search(workspace, "s1", "pnpm", limit=5)
+        assert session_hits
+        assert all(row.get("session_id") == "s1" for row in session_hits)
+        assert server.session_search(workspace, "other-session", "pnpm", limit=5) == []
+        # Peer context: representation + peer_card, target from the query.
+        ctx = server.peer_context(
+            workspace,
+            "codex",
+            target_peer_id="user",
+            search_query="pnpm",
+            max_conclusions=5,
+        )
+        assert ctx["peer_id"] == "codex"
+        assert ctx["target_id"] == "user"
+        assert ctx["representation"] == "- Uses pnpm in all repos"
+        assert ctx["peer_card"] == ["package manager: pnpm"]
+        # search_query is optional: a bare peer context still answers.
+        bare_ctx = server.peer_context(workspace, "codex")
+        assert bare_ctx["target_id"] == "codex"
+        assert bare_ctx["representation"] == "- Uses pnpm in all repos"
+        # Chat addresses any peer, with target/session passed through.
+        targeted = server.peer_chat(
+            workspace,
+            "codex",
+            "who uses pnpm?",
+            reasoning_level="high",
+            target_peer_id="user",
+            session_id="s1",
+        )
+        assert targeted == "User uses pnpm in all repositories."
+        posts = [
+            (path, body) for method, path, body in api.requests if method == "POST"
+        ]
+        assert (
+            f"/v3/workspaces/{workspace}/peers/user/search",
+            {"query": "pnpm", "limit": 5},
+        ) in posts
+        assert (
+            f"/v3/workspaces/{workspace}/peers/user/representation",
+            {"search_query": "package manager", "search_top_k": 4},
+        ) in posts
         assert (
             f"/v3/workspaces/{workspace}/peers/user/chat",
-            {"query": "which package manager?", "stream": False, "reasoning_level": "low"},
+            {
+                "query": "which package manager?",
+                "stream": False,
+                "reasoning_level": "low",
+            },
         ) in posts
+        assert (
+            f"/v3/workspaces/{workspace}/search",
+            {"query": "pnpm", "limit": 5},
+        ) in posts
+        assert (
+            f"/v3/workspaces/{workspace}/sessions/s1/search",
+            {"query": "pnpm", "limit": 5},
+        ) in posts
+        assert (
+            f"/v3/workspaces/{workspace}/peers/codex/chat",
+            {
+                "query": "who uses pnpm?",
+                "stream": False,
+                "reasoning_level": "high",
+                "target": "user",
+                "session_id": "s1",
+            },
+        ) in posts
+        context_paths = [
+            path
+            for method, path, _body in api.requests
+            if method == "GET" and "/peers/codex/context" in path
+        ]
+        assert context_paths
+        parsed = urllib.parse.urlparse(context_paths[0])
+        assert parsed.path == f"/v3/workspaces/{workspace}/peers/codex/context"
+        assert urllib.parse.parse_qs(parsed.query) == {
+            "target": ["user"],
+            "search_query": ["pnpm"],
+            "max_conclusions": ["5"],
+        }
+        bare_parsed = urllib.parse.urlparse(context_paths[-1])
+        assert urllib.parse.parse_qs(bare_parsed.query) == {}
     finally:
         server._api_port = None
         api.stop()

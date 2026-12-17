@@ -990,7 +990,12 @@ def load_config(path: str | Path) -> dict[str, Any]:
             },
             "probe_read_path": "plugin_hook_fork_recall_plus_honcho_tools",
             "agent_tools": {
-                "source": "local Honcho v3.8.0 API (codex-honcho SKILL.md read tools)",
+                "source": (
+                    "harness read-only probe tools mirroring the official "
+                    "Honcho MCP schemas contemporary with codex-honcho@0.1.1 "
+                    "over the local Honcho v3.8.0 API (honcho_ prefix is a "
+                    "harness naming convention)"
+                ),
                 "tools": ["honcho_search", "honcho_get_peer_context", "honcho_chat"],
                 "max_calls_per_probe": DEFAULT_MEMORY_TOOL_MAX_CALLS,
             },

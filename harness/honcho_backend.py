@@ -19,10 +19,12 @@ it in ``~/.codex/hooks.json``:
   to Honcho with ``session.addMessages``)
 
 Memory delivery and recall happen only inside those hooks. This module
-never calls Honcho's message or context endpoints itself; the sibling
-server module makes only observational calls (health, version, queue
-status, conclusion counts) plus the developer's own manual dream
-endpoint for the dream gate described below.
+never calls Honcho's message endpoints itself; the sibling server
+module makes the observational calls (health, version, queue status,
+conclusion counts), the developer's own manual dream endpoint for the
+dream gate described below, and the read-only probe-tool calls
+(workspace/peer/session search, peer context, peer chat) behind
+``probe_tools()``.
 
 How a stage runs (the user's arm rule: ingest, then the memory's own
 reflection, then the probe):
@@ -74,10 +76,13 @@ Recall shaping: ``recall`` returns the ``<honcho-memory>`` block (at
 most five representation lines plus the peer card) and the plugin's
 tool hint line; the unreachable ``app.honcho.dev`` web link is dropped.
 The harness keeps the whole block (the plugin's own 5-line limit; no
-harness item cap) with no benchmark injection cap, and exposes Honcho's
-official read-only tools (``honcho_search``, ``honcho_get_peer_context``,
-``honcho_chat``) via ``probe_tools()`` against the local Honcho server.
-Every tool call settles its LLM/embedding spend through the metering proxy.
+harness item cap) with no benchmark injection cap, and exposes
+read-only probe tools (``honcho_search``, ``honcho_get_peer_context``,
+``honcho_chat``) via ``probe_tools()`` that mirror the official Honcho
+MCP tool schemas contemporary with ``codex-honcho`` 0.1.1 over the
+local Honcho API; the ``honcho_`` prefix is a harness naming
+convention, not a registered MCP server. Every tool call settles its
+LLM/embedding spend through the metering proxy.
 """
 
 from __future__ import annotations
@@ -159,13 +164,20 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "probe-fork is recall-only: a fresh plugin home and Codex session id fire "
     "SessionStart->recall and UserPromptSubmit->prompt with the probe query; "
     "the plugin's recall is the peer context (representation + peer card), "
-    "plus Honcho's official read-only tools (honcho_search, "
-    "honcho_get_peer_context, honcho_chat) on the local Honcho API",
+    "plus harness read-only probe tools (honcho_search, "
+    "honcho_get_peer_context, honcho_chat) that mirror the official Honcho "
+    "MCP schemas contemporary with codex-honcho@0.1.1 over the local Honcho "
+    "API (the honcho_ prefix is a harness naming convention); honcho_search "
+    "without peer_id/session_id searches the whole workspace (user and codex "
+    "messages alike), and honcho_chat / honcho_get_peer_context require an "
+    "explicit peer_id with no 'user' default",
     "recall shaping: the <honcho-memory> block and the plugin's MCP tool hint "
     "are kept (no benchmark injection cap), while the unreachable "
     "app.honcho.dev web link is dropped; probe-time honcho_search / "
     "honcho_get_peer_context / honcho_chat calls run read-only against the "
-    "family workspace on the local server and settle through the metering proxy",
+    "family workspace on the local server and settle through the metering "
+    "proxy; they mirror the contemporary official MCP schemas (search is "
+    "workspace-wide by default, peer_id is required in chat/context)",
     "deriver batching keeps 512-token work units; age-flushing max age is "
     "set to 120 s (wall clock; vendor default 1800 s) so sub-512-token "
     "stage tails flush without a 30-minute idle stall; DERIVER_WORKERS "
@@ -241,7 +253,15 @@ HONCHO_DEVIATIONS: tuple[str, ...] = (
     "mcp_tool_errors and mcp_tool_limit_hits are measured per probe from the "
     "read-only Honcho API tool turns (honcho_search, honcho_get_peer_context, "
     "honcho_chat, capped at 8 calls per probe); these are harness wrappers "
-    "over the local Honcho HTTP API, not a registered MCP server",
+    "over the local Honcho HTTP API, not a registered MCP server, mirroring "
+    "the official Honcho MCP tool schemas contemporary with codex-honcho@0.1.1 "
+    "under harness honcho_ names; caps (at most 50) on the limit "
+    "(honcho_search, default 10) and max_conclusions "
+    "(honcho_get_peer_context) arguments are harness-added, not official "
+    "MCP limits; tool results are rendered as flat text (search lines "
+    "'[created_at] peer_id: content'; get_peer_context as representation + "
+    "peer_card sections), not the official MCP JSON payload, with all "
+    "message content and scoping preserved",
     "plugin.commit (2b0444cc, configs/honcho.json) is the developer's stated "
     "commit and is not confirmed by the artifact; the run verifies the entrypoint "
     "and package.json sha256 pins only",
@@ -2431,8 +2451,16 @@ class HonchoBackend:
                 self._stats.mcp_tool_calls += 1
                 self._stats.mcp_tool_errors += 1
             return "query must be a non-empty string", True
+        scope_peer_id = str(arguments.get("peer_id") or "").strip()
+        scope_session_id = str(arguments.get("session_id") or "").strip()
+        # Official MCP (contemporary with 0.1.1) checks session_id
+        # first: with both scopes given, the search is session-scoped.
         raw_limit = arguments.get("limit", 10)
-        if isinstance(raw_limit, bool) or not isinstance(raw_limit, (int, float)) or int(raw_limit) <= 0:
+        if (
+            isinstance(raw_limit, bool)
+            or not isinstance(raw_limit, (int, float))
+            or int(raw_limit) <= 0
+        ):
             with self._tool_lock:
                 self._stats.mcp_tool_calls += 1
                 self._stats.mcp_tool_errors += 1
@@ -2440,9 +2468,16 @@ class HonchoBackend:
         limit = min(int(raw_limit), 50)
 
         def _exec() -> str:
-            rows = self.server.peer_search(
-                self.workspace, PEER_NAME, query, limit=limit
-            )
+            if scope_session_id:
+                rows = self.server.session_search(
+                    self.workspace, scope_session_id, query, limit=limit
+                )
+            elif scope_peer_id:
+                rows = self.server.peer_search(
+                    self.workspace, scope_peer_id, query, limit=limit
+                )
+            else:
+                rows = self.server.workspace_search(self.workspace, query, limit=limit)
             if not rows:
                 return "No matching messages found in Honcho."
             lines: list[str] = []
@@ -2461,29 +2496,62 @@ class HonchoBackend:
     def _tool_honcho_get_peer_context(
         self, arguments: Mapping[str, Any]
     ) -> tuple[str, bool]:
-        query = str(arguments.get("search_query") or "").strip()
-        if not query:
+        peer_id = str(arguments.get("peer_id") or "").strip()
+        if not peer_id:
             with self._tool_lock:
                 self._stats.mcp_tool_calls += 1
                 self._stats.mcp_tool_errors += 1
-            return "search_query must be a non-empty string", True
-        raw_top_k = arguments.get("search_top_k", 10)
-        if isinstance(raw_top_k, bool) or not isinstance(raw_top_k, (int, float)) or int(raw_top_k) <= 0:
-            with self._tool_lock:
-                self._stats.mcp_tool_calls += 1
-                self._stats.mcp_tool_errors += 1
-            return "search_top_k must be a positive integer", True
-        top_k = min(int(raw_top_k), 50)
+            return "peer_id must be a non-empty string", True
+        target_peer_id = str(arguments.get("target_peer_id") or "").strip() or None
+        search_query = str(arguments.get("search_query") or "").strip() or None
+        raw_max = arguments.get("max_conclusions")
+        max_conclusions: int | None = None
+        if raw_max is not None:
+            if (
+                isinstance(raw_max, bool)
+                or not isinstance(raw_max, (int, float))
+                or int(raw_max) <= 0
+            ):
+                with self._tool_lock:
+                    self._stats.mcp_tool_calls += 1
+                    self._stats.mcp_tool_errors += 1
+                return "max_conclusions must be a positive integer", True
+            max_conclusions = min(int(raw_max), 50)
 
         def _exec() -> str:
-            rep = self.server.peer_representation(
-                self.workspace, PEER_NAME, query, search_top_k=top_k
+            ctx = self.server.peer_context(
+                self.workspace,
+                peer_id,
+                target_peer_id=target_peer_id,
+                search_query=search_query,
+                max_conclusions=max_conclusions,
             )
-            return rep.strip() or "No peer context conclusions found."
+            representation = str(ctx.get("representation") or "").strip()
+            peer_card = [
+                str(item).strip()
+                for item in (ctx.get("peer_card") or [])
+                if str(item).strip()
+            ]
+            parts: list[str] = []
+            if representation:
+                parts.append(f"representation:\n{representation}")
+            if peer_card:
+                parts.append(
+                    "peer_card:\n" + "\n".join(f"- {item}" for item in peer_card)
+                )
+            return "\n".join(parts) or "No peer context conclusions found."
 
         return self._run_honcho_tool("honcho_get_peer_context", _exec)
 
     def _tool_honcho_chat(self, arguments: Mapping[str, Any]) -> tuple[str, bool]:
+        peer_id = str(arguments.get("peer_id") or "").strip()
+        if not peer_id:
+            with self._tool_lock:
+                self._stats.mcp_tool_calls += 1
+                self._stats.mcp_tool_errors += 1
+            return "peer_id must be a non-empty string", True
+        target_peer_id = str(arguments.get("target_peer_id") or "").strip() or None
+        session_id = str(arguments.get("session_id") or "").strip() or None
         query = str(arguments.get("query") or "").strip()
         if not query:
             with self._tool_lock:
@@ -2491,8 +2559,16 @@ class HonchoBackend:
                 self._stats.mcp_tool_errors += 1
             return "query must be a non-empty string", True
         level = arguments.get("reasoning_level")
-        level_str = str(level).strip() if isinstance(level, str) and level.strip() else None
-        if level_str is not None and level_str not in {"minimal", "low", "medium", "high", "max"}:
+        level_str = (
+            str(level).strip() if isinstance(level, str) and level.strip() else None
+        )
+        if level_str is not None and level_str not in {
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "max",
+        }:
             with self._tool_lock:
                 self._stats.mcp_tool_calls += 1
                 self._stats.mcp_tool_errors += 1
@@ -2503,7 +2579,12 @@ class HonchoBackend:
 
         def _exec() -> str:
             answer = self.server.peer_chat(
-                self.workspace, PEER_NAME, query, reasoning_level=level_str
+                self.workspace,
+                peer_id,
+                query,
+                reasoning_level=level_str,
+                target_peer_id=target_peer_id,
+                session_id=session_id,
             )
             return answer.strip() or "No answer found in Honcho memory."
 
@@ -2514,14 +2595,22 @@ class HonchoBackend:
             self._stats.mcp_tool_limit_hits += 1
 
     def probe_tools(self) -> CallableMemoryTools:
-        """Official Honcho read-only tools matching codex-honcho SKILL.md."""
+        """Harness read-only probe tools mirroring the official Honcho MCP
+        schemas contemporary with codex-honcho@0.1.1 over the local Honcho
+        API; the ``honcho_`` prefix is a harness naming convention.
+        """
 
         self.prepare()
         tools = [
             {
                 "name": "honcho_search",
                 "description": (
-                    "Semantic lookup over past user/assistant messages in Honcho."
+                    "Semantic lookup over past user/assistant messages in "
+                    "Honcho. Without peer_id or session_id it searches the "
+                    "whole workspace, including assistant (codex) messages; "
+                    "when both peer_id and session_id are given, "
+                    "session_id takes priority (session-scoped search, "
+                    "as in the official MCP)."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -2530,9 +2619,26 @@ class HonchoBackend:
                             "type": "string",
                             "description": "The search query.",
                         },
+                        "peer_id": {
+                            "type": "string",
+                            "description": (
+                                "Optional peer to restrict the search to "
+                                "(typically 'user' or 'codex'). Ignored "
+                                "when session_id is also given "
+                                "(session_id takes priority)."
+                            ),
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": (
+                                "Optional session to restrict the search to. "
+                                "Takes priority over peer_id when both are "
+                                "given."
+                            ),
+                        },
                         "limit": {
                             "type": "integer",
-                            "description": "Maximum number of messages to return (default 10).",
+                            "description": "Maximum number of messages to return (default 10, harness cap 50).",
                         },
                     },
                     "required": ["query"],
@@ -2542,22 +2648,38 @@ class HonchoBackend:
             {
                 "name": "honcho_get_peer_context",
                 "description": (
-                    "Query Honcho's structured user representation (conclusions "
-                    "and facts) filtered by semantic search."
+                    "Query a peer's structured representation and peer card "
+                    "(conclusions and facts) in Honcho. peer_id is required "
+                    "(the observer peer, typically 'user' or 'codex'); "
+                    "target_peer_id, when set, is the peer whose context is "
+                    "read from peer_id's perspective and defaults to peer_id."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "peer_id": {
+                            "type": "string",
+                            "description": (
+                                "Required observer peer (typically 'user' or 'codex')."
+                            ),
+                        },
+                        "target_peer_id": {
+                            "type": "string",
+                            "description": (
+                                "Optional peer to get the context for, from "
+                                "peer_id's perspective (defaults to peer_id)."
+                            ),
+                        },
                         "search_query": {
                             "type": "string",
-                            "description": "Semantic search query for relevant conclusions.",
+                            "description": "Optional semantic search query to curate the representation around.",
                         },
-                        "search_top_k": {
+                        "max_conclusions": {
                             "type": "integer",
-                            "description": "Number of semantically relevant conclusions to return (default 10).",
+                            "description": "Optional maximum number of conclusions to include (harness cap 50).",
                         },
                     },
-                    "required": ["search_query"],
+                    "required": ["peer_id"],
                     "additionalProperties": False,
                 },
             },
@@ -2565,14 +2687,34 @@ class HonchoBackend:
                 "name": "honcho_chat",
                 "description": (
                     "Ask Honcho's dialectic agent a natural-language question "
-                    "about the user's history, decisions, and exact values."
+                    "about a peer's history, decisions, and exact values. "
+                    "peer_id is required (typically 'user' or 'codex'); "
+                    "target_peer_id, when set, is the peer the answer is "
+                    "about, from peer_id's perspective."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "peer_id": {
+                            "type": "string",
+                            "description": (
+                                "Required peer to ask (typically 'user' or 'codex')."
+                            ),
+                        },
                         "query": {
                             "type": "string",
-                            "description": "Natural-language question about the user's history.",
+                            "description": "Natural-language question about the peer's history.",
+                        },
+                        "target_peer_id": {
+                            "type": "string",
+                            "description": (
+                                "Optional peer to get the answer for, from "
+                                "peer_id's perspective (defaults to peer_id)."
+                            ),
+                        },
+                        "session_id": {
+                            "type": "string",
+                            "description": "Optional session to scope the answer to.",
                         },
                         "reasoning_level": {
                             "type": "string",
@@ -2580,7 +2722,7 @@ class HonchoBackend:
                             "description": "Optional reasoning depth (default server 'low').",
                         },
                     },
-                    "required": ["query"],
+                    "required": ["peer_id", "query"],
                     "additionalProperties": False,
                 },
             },
