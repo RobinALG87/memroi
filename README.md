@@ -1,5 +1,17 @@
 # MemROI
 
+<p align="center">
+  <a href="https://huggingface.co/spaces/memroi/memroi-leaderboard">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/leaderboard-histogram-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/leaderboard-histogram-light.png">
+      <img src="docs/assets/leaderboard-histogram-light.png" alt="MemROI Index histogram: I_final across 13 memory arms with 5-repeat min-max whiskers, raw_history and no_memory reference lines, cap at -10 (default lambda=10, w=0.50)">
+    </picture>
+  </a>
+</p>
+
+<p align="center"><a href="https://huggingface.co/spaces/memroi/memroi-leaderboard">Open the live MemROI leaderboard →</a></p>
+
 An open benchmark for agent memory: does it hold the **current** state
 of work, and does it cost less than putting the raw history into
 context?
