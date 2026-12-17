@@ -6,8 +6,9 @@ Reads the published manual-review sidecars
 staging area or a local runs tree), counts ``correct`` / ``incorrect`` /
 ``unknown`` per bundle from ``probes[].field_statuses``, and writes the
 deterministic snapshot ``spaces/leaderboard/data/field-outcomes.json``
-consumed by the Space. The canonical ``leaderboard.json`` is never
-modified; the snapshot's correct means are cross-checked against its
+consumed by the Space. The leaderboard file used for the cross-check
+(by default the Space copy) is only read, never modified by this tool;
+the snapshot's correct means are cross-checked against its
 ``manual_fields_correct_mean`` values.
 
 Usage::

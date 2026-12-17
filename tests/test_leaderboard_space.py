@@ -1,7 +1,8 @@
-"""Space gates: raw data hashes, static text gates, independent index cross-check."""
+"""Space gates: pinned Space data hashes, static text gates, independent index cross-check."""
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
@@ -20,8 +21,8 @@ DATA = SPACE / "data"
 ASSETS = SPACE / "assets"
 
 EXPECTED_SHA256 = {
-    "leaderboard.json": "860c5c197931de024220a90b6b204ddf10f224e3dca1e57ed79346a61facd729",
-    "leaderboard.csv": "4ed5b84c6c6bf9b352225690bf8747da1622929491b9e1d84c285bb4935fc045",
+    "leaderboard.json": "b5add1ae8d42052239fbfba0f5c21455758cfb92d1e9581e23512be0321862e8",
+    "leaderboard.csv": "81232ce121b1196849c809c3455e3c8d5200cac7860e6f91ef9ef15c4b63f688",
     "field-outcomes.json": "a28962644fe8d4cbf62351638ae9b6c52647c46d10105a02b975f1aa76421b2d",
     "cost-simulated.json": "102c48ca4e310d7b71bce4cf526a0ec78d0632c85b23d34feb1fba257b5f1171",
 }
@@ -50,9 +51,49 @@ def _validate_files():
 # ---------------------------------------------------------------- static gates
 
 
-def test_raw_data_files_are_byte_identical():
+def test_space_data_files_match_pinned_sha256():
     for name, expected in EXPECTED_SHA256.items():
         assert _sha256(DATA / name) == expected, name
+
+
+def test_space_leaderboard_has_no_unused_provider_cost_fields():
+    lb = _load("leaderboard.json")
+    json_keys = (
+        "cost_usd_mean",
+        "cost_usd_min",
+        "cost_usd_max",
+        "cost_usd_per_repeat",
+        "cost_agent_usd_mean",
+        "cost_judge_usd_mean",
+        "memory_cost_usd_mean",
+        "memory_cost_usd_per_repeat",
+        "cost_per_correct_field_usd",
+    )
+    assert len(lb["arms"]) == 15
+    for arm in lb["arms"]:
+        for key in json_keys:
+            assert key not in arm, key
+        assert "memory_cost_status" in arm
+        assert isinstance(arm["memory_cost_status"], list)
+
+    csv_keys = (
+        "cost_usd_mean",
+        "cost_usd_min",
+        "cost_usd_max",
+        "cost_agent_usd_mean",
+        "cost_judge_usd_mean",
+        "memory_cost_usd_mean",
+        "cost_per_correct_field_usd",
+    )
+    with open(DATA / "leaderboard.csv", newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+    assert reader.fieldnames is not None
+    for key in csv_keys:
+        assert key not in reader.fieldnames, key
+    assert "memory_cost_status" in reader.fieldnames
+    assert len(rows) == 15
+    assert [row["arm"] for row in rows] == [arm["arm"] for arm in lb["arms"]]
 
 
 def test_git_diff_check_clean():

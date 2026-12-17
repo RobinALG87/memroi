@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Derive the simulated-cost snapshot for the leaderboard Space.
 
-The canonical ``leaderboard.json`` carries only the provider's booked
-costs, which depend on the cache state left behind by earlier runs
+The canonical ``leaderboard.json`` carries the provider-reported cost
+fields, which depend on the cache state left behind by earlier runs
 (arm order, warm cache). The comparative, empty-cache price is the
 simulated one written by ``summarize_run`` (summary v4,
 ``harness/run_summary.py`` / ``harness/cache_cost_sim.py``). This tool
@@ -20,8 +20,10 @@ Every arm has one ``summary.json`` per published repeat (5 repeats per
 arm). Each repeat is identified from the run directory name (an ``rN``
 token) or an explicit repeat field in the summary, never from an
 arbitrary sort of paths; the mapping is stored as ``repeat_ids`` and
-``source_runs`` in the snapshot. The canonical ``leaderboard.json`` is
-never modified.
+``source_runs`` in the snapshot. The leaderboard file read for the
+cross-check (by default the Space copy, which omits the
+provider-reported cost fields) is only read, never modified, by this
+tool.
 
 Usage::
 

@@ -120,8 +120,10 @@ during initialization when the new key is absent, then the value is stored
 under the new key (an invalid new key resets to 10 and the legacy key is
 not read). Both λ and w update §01–§02 live; §03 does not depend on λ or w.
 All calculations use simulated empty-cache prices from
-`data/cost-simulated.json`; the static `data/leaderboard.csv` is a dataset
-snapshot offered for download, not an export of the current view. Legacy
+`data/cost-simulated.json`; the static `data/leaderboard.csv` is a derived
+Space snapshot offered for download, with provider-reported cost fields
+omitted; the canonical CSV in the dataset is the source, not an export of
+the current view. Legacy
 `index.html#method` and `index.html#data` anchors redirect to
 `details.html#method` and `details.html#data`.
 
@@ -248,8 +250,10 @@ navigation continue to work in error states.
 [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
 at revision
 [`v9-season1`](https://huggingface.co/datasets/memroi/memroi-benchmark/tree/v9-season1).
-The leaderboard copies under `data/` on this Space are byte-identical
-snapshots of that revision; `data/field-outcomes.json` and
+The leaderboard copies under `data/` on this Space are derived display
+snapshots of that revision with the unused provider-reported cost fields
+omitted, while the complete canonical files remain in the dataset;
+`data/field-outcomes.json` and
 `data/cost-simulated.json` are derived snapshots of the same revision
 (not canonical dataset files). The immutable JSON snapshots keep the
 historical field `"dataset": "memroi/memroi-runs"`; the canonical dataset

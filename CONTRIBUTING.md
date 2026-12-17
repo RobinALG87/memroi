@@ -94,9 +94,20 @@ the score.
 - The public leaderboard Space
   [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
   is display-only: it is updated only together with a new dataset
-  revision, from byte-identical copies in
-  `spaces/leaderboard/data/leaderboard.json` / `.csv` (their sha256
-  must match the revision), and it never recomputes results.
+  revision, from derived display copies in
+  `spaces/leaderboard/data/leaderboard.json` / `.csv` with the unused
+  provider-reported cost fields omitted, and it never recomputes
+  results. The canonical copies in the dataset remain the source and
+  do not match the Space copies by sha256; the Space copies' sha256
+  values are pinned in `tests/test_leaderboard_space.py`
+  (`EXPECTED_SHA256`). For a future revision, derive each Space copy
+  from the canonical file by deleting the provider-reported cost
+  fields (`cost_usd_mean`, `cost_usd_min`, `cost_usd_max`,
+  `cost_usd_per_repeat`, `cost_agent_usd_mean`, `cost_judge_usd_mean`,
+  `memory_cost_usd_mean`, `memory_cost_usd_per_repeat`,
+  `cost_per_correct_field_usd` in JSON; the same subset present in
+  CSV) while preserving the file formats, keeping
+  `memory_cost_status`, and update the pinned hashes.
 - For future releases the same logic applies: the affected arm is
   rerun with the same number of runs as the other arms, its new
   bundles and digests are published under a new dataset tag, and the

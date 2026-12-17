@@ -1,0 +1,2 @@
+# CRLF data files: treat CR as part of the line terminator in whitespace checks.
+spaces/leaderboard/data/leaderboard.csv whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

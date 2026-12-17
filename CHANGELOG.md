@@ -11,6 +11,13 @@
   direct-backend live smoke (`MEMROI_LOOM_LIVE=1`). Published season
   `v9-season1` is not recomputed.
 
+- **Space leaderboard data cleaned:** removed unused provider-reported
+  cost fields from the Space copies
+  `spaces/leaderboard/data/leaderboard.json` (9 fields per arm) and
+  `leaderboard.csv` (7 columns); the canonical `v9-season1` dataset
+  files, the ranking and prices from `cost-simulated.json` are
+  unchanged; `memory_cost_status` is retained.
+
 ## 1.0.0 — 2026-12-15
 
 - **Public leaderboard Space:** added the interactive static Space

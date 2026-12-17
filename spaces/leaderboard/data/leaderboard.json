@@ -86,24 +86,9 @@
       "manual_delta_fields_mean": 0.8,
       "literal_fields_correct_mean": 102.6,
       "judge_upgraded_mean": 6.6,
-      "cost_usd_mean": 0.124,
-      "cost_usd_min": 0.09211251,
-      "cost_usd_max": 0.20743146,
-      "cost_usd_per_repeat": [
-        0.20743146,
-        0.11996921,
-        0.09728216,
-        0.09211251,
-        0.10315383
-      ],
-      "cost_agent_usd_mean": 0.1236,
-      "cost_judge_usd_mean": 0.0004,
-      "memory_cost_usd_mean": null,
-      "memory_cost_usd_per_repeat": [],
       "memory_cost_status": [
         "not_applicable"
       ],
-      "cost_per_correct_field_usd": 0.001136,
       "rank": 1
     },
     {
@@ -150,30 +135,9 @@
       "manual_delta_fields_mean": 0.8,
       "literal_fields_correct_mean": 95.4,
       "judge_upgraded_mean": 11.6,
-      "cost_usd_mean": 0.4347,
-      "cost_usd_min": 0.42374098,
-      "cost_usd_max": 0.45596808,
-      "cost_usd_per_repeat": [
-        0.45596808,
-        0.42374098,
-        0.43338018,
-        0.42485815,
-        0.43534044
-      ],
-      "cost_agent_usd_mean": 0.0268,
-      "cost_judge_usd_mean": 0.0006,
-      "memory_cost_usd_mean": 0.4072,
-      "memory_cost_usd_per_repeat": [
-        0.4265242,
-        0.39440354,
-        0.40391959,
-        0.40040826,
-        0.41062706
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.004063,
       "rank": 2
     },
     {
@@ -220,30 +184,9 @@
       "manual_delta_fields_mean": 1.0,
       "literal_fields_correct_mean": 98.2,
       "judge_upgraded_mean": 7.2,
-      "cost_usd_mean": 0.2294,
-      "cost_usd_min": 0.22546165,
-      "cost_usd_max": 0.23288425,
-      "cost_usd_per_repeat": [
-        0.23120626,
-        0.23288425,
-        0.22811012,
-        0.22925973,
-        0.22546165
-      ],
-      "cost_agent_usd_mean": 0.0185,
-      "cost_judge_usd_mean": 0.0005,
-      "memory_cost_usd_mean": 0.2104,
-      "memory_cost_usd_per_repeat": [
-        0.21361316,
-        0.21189916,
-        0.20978663,
-        0.20949563,
-        0.20718551
-      ],
       "memory_cost_status": [
         "metered_gateway_decision_telemetry"
       ],
-      "cost_per_correct_field_usd": 0.002176,
       "rank": 3
     },
     {
@@ -290,30 +233,9 @@
       "manual_delta_fields_mean": 2.0,
       "literal_fields_correct_mean": 92.4,
       "judge_upgraded_mean": 10.8,
-      "cost_usd_mean": 0.3563,
-      "cost_usd_min": 0.35043567,
-      "cost_usd_max": 0.36709485,
-      "cost_usd_per_repeat": [
-        0.3525073,
-        0.35401976,
-        0.35744437,
-        0.35043567,
-        0.36709485
-      ],
-      "cost_agent_usd_mean": 0.0181,
-      "cost_judge_usd_mean": 0.0007,
-      "memory_cost_usd_mean": 0.3375,
-      "memory_cost_usd_per_repeat": [
-        0.33384353,
-        0.3356174,
-        0.33887328,
-        0.33076784,
-        0.34827101
-      ],
       "memory_cost_status": [
         "metered_generation_gate"
       ],
-      "cost_per_correct_field_usd": 0.003453,
       "rank": 4
     },
     {
@@ -360,30 +282,9 @@
       "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 83.0,
       "judge_upgraded_mean": 7.8,
-      "cost_usd_mean": 0.3085,
-      "cost_usd_min": 0.30509776,
-      "cost_usd_max": 0.3108078,
-      "cost_usd_per_repeat": [
-        0.30509776,
-        0.31032547,
-        0.3108078,
-        0.31059049,
-        0.30561365
-      ],
-      "cost_agent_usd_mean": 0.0293,
-      "cost_judge_usd_mean": 0.0004,
-      "memory_cost_usd_mean": 0.2788,
-      "memory_cost_usd_per_repeat": [
-        0.27423389,
-        0.28112646,
-        0.2794587,
-        0.28176185,
-        0.27735079
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.003398,
       "rank": 5
     },
     {
@@ -430,30 +331,9 @@
       "manual_delta_fields_mean": 0.6,
       "literal_fields_correct_mean": 82.2,
       "judge_upgraded_mean": 7.4,
-      "cost_usd_mean": 0.2521,
-      "cost_usd_min": 0.24500916,
-      "cost_usd_max": 0.26024232,
-      "cost_usd_per_repeat": [
-        0.25726907,
-        0.25092811,
-        0.26024232,
-        0.24725548,
-        0.24500916
-      ],
-      "cost_agent_usd_mean": 0.0113,
-      "cost_judge_usd_mean": 0.0004,
-      "memory_cost_usd_mean": 0.2404,
-      "memory_cost_usd_per_repeat": [
-        0.24377133,
-        0.23952639,
-        0.24885996,
-        0.23556639,
-        0.23443773
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.002814,
       "rank": 6
     },
     {
@@ -500,30 +380,9 @@
       "manual_delta_fields_mean": 0.6,
       "literal_fields_correct_mean": 75.8,
       "judge_upgraded_mean": 5.0,
-      "cost_usd_mean": 0.2365,
-      "cost_usd_min": 0.23104874,
-      "cost_usd_max": 0.24216143,
-      "cost_usd_per_repeat": [
-        0.23941599,
-        0.24216143,
-        0.23579333,
-        0.23104874,
-        0.23419532
-      ],
-      "cost_agent_usd_mean": 0.0203,
-      "cost_judge_usd_mean": 0.0004,
-      "memory_cost_usd_mean": 0.2158,
-      "memory_cost_usd_per_repeat": [
-        0.21763974,
-        0.2208806,
-        0.21665501,
-        0.21070035,
-        0.21318614
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.002927,
       "rank": 7
     },
     {
@@ -570,30 +429,9 @@
       "manual_delta_fields_mean": 0.4,
       "literal_fields_correct_mean": 70.8,
       "judge_upgraded_mean": 6.8,
-      "cost_usd_mean": 0.5038,
-      "cost_usd_min": 0.41777106,
-      "cost_usd_max": 0.6549587,
-      "cost_usd_per_repeat": [
-        0.6549587,
-        0.50556143,
-        0.50452375,
-        0.41777106,
-        0.43602677
-      ],
-      "cost_agent_usd_mean": 0.0328,
-      "cost_judge_usd_mean": 0.0005,
-      "memory_cost_usd_mean": 0.4705,
-      "memory_cost_usd_per_repeat": [
-        0.61990234,
-        0.47368351,
-        0.47356313,
-        0.38294873,
-        0.40244498
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.006492,
       "rank": 8
     },
     {
@@ -640,24 +478,9 @@
       "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 73.0,
       "judge_upgraded_mean": 3.2,
-      "cost_usd_mean": 0.0175,
-      "cost_usd_min": 0.01647606,
-      "cost_usd_max": 0.02009794,
-      "cost_usd_per_repeat": [
-        0.02009794,
-        0.01647606,
-        0.01758428,
-        0.01657718,
-        0.01692983
-      ],
-      "cost_agent_usd_mean": 0.0172,
-      "cost_judge_usd_mean": 0.0003,
-      "memory_cost_usd_mean": null,
-      "memory_cost_usd_per_repeat": [],
       "memory_cost_status": [
         "not_applicable"
       ],
-      "cost_per_correct_field_usd": 0.00023,
       "rank": 9
     },
     {
@@ -704,30 +527,9 @@
       "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 61.6,
       "judge_upgraded_mean": 6.6,
-      "cost_usd_mean": 0.036,
-      "cost_usd_min": 0.03159865,
-      "cost_usd_max": 0.04151473,
-      "cost_usd_per_repeat": [
-        0.04151473,
-        0.03492026,
-        0.04034602,
-        0.03159865,
-        0.03183933
-      ],
-      "cost_agent_usd_mean": 0.0155,
-      "cost_judge_usd_mean": 0.0004,
-      "memory_cost_usd_mean": 0.0202,
-      "memory_cost_usd_per_repeat": [
-        0.02513275,
-        0.01640132,
-        0.02486707,
-        0.01653614,
-        0.01788078
-      ],
       "memory_cost_status": [
         "metered_generation_gate"
       ],
-      "cost_per_correct_field_usd": 0.000528,
       "rank": 10
     },
     {
@@ -774,30 +576,9 @@
       "manual_delta_fields_mean": 0.4,
       "literal_fields_correct_mean": 59.6,
       "judge_upgraded_mean": 5.6,
-      "cost_usd_mean": 0.5698,
-      "cost_usd_min": 0.54738673,
-      "cost_usd_max": 0.59229248,
-      "cost_usd_per_repeat": [
-        0.59229248,
-        0.56522052,
-        0.58902513,
-        0.54738673,
-        0.55512053
-      ],
-      "cost_agent_usd_mean": 0.0265,
-      "cost_judge_usd_mean": 0.0005,
-      "memory_cost_usd_mean": 0.5429,
-      "memory_cost_usd_per_repeat": [
-        0.56498919,
-        0.53832461,
-        0.55913929,
-        0.52309106,
-        0.52880348
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.008739,
       "rank": 11
     },
     {
@@ -844,30 +625,9 @@
       "manual_delta_fields_mean": 0.6,
       "literal_fields_correct_mean": 52.4,
       "judge_upgraded_mean": 4.4,
-      "cost_usd_mean": 0.203,
-      "cost_usd_min": 0.18845373,
-      "cost_usd_max": 0.21830883,
-      "cost_usd_per_repeat": [
-        0.18845373,
-        0.21830883,
-        0.20252659,
-        0.20367216,
-        0.20199424
-      ],
-      "cost_agent_usd_mean": 0.0242,
-      "cost_judge_usd_mean": 0.0004,
-      "memory_cost_usd_mean": 0.1784,
-      "memory_cost_usd_per_repeat": [
-        0.16233768,
-        0.19358446,
-        0.1784495,
-        0.17954221,
-        0.17805207
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.003574,
       "rank": 12
     },
     {
@@ -914,30 +674,9 @@
       "manual_delta_fields_mean": 1.0,
       "literal_fields_correct_mean": 52.2,
       "judge_upgraded_mean": 4.4,
-      "cost_usd_mean": 1.0247,
-      "cost_usd_min": 0.88235356,
-      "cost_usd_max": 1.16113962,
-      "cost_usd_per_repeat": [
-        1.16113962,
-        1.01749927,
-        1.05378036,
-        0.88235356,
-        1.00896356
-      ],
-      "cost_agent_usd_mean": 0.0552,
-      "cost_judge_usd_mean": 0.0007,
-      "memory_cost_usd_mean": 0.9689,
-      "memory_cost_usd_per_repeat": [
-        1.11131749,
-        0.95662985,
-        1.00071774,
-        0.82600159,
-        0.94979143
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.018104,
       "rank": 13
     },
     {
@@ -984,30 +723,9 @@
       "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 20.8,
       "judge_upgraded_mean": 2.8,
-      "cost_usd_mean": 0.07,
-      "cost_usd_min": 0.0688707,
-      "cost_usd_max": 0.070801,
-      "cost_usd_per_repeat": [
-        0.07002838,
-        0.07031166,
-        0.070801,
-        0.0688707,
-        0.06978486
-      ],
-      "cost_agent_usd_mean": 0.0151,
-      "cost_judge_usd_mean": 0.0002,
-      "memory_cost_usd_mean": 0.0547,
-      "memory_cost_usd_per_repeat": [
-        0.05454803,
-        0.05611896,
-        0.05497912,
-        0.05400282,
-        0.05371662
-      ],
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "cost_per_correct_field_usd": 0.002966,
       "rank": 14
     },
     {
@@ -1054,24 +772,9 @@
       "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 0.0,
       "judge_upgraded_mean": 0.0,
-      "cost_usd_mean": 0.0098,
-      "cost_usd_min": 0.00966027,
-      "cost_usd_max": 0.01010292,
-      "cost_usd_per_repeat": [
-        0.0097892,
-        0.00966027,
-        0.00977909,
-        0.01010292,
-        0.00979865
-      ],
-      "cost_agent_usd_mean": 0.0098,
-      "cost_judge_usd_mean": 0.0,
-      "memory_cost_usd_mean": null,
-      "memory_cost_usd_per_repeat": [],
       "memory_cost_status": [
         "not_applicable"
       ],
-      "cost_per_correct_field_usd": null,
       "rank": 15
     }
   ]

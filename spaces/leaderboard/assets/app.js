@@ -6,8 +6,8 @@ if (location.hash === "#method" || location.hash === "#data") {
   return;
 }
 /* MemROI Leaderboard: renders data/leaderboard.json (snapshot metadata and arm
-   list; byte-identical snapshot of revision v9-season1 of dataset
-   memroi/memroi-benchmark), data/field-outcomes.json (three field outcomes
+   list; derived Space snapshot of revision v9-season1 of dataset
+   memroi/memroi-benchmark (provider-reported cost fields omitted)), data/field-outcomes.json (three field outcomes
    correct / wrong / unknown) and data/cost-simulated.json (simulated
    empty-cache prices, summary v4, per repeat; judge excluded).
    All calculations use the pure model in assets/model.js (window.MemROIModel):
