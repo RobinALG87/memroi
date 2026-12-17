@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MemROI Leaderboard — main ranking and efficiency planes</title>
-<meta name="description" content="MemROI Leaderboard: three dimensionless indices — I_final, S_build (Build Efficiency) and S_agent (Agent Efficiency) — for 13 memory arms at the current λ and w, with a vertical histogram, 5-repeat min–max whiskers, a sortable main table and two independent efficiency planes. Cold-start prefix-cache simulation: simulated empty-cache prices, judge excluded. Method, formulas, provenance, limitations, snapshot specification and raw data are on details.html.">
+<title>MemROI Leaderboard — indices, efficiency planes, accuracy and cost</title>
+<meta name="description" content="MemROI Leaderboard: three dimensionless indices — I_final, S_build (Build Efficiency) and S_agent (Agent Efficiency) — for 13 memory arms, with accuracy and simulated empty-cache costs, 5-repeat min–max whiskers, a sortable index table, two efficiency planes, a stacked accuracy chart and two cost tables. Cold-start prefix-cache simulation: simulated empty-cache prices, judge excluded. Method, formulas, provenance, limitations, snapshot specification and raw data are on details.html.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23FAF7EF'/%3E%3Crect x='5' y='19' width='5' height='8' fill='hsl(210 80% 38%%)'/%3E%3Crect x='13' y='12' width='5' height='15' fill='hsl(18 85% 50%%)'/%3E%3Crect x='21' y='5' width='5' height='22' fill='hsl(354 80% 42%%)'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,6 +32,7 @@
     <nav class="masthead-nav" aria-label="Pages and sections">
       <a href="#memroi-index">Index</a>
       <a href="#verdict">Planes</a>
+      <a href="#accuracy-cost">Accuracy</a>
       <a href="details.html">Method &amp; data</a>
     </nav>
     <div class="masthead-actions">
@@ -50,14 +51,14 @@
     <div class="hero-main">
       <p class="eyebrow" id="hero-badge">Benchmark snapshot</p>
       <h1 id="page-title">MemROI <em>Leaderboard</em></h1>
-      <p class="subtitle">Three dimensionless indices for the 13 memory arms at the current λ and w: <em>S_build</em>, <em>S_agent</em> and their geometric aggregate <em>I_final</em>, plus two independent efficiency planes. Prices are simulated empty-cache prices from the cold-start prefix-cache simulation; the judge is excluded.</p>
+      <p class="subtitle">Three indices for 13 memory arms, with accuracy and simulated empty-cache costs; 5 repeats, judge excluded.</p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="#memroi-index">View the ranking</a>
-        <a class="btn" href="#verdict">Compare the planes</a>
-        <a class="btn" href="details.html">Method &amp; calculations</a>
+        <a class="btn btn-primary" href="#memroi-index">View ranking</a>
+        <a class="btn" href="#accuracy-cost">Accuracy &amp; cost</a>
+        <a class="btn" href="details.html">Method &amp; data</a>
         <a class="btn btn-text" href="data/leaderboard.csv" download>Download snapshot CSV</a>
       </div>
-      <p class="snapshot-line" id="hero-snapshot-line"></p>
+      <p class="snapshot-line" id="hero-snapshot-line">13 memory arms · 658 judged rows · 5 repeats · simulated empty-cache prices</p>
       <div class="notice" id="load-error" role="alert" hidden>
         <strong>Could not load <code>data/leaderboard.json</code>.</strong>
         The canonical file is in the dataset:
@@ -98,7 +99,7 @@
 
   <div class="controls-wrap" id="controls-panel">
     <div class="board-controls">
-      <div class="controls-group-label">Index controls — λ and w shape §01–§02</div>
+      <div class="controls-group-label">Index controls — affect §01–§02</div>
       <div class="index-controls">
         <label for="error-penalty-lambda">Error penalty (λ)</label>
         <input type="number" id="error-penalty-lambda" class="index-input" min="1" step="1" value="10" inputmode="numeric">
@@ -120,26 +121,23 @@
         <span class="caption" id="index-w-readout">w = 0.50</span>
       </div>
     </div>
-    <p class="controls-scenario" id="controls-scenario" aria-live="polite"></p>
   </div>
-  <p class="caption controls-caption" id="controls-caption">λ (error penalty; presets 2 / 5 / 10 / 20, default 10; custom λ ≥ 1) and w (agent weight in I_final; presets Balanced 50/50, Expensive agent 25/75, Build-heavy 75/25; default 0.5) update §01–§02 live and persist in localStorage. Prices are simulated empty-cache prices from the cold-start prefix-cache simulation (5 repeats, judge excluded). Formulas, assumptions and caveats are on the <a href="details.html#method">Method &amp; calculations</a> page.</p>
+  <p class="caption controls-caption" id="controls-caption">λ/w update §01–§02 and persist locally · simulated empty-cache prices · judge excluded · <a href="details.html#method">Method &amp; calculations</a></p>
 
   <section id="memroi-index" aria-labelledby="index-title">
-    <h2 id="index-title"><span class="sec-no">01</span>Main ranking — MemROI Index</h2>
-    <p class="section-intro" id="index-intro">Three dimensionless indices over the 13 memory arms at the current λ and w: <strong>S_build</strong> (Build Efficiency), <strong>S_agent</strong> (Agent Efficiency) and their geometric aggregate <strong>I_final</strong> (the MemROI Index). The vertical histogram sorts I_final descending (best left first): each column uses the arm colour on a signed scale, with a whisker for the 5-repeat min–max range of I_final_r (descriptive, not a confidence interval); reference lines mark raw_history and no_memory. The sortable table below defaults to I_final descending and lists relative/median-normalised columns; λ and w update §01 live. Formulas and full definitions are on <a href="details.html#method">details.html#method</a>; absolute simulated costs are in tooltips, aria labels and the raw block on <a href="details.html#data">details.html#data</a>.</p>
+    <h2 id="index-title"><span class="sec-no">01</span>MemROI Index</h2>
+    <p class="section-intro" id="index-intro">13 memory arms sorted by I_final descending (best left); whiskers = 5-repeat min–max, not a confidence interval.</p>
     <div class="index-panel panel">
       <div class="index-legend shape-legend" id="index-legend" aria-label="MemROI Index legend">
-        <span class="legend-item"><span class="index-swatch index-swatch-arm" aria-hidden="true"></span>Arm colour · vertical column = I_final on a signed scale</span>
-        <span class="legend-item"><span class="index-swatch index-swatch-whisker" aria-hidden="true"></span>Whisker = 5-repeat min–max of I_final_r (descriptive range, not a confidence interval)</span>
-        <span class="legend-item"><span class="index-swatch index-swatch-ref-raw" aria-hidden="true"></span>raw_history (current w)</span>
-        <span class="legend-item"><span class="index-swatch index-swatch-ref-zero" aria-hidden="true"></span>no_memory = 0.0</span>
-        <span class="legend-note">I_final is the geometric aggregate of S_build and S_agent with weight w (agent share); values below the visual floor (default −10) are drawn capped with a break marker and their exact value is in the label, tooltip and aria label</span>
+        <span class="legend-item"><span class="index-swatch index-swatch-arm" aria-hidden="true"></span>I_final (signed scale)</span>
+        <span class="legend-item"><span class="index-swatch index-swatch-whisker" aria-hidden="true"></span>5-repeat min–max</span>
+        <span class="legend-item"><span class="index-swatch index-swatch-ref-raw" aria-hidden="true"></span>raw_history</span>
+        <span class="legend-item"><span class="index-swatch index-swatch-ref-zero" aria-hidden="true"></span>no_memory = 0</span>
+        <span class="legend-note">cap −10 (exact value in label, tooltip and aria)</span>
       </div>
       <div class="index-chart-wrap">
         <div id="index-chart" class="index-chart" role="list" aria-label="Ranked memory arms by MemROI Index I_final, sorted descending (best left), vertical columns on a signed scale" data-sort-key="I_final" data-sort-dir="desc"></div>
       </div>
-      <div class="index-axis-note caption">Signed vertical scale: positive columns rise from the zero line, negative columns fall into the −10 floor zone (capped below −10 with a break marker); columns are sorted by I_final descending (ranks 1–13). Whiskers show the 5-repeat min–max of I_final_r (not a confidence interval); whisker values below the floor are truncated on the plot and listed exactly in the tooltip/aria.</div>
-      <p class="caption index-ranges" id="index-ranges"></p>
       <div class="table-scroll index-table-scroll">
         <table id="index-table" class="index-table">
           <colgroup>
@@ -180,37 +178,95 @@
   </section>
 
   <section id="verdict" aria-labelledby="verdict-title">
-    <h2 id="verdict-title"><span class="sec-no">02</span>Two independent planes — Build and Agent efficiency</h2>
-    <p class="section-intro" id="verdict-intro">Two independent efficiency planes for the same 13 memory arms, each sorted by its own index descending (best left first): Build Efficiency by S_build and Agent Efficiency by S_agent. The two orders can differ from each other and from the §01 I_final order. Hovering or focusing an arm highlights the same arm in both planes and in §01; tooltips and aria labels expose exact values, ranges, formulas and simulated costs. Both planes react live to λ and w; full definitions are on <a href="details.html#method">details.html#method</a>.</p>
+    <h2 id="verdict-title"><span class="sec-no">02</span>Build &amp; Agent efficiency</h2>
+    <p class="section-intro" id="verdict-intro">Two independent efficiency planes for the same 13 memory arms, each sorted by its own index, best left; λ/w update §01–§02.</p>
     <div class="plane-grid">
       <article class="panel plane-panel" aria-labelledby="plane-build-title">
         <div class="panel-head">
           <h3 id="plane-build-title">Build Efficiency — S_build</h3>
-          <span class="caption" id="plane-build-meta">λ = <span class="js-index-lambda">10</span> · w = <span class="js-index-w">0.5</span> · sorted by S_build descending (best left)</span>
+          <span class="caption" id="plane-build-meta">sorted by S_build descending (best left)</span>
         </div>
         <div class="plane-chart-wrap">
           <div id="plane-build-chart" class="plane-chart" role="list" data-sort-key="S_build" data-sort-dir="desc" aria-label="Build Efficiency S_build by memory arm, sorted by S_build descending (best left), vertical columns on a signed scale"></div>
         </div>
-        <p class="caption plane-note">Vertical columns sorted by S_build descending (best left first); whisker = 5-repeat min–max of S_build_r (not a confidence interval). An explicit I_final rank, when mentioned, is the §01 model rank and not a plane rank.</p>
       </article>
       <article class="panel plane-panel" aria-labelledby="plane-agent-title">
         <div class="panel-head">
           <h3 id="plane-agent-title">Agent Efficiency — S_agent</h3>
-          <span class="caption" id="plane-agent-meta">λ = <span class="js-index-lambda">10</span> · w = <span class="js-index-w">0.5</span> · sorted by S_agent descending (best left)</span>
+          <span class="caption" id="plane-agent-meta">sorted by S_agent descending (best left)</span>
         </div>
         <div class="plane-chart-wrap">
           <div id="plane-agent-chart" class="plane-chart" role="list" data-sort-key="S_agent" data-sort-dir="desc" aria-label="Agent Efficiency S_agent by memory arm, sorted by S_agent descending (best left), vertical columns on a signed scale"></div>
         </div>
-        <p class="caption plane-note">Vertical columns sorted by S_agent descending (best left first); whisker = 5-repeat min–max of S_agent_r (not a confidence interval). An explicit I_final rank, when mentioned, is the §01 model rank and not a plane rank.</p>
       </article>
     </div>
-    <p class="caption" id="plane-summary"></p>
+  </section>
+
+  <section id="accuracy-cost" aria-labelledby="accuracy-cost-title">
+    <h2 id="accuracy-cost-title"><span class="sec-no">03</span>Accuracy &amp; cost</h2>
+    <p class="section-intro" id="accuracy-cost-intro">13 memory arms sorted by accuracy descending (best left): 110 fields, mean of 5 repeats, stacked P / W / U = 110.</p>
+    <p class="caption" id="accuracy-cost-caption">5-repeat min–max accuracy, not a confidence interval · simulated empty-cache prices · cold-start prefix-cache simulation · judge excluded · local build (no API charge) · independent of λ and w.</p>
+    <div class="panel accuracy-panel">
+      <div class="panel-head">
+        <h3 id="accuracy-chart-title">Accuracy — P / W / U per 110 fields</h3>
+        <span class="caption">mean of 5 repeats · sorted by accuracy descending (best left)</span>
+      </div>
+      <div class="accuracy-legend shape-legend" id="accuracy-legend" aria-label="Accuracy stack legend">
+        <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-p" aria-hidden="true"></span>P correct</span>
+        <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-w" aria-hidden="true"></span>W errors</span>
+        <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-u" aria-hidden="true"></span>U unknown</span>
+      </div>
+      <div class="accuracy-chart-wrap">
+        <div id="accuracy-chart" class="accuracy-chart" role="list" aria-label="Accuracy stack P/W/U per 110 fields for 13 memory arms, sorted by accuracy descending (best left)"></div>
+      </div>
+    </div>
+    <div class="cost-grid">
+      <article class="panel cost-panel" aria-labelledby="build-cost-title">
+        <div class="panel-head">
+          <h3 id="build-cost-title">Memory formation cost</h3>
+          <span class="caption">mean of 5 repeats · sorted by mean ascending</span>
+        </div>
+        <div class="table-scroll cost-table-scroll">
+          <table id="build-cost-table" class="cost-table">
+            <thead>
+              <tr>
+                <th scope="col">Arm</th>
+                <th scope="col">Mean</th>
+                <th scope="col">5-repeat min–max</th>
+                <th scope="col">× median</th>
+              </tr>
+            </thead>
+            <tbody id="build-cost-body"></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="panel cost-panel" aria-labelledby="agent-cost-title">
+        <div class="panel-head">
+          <h3 id="agent-cost-title">Agent work cost</h3>
+          <span class="caption">mean of 5 repeats · sorted by mean ascending</span>
+        </div>
+        <div class="table-scroll cost-table-scroll">
+          <table id="agent-cost-table" class="cost-table">
+            <thead>
+              <tr>
+                <th scope="col">Arm</th>
+                <th scope="col">Mean</th>
+                <th scope="col">5-repeat min–max</th>
+                <th scope="col">× median</th>
+                <th scope="col">% of raw</th>
+              </tr>
+            </thead>
+            <tbody id="agent-cost-body"></tbody>
+          </table>
+        </div>
+      </article>
+    </div>
   </section>
 </main>
 
 <footer class="site-footer">
   <div class="container">
-    <p id="footer-meta">MemROI benchmark · dataset revision v9-season1 · simulated empty-cache prices · Space code Apache-2.0 · data CC BY 4.0 · source: <code>spaces/leaderboard/</code> in the GitHub repo</p>
+    <p id="footer-meta">MemROI benchmark · dataset revision v9-season1 · simulated empty-cache prices · cold-start prefix-cache simulation · judge excluded · Space code Apache-2.0 · data CC BY 4.0 · source: <code>spaces/leaderboard/</code> in the GitHub repo · <a href="details.html#data">raw data &amp; links</a></p>
   </div>
 </footer>
 

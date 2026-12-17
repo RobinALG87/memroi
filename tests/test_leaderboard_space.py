@@ -208,6 +208,14 @@ def test_required_space_texts_and_structure():
         "sorted by S_agent descending (best left)",
         "I_final rank",
         "P + W + U = 110",
+        # §03 Accuracy & cost tokens
+        "03 Accuracy & cost",
+        "Memory formation cost",
+        "Agent work cost",
+        "P / W / U",
+        "$0 · local build (no API charge)",
+        "5-repeat accuracy",
+        "× median",
         # two-page tokens
         "Method & calculations",
         "details.html",
@@ -256,25 +264,38 @@ def test_required_space_texts_and_structure():
         assert not re.search(r"\bstripes\b|\bdots\b", lowered), name
         assert not re.search(r"\biPerRepeat\b|\biRange\b", text), name
         assert ".defs" not in text, name
-    # Two pages, exactly two sections each, with the new numbering and headings
+    # Two pages: three sections on the main page, two on details, new numbering
     assert re.findall(r'<section id="([^"]+)"', index_html) == [
         "memroi-index",
         "verdict",
+        "accuracy-cost",
     ]
     assert re.findall(r'<section id="([^"]+)"', details_html) == [
         "method",
         "data",
     ]
     for heading in [
-        '<span class="sec-no">01</span>Main ranking — MemROI Index',
-        '<span class="sec-no">02</span>Two independent planes — Build and Agent efficiency',
+        '<span class="sec-no">01</span>MemROI Index',
+        '<span class="sec-no">02</span>Build &amp; Agent efficiency',
+        '<span class="sec-no">03</span>Accuracy &amp; cost',
     ]:
         assert heading in index_html, heading
     for heading in [
-        '<span class="sec-no">03</span>Method',
-        '<span class="sec-no">04</span>Data &amp; links',
+        '<span class="sec-no">04</span>Method',
+        '<span class="sec-no">05</span>Data &amp; links',
     ]:
         assert heading in details_html, heading
+    for gone_heading in [
+        "Main ranking",
+        "Two independent planes",
+        "controls-scenario",
+        "index-ranges",
+        "plane-summary",
+        "plane-note",
+        "index-axis-note",
+    ]:
+        assert gone_heading not in index_html, gone_heading
+    assert "§03" not in details_html, "details section mentions must use §04/§05"
     # Old layers/ROI sections and controls are gone from both pages (and JS cleanup)
     for doc_name, doc in (("index.html", index_html), ("details.html", details_html)):
         for ident in [
@@ -339,14 +360,20 @@ def test_required_space_texts_and_structure():
         "Limitations",
     ]:
         assert forbidden not in index_html, forbidden
-    # Visible §01/§02 markup and the first screen (hero + controls + caption) carry no dollars
+    # Visible §01/§02 markup and the first screen (hero + controls + caption) carry no dollars;
+    # §02 slice ends before the new §03 Accuracy & cost section.
     index_section = index_html[
         index_html.index('<section id="memroi-index"') : index_html.index(
             '<section id="verdict"'
         )
     ]
     planes_html = index_html[
-        index_html.index('<section id="verdict"') : index_html.index("</main>")
+        index_html.index('<section id="verdict"') : index_html.index(
+            '<section id="accuracy-cost"'
+        )
+    ]
+    accuracy_html = index_html[
+        index_html.index('<section id="accuracy-cost"') : index_html.index("</main>")
     ]
     controls_html = index_html[
         index_html.index('<div class="controls-wrap"') : index_html.index(
@@ -368,36 +395,122 @@ def test_required_space_texts_and_structure():
     assert "$" not in controls_html, "visible dollar in controls/caption"
     assert "$" not in hero_html, "visible dollar in hero"
     assert "$" not in caption_html, "visible dollar in controls caption"
-    assert "details.html" in caption_html
+    assert "details.html#method" in caption_html
+    assert "simulated empty-cache prices" in caption_html
+    assert "judge excluded" in caption_html
+    assert "Index controls — affect §01–§02" in controls_html
+    caption_text = re.sub(r"<[^>]+>", "", caption_html)
+    assert len(caption_text) <= 200, "controls caption must be one short line"
+    # Hero: one-sentence subtitle, short snapshot facts, CTA without the old plane button
+    subtitle = re.search(r'<p class="subtitle">(.*?)</p>', hero_html, re.S)
+    assert subtitle, "hero subtitle missing"
+    subtitle_text = re.sub(r"<[^>]+>", "", subtitle.group(1)).strip()
+    assert subtitle_text.count(".") <= 1, "hero subtitle must be one sentence"
+    assert len(subtitle_text) <= 160
+    for token in (
+        "Three indices",
+        "13 memory arms",
+        "simulated empty-cache costs",
+        "5 repeats",
+        "judge excluded",
+    ):
+        assert token in subtitle_text, token
+    for cta in (
+        ">View ranking<",
+        ">Accuracy &amp; cost<",
+        ">Method &amp; data<",
+        ">Download snapshot CSV<",
+    ):
+        assert cta in hero_html, cta
+    assert "Compare the planes" not in index_html
+    assert "View the ranking" not in index_html
+    assert "Method &amp; calculations</a>" not in hero_html
+    assert (
+        "13 memory arms · 658 judged rows · 5 repeats · simulated empty-cache prices"
+        in hero_html
+    )
+    assert (
+        "simulated empty-cache prices" in index_html
+        and "cold-start prefix-cache simulation" in index_html
+        and "judge excluded" in index_html
+    )
     assert "Q = (F − U − λ·W)/F" not in caption_html
     assert "D_build" not in caption_html
+    # Short section intros and compact legend/meta (no long prose or removed taxonomy)
+    index_intro = re.search(r'id="index-intro">(.*?)</p>', index_html, re.S)
+    verdict_intro = re.search(r'id="verdict-intro">(.*?)</p>', index_html, re.S)
+    accuracy_intro = re.search(r'id="accuracy-cost-intro">(.*?)</p>', index_html, re.S)
+    for match, name in (
+        (index_intro, "index-intro"),
+        (verdict_intro, "verdict-intro"),
+        (accuracy_intro, "accuracy-cost-intro"),
+    ):
+        assert match, name
+        text = re.sub(r"<[^>]+>", "", match.group(1))
+        assert len(text) <= 240, name + " intro too long"
+    assert "sorted by I_final descending" in index_intro.group(1)
+    assert "not a confidence interval" in index_intro.group(1)
+    assert "sorted by its own index" in verdict_intro.group(1)
+    assert "sorted by accuracy descending" in accuracy_intro.group(1)
+    legend_start = index_html.index('id="index-legend"')
+    legend_seg = index_html[legend_start : index_html.index("</div>", legend_start)]
+    for token in (
+        "index-swatch-arm",
+        "index-swatch-whisker",
+        "raw_history",
+        "no_memory = 0",
+        "cap −10",
+    ):
+        assert token in legend_seg, token
+    assert "geometric aggregate" not in legend_seg
+    legend_visible = re.sub(r"<[^>]+>", "", legend_seg[legend_seg.index(">") + 1 :])
+    assert len(legend_visible.strip()) <= 160
+    assert (
+        '<span class="caption" id="plane-build-meta">sorted by S_build descending (best left)</span>'
+        in index_html
+    )
+    assert (
+        '<span class="caption" id="plane-agent-meta">sorted by S_agent descending (best left)</span>'
+        in index_html
+    )
+    assert 'id="plane-build-meta">λ' not in index_html
+    assert 'id="plane-agent-meta">λ' not in index_html
     # Required anchors, notices and controls on the main page
     for anchor in [
         'id="memroi-index"',
         'id="verdict"',
+        'id="accuracy-cost"',
         'id="index-title"',
         'id="index-intro"',
         'id="index-chart"',
         'id="index-legend"',
-        'id="index-ranges"',
         'id="index-references"',
         'id="index-table"',
         'id="index-table-body"',
         'id="plane-build-chart"',
         'id="plane-agent-chart"',
-        'id="plane-summary"',
         'id="plane-build-title"',
         'id="plane-agent-title"',
         'id="plane-build-meta"',
         'id="plane-agent-meta"',
         'id="verdict-title"',
         'id="verdict-intro"',
+        'id="accuracy-cost-title"',
+        'id="accuracy-cost-intro"',
+        'id="accuracy-cost-caption"',
+        'id="accuracy-chart"',
+        'id="accuracy-legend"',
+        'id="build-cost-title"',
+        'id="build-cost-table"',
+        'id="build-cost-body"',
+        'id="agent-cost-title"',
+        'id="agent-cost-table"',
+        'id="agent-cost-body"',
         'id="controls-panel"',
         'id="index-w-controls"',
         'id="lambda-readout"',
         'id="index-w-readout"',
         'id="error-penalty-lambda"',
-        'id="controls-scenario"',
         'id="controls-caption"',
         'id="hero-badge"',
         'id="hero-snapshot-line"',
@@ -416,6 +529,7 @@ def test_required_space_texts_and_structure():
     for href in [
         'href="#memroi-index"',
         'href="#verdict"',
+        'href="#accuracy-cost"',
         'href="details.html"',
         'href="details.html#method"',
         'href="details.html#data"',
@@ -427,6 +541,11 @@ def test_required_space_texts_and_structure():
         'href="#data"',
         'href="#why"',
         'href="#robustness"',
+        'id="controls-scenario"',
+        'id="index-ranges"',
+        'id="plane-summary"',
+        'class="index-axis-note caption"',
+        'class="caption plane-note"',
     ]:
         assert absent not in index_html, absent
     # Main navigation order and labels
@@ -435,13 +554,35 @@ def test_required_space_texts_and_structure():
     )
     assert nav_match, "main masthead nav missing"
     nav = nav_match.group(1)
-    nav_order = ['href="#memroi-index"', 'href="#verdict"', 'href="details.html"']
+    nav_order = [
+        'href="#memroi-index"',
+        'href="#verdict"',
+        'href="#accuracy-cost"',
+        'href="details.html"',
+    ]
     positions = [nav.index(item) for item in nav_order]
     assert positions == sorted(positions), "main nav order"
-    for label in [">Index<", ">Planes<", ">Method &amp; data<"]:
+    for label in [">Index<", ">Planes<", ">Accuracy<", ">Method &amp; data<"]:
         assert label in nav, label
     assert ">Why<" not in nav and ">Robustness<" not in nav
     assert ">Verdict<" not in nav
+    # §03 tables: headers and static structure
+    for token in (
+        "Memory formation cost",
+        "Agent work cost",
+        '<th scope="col">Arm</th>',
+        '<th scope="col">Mean</th>',
+        '<th scope="col">5-repeat min–max</th>',
+        '<th scope="col">× median</th>',
+        '<th scope="col">% of raw</th>',
+        "accuracy-swatch-p",
+        "accuracy-swatch-w",
+        "accuracy-swatch-u",
+    ):
+        assert token in accuracy_html, token
+    assert "Q = (F − U − λ·W)/F" not in accuracy_html
+    assert "D_build" not in accuracy_html
+    assert "M_build" not in accuracy_html
     # Plane chart containers declare independent descending sort
     assert (
         'id="plane-build-chart" class="plane-chart" role="list" data-sort-key="S_build" data-sort-dir="desc"'
@@ -540,7 +681,7 @@ def test_required_space_texts_and_structure():
         "csvView",
     ]:
         assert old not in model, old
-    # §01/§02 rendering, tip/aria, cap, ref lines (main JS only; raw moved to details.js)
+    # §01/§02/§03 rendering, tip/aria, cap, ref lines (main JS only; raw moved to details.js)
     for fn in [
         "function indexColHtml(r, scale)",
         "function indexRowHtml(r)",
@@ -552,11 +693,29 @@ def test_required_space_texts_and_structure():
         "function planeColHtml(r, plane, scale)",
         "function indexTip(r, reference, mode)",
         "function indexAria(r, reference, mode)",
+        "function accuracySortedRows(rows)",
+        "function costSortedRows(rows, key)",
+        "function accuracyRangeOf(r)",
+        "function accuracyTip(r, range)",
+        "function costTip(r, kind, range, idx)",
+        "function renderAccuracyCost(idx)",
         "function wireSyncHighlight()",
         "function updateIndexSortHeaders()",
     ]:
         assert fn in app, fn
     assert "function renderIndexRaw" not in app
+    assert (
+        "function renderDynamic()" in app and "renderAccuracyCost(state.index);" in app
+    )
+    render_dynamic = app[
+        app.index("function renderDynamic()") : app.index("/* ---------- controls")
+    ]
+    assert render_dynamic.index("renderIndex();") < render_dynamic.index(
+        "renderPlanes();"
+    )
+    assert render_dynamic.index("renderPlanes();") < render_dynamic.index(
+        "renderAccuracyCost(state.index);"
+    )
     # Saved λ/w are reflected in .js-index-* spans on init even if data fails to load
     assert "function syncIndexSpans(lam, w)" in app
     for token in [".js-index-lambda", ".js-index-w", ".js-index-t"]:
@@ -569,6 +728,11 @@ def test_required_space_texts_and_structure():
         )
     ]
     assert "syncIndexSpans(state.lambdaErr, state.w);" in refresh_seg
+    assert "controls-scenario" not in refresh_seg
+    assert "controls-scenario" not in app
+    assert "index-ranges" not in refresh_seg
+    assert "plane-summary" not in refresh_seg
+    assert "plane-note" not in app and "index-axis-note" not in app
     assert "index-cap-break" in app and "index-cap-break" in style
     assert "is-capped" in app and "is-capped" in style
     assert "index-zero-line" in app and "index-zero-line" in style
@@ -579,23 +743,52 @@ def test_required_space_texts_and_structure():
     assert "index-whisker-inner" not in app
     assert "index-raw-body" in details_js
     assert "index-raw-body" not in app
-    # Visible §01 template functions do not emit raw dollar amounts (tips/aria only)
-    col_seg = app[
-        app.index("function indexColHtml(r, scale)") : app.index(
-            "function indexChartHtml(idx)"
-        )
+    # Visible §01/§02 template functions do not emit raw dollar amounts (tips/aria only)
+    visible_template_segs = [
+        app[
+            app.index("function indexColHtml(r, scale)") : app.index(
+                "function indexChartHtml(idx)"
+            )
+        ],
+        app[
+            app.index("function indexChartHtml(idx)") : app.index(
+                "function indexSubRange(range)"
+            )
+        ],
+        app[
+            app.index("function indexRowHtml(r)") : app.index(
+                "function renderIndexTable()"
+            )
+        ],
+        app[
+            app.index("function indexRefRowHtml(r)") : app.index(
+                "function renderIndexReferences()"
+            )
+        ],
+        app[
+            app.index("function renderIndex()") : app.index(
+                "function planeTip(r, plane)"
+            )
+        ],
+        app[
+            app.index("function planeColHtml(r, plane, scale)") : app.index(
+                "function planeChartHtml(idx, plane)"
+            )
+        ],
+        app[
+            app.index("function planeChartHtml(idx, plane)") : app.index(
+                "function renderPlanes()"
+            )
+        ],
+        app[
+            app.index("function renderPlanes()") : app.index(
+                "/* ---------- §03 Accuracy & cost"
+            )
+        ],
     ]
-    assert "fmtMoney" not in col_seg
-    row_seg = app[
-        app.index("function indexRowHtml(r)") : app.index("function renderIndexTable()")
-    ]
-    assert "fmtMoney" not in row_seg
-    ref_seg = app[
-        app.index("function indexRefRowHtml(r)") : app.index(
-            "function renderIndexReferences()"
-        )
-    ]
-    assert "fmtMoney" not in ref_seg
+    for seg in visible_template_segs:
+        assert "fmtMoney" not in seg
+        assert "$" not in seg
     # Raw table lives on details.html / details.js and renders dollars there
     raw_seg = details_js[
         details_js.index("function renderIndexRaw(idx)") : details_js.index(
@@ -605,7 +798,19 @@ def test_required_space_texts_and_structure():
     assert "fmtMoney" in raw_seg
     assert "Raw data (simulated costs, 5 repeats)" in details_html
     assert "Raw data (simulated costs, 5 repeats)" not in index_html
-    # Tooltip/aria include raw dollars, formulas, repeats, λ/w/t, cold-start, judge excluded, local build
+    # Compact tooltip/aria facts: shared helpers, facts present, formulas/arrays removed
+    for fn in [
+        "function compactAccuracyFacts(r)",
+        "function compactCostFacts(r)",
+        "function compactPricesFact()",
+        "function compactCapFact(keyName, val, range, planeNote)",
+    ]:
+        assert fn in app, fn
+    facts_seg = app[
+        app.index("function compactAccuracyFacts(r)") : app.index(
+            "function indexColHtml(r, scale)"
+        )
+    ]
     tip_seg = app[
         app.index("function indexTip(r, reference, mode)") : app.index(
             "function indexAria(r, reference, mode)"
@@ -618,47 +823,85 @@ def test_required_space_texts_and_structure():
     ]
     for seg, name in ((tip_seg, "indexTip"), (aria_seg, "indexAria")):
         for token in [
-            "C_build",
-            "C_agent",
+            "I_final",
+            "S_build",
+            "S_agent",
+            "I_final rank",
+            "§01 rank, not plane rank",
+            "sorted by ",
+            "descending (best left)",
+            "5-repeat",
+            "min–max",
+            "not a confidence interval",
+            "compactAccuracyFacts(r)",
+            "compactCostFacts(r)",
+            "compactCapFact(",
+            "reference anchor, not ranked",
+            "excluded from medians and cost tables",
+        ]:
+            assert token in seg, name + " missing " + token
+        for banned in [
+            "Q = ",
+            "Q_r",
             "M_build",
             "M_agent",
             "D_build",
             "D_agent",
-            "S_build",
-            "S_agent",
-            "I_final",
-            "Q",
-            "P",
-            "W",
-            "U",
-            "not a confidence interval",
-            "5-repeat",
-            "min–max",
+            "buildMult",
+            "agentMult",
+            "S_build_r",
+            "S_agent_r",
+            "I_final_r",
+            "C_build_r",
+            "C_agent_r",
+            ".map(",
+            "k=1",
+            "k = 1×",
         ]:
-            assert token in seg, name + " missing " + token
+            assert banned not in seg, name + " still contains " + banned
     for token in [
         "fmtMoney",
+        "$0 · local build (no API charge)",
+        "local build (no API charge)",
+        "simulated empty-cache prices",
         "cold-start prefix-cache simulation",
         "judge excluded",
-        "local build (no API charge)",
+        "Accuracy ",
+        "errors ",
+        "unknown ",
+        "of raw",
+        "at λ ",
+        "Cap −10",
     ]:
-        assert token in tip_seg or token in aria_seg, token
-    assert "k=1" not in tip_seg and "k = 1×" not in tip_seg
-    assert "k=1" not in aria_seg and "k = 1×" not in aria_seg
-    # Visible controls readouts/scenario must not carry dollar amounts (they sit in the sticky panel)
-    scenario_start = app.index(
-        'const scenario = document.getElementById("controls-scenario")'
-    )
-    scenario_end = app.index("updateStickyMetrics();", scenario_start)
-    scenario_seg = app[scenario_start:scenario_end]
-    assert "fmtMoney" not in scenario_seg and "$" not in scenario_seg, (
-        "controls-scenario dollar leak"
-    )
-    assert (
-        "simulated empty-cache prices" in scenario_seg
-        and "judge excluded" in scenario_seg
-    )
-    assert "N=" not in scenario_seg and "k=" not in scenario_seg
+        assert token in facts_seg, token
+    assert "compactPricesFact()" in tip_seg and "compactPricesFact()" in aria_seg
+    assert "simulated empty-cache prices" in facts_seg and "judge excluded" in facts_seg
+    assert "on this plane" in facts_seg
+    assert "if (r.I_final < -10 || r.I_finalRange.min < -10)" in tip_seg
+    assert "if (r.I_final < -10 || r.I_finalRange.min < -10)" in aria_seg
+    assert "if (val < -10 || range.min < -10)" in tip_seg
+    assert "if (val < -10 || range.min < -10)" in aria_seg
+    # Aria carries the same plane cap note ("on this plane") and prices disclaimer as tip
+    assert "compactCapFact(planeKey, val, range, true)" in tip_seg
+    assert "compactCapFact(planeKey, val, range, true)" in aria_seg
+    assert "compactCapFact(planeKey, val, range, false)" not in aria_seg
+    assert 'compactCapFact("I_final", r.I_final, r.I_finalRange, false)' in tip_seg
+    assert 'compactCapFact("I_final", r.I_final, r.I_finalRange, false)' in aria_seg
+    # Visible controls/footer carry mandatory facts; the scenario node is gone
+    assert "controls-scenario" not in index_html
+    assert "controls-scenario" not in app
+    footer_html = index_html[
+        index_html.index("<footer") : index_html.index("</footer>")
+    ]
+    for token in [
+        "simulated empty-cache prices",
+        "cold-start prefix-cache simulation",
+        "judge excluded",
+        "Apache-2.0",
+        "CC BY 4.0",
+        "details.html#data",
+    ]:
+        assert token in footer_html, token
     # λ/w readouts are visible (not hidden by .index-controls > .caption)
     assert ".index-controls > .caption { display: none; }" in style
     assert re.search(
@@ -715,18 +958,20 @@ def test_required_space_texts_and_structure():
     ]
     assert "indexTip(r, false, plane)" in plane_tip_seg
     assert "indexAria(r, false, plane)" in plane_aria_seg
-    assert "exact I_final" in tip_seg and "exact I_final" in aria_seg
-    assert "if (!planeKey && (r.I_final < -10 || r.I_finalRange.min < -10))" in tip_seg
-    assert "(!planeKey && (r.I_final < -10 || r.I_finalRange.min < -10))" in aria_seg
-    assert "if (!planeKey)" in tip_seg and "I_final_r (5 repeats)" in tip_seg
-    assert "I_final rank" in plane_tip_seg and "I_final rank" in app
-    assert "sorted by " in plane_tip_seg and "descending (best left)" in plane_tip_seg
-    assert "sorted by " in plane_aria_seg and "descending (best left)" in plane_aria_seg
-    # Sorting and synchronous hover highlight
+    assert "I_final rank" in tip_seg and "I_final rank" in aria_seg
+    assert "sorted by " in tip_seg and "descending (best left)" in tip_seg
+    assert "sorted by " in aria_seg and "descending (best left)" in aria_seg
+    assert "exact " in facts_seg and "exact range " in facts_seg
+    assert "whisker truncated" in facts_seg
+    assert "compactCapFact(" in tip_seg and "compactCapFact(" in aria_seg
+    # Sorting and synchronous hover highlight (including §03)
     assert 'indexSortKey: "I_final"' in app and "indexSortDir: -1" in app
     assert "aria-sort" in app
     assert "state.indexSortKey" in app and "state.indexSortDir" in app
     assert "is-hot" in style and "is-hot" in app
+    assert "#accuracy-cost [data-arm]" in app
+    assert 'target.closest("#memroi-index, #verdict, #accuracy-cost")' in app
+    assert 'document.getElementById("accuracy-cost")' in app
     for evt in ("mouseover", "mouseout", "focusin", "focusout"):
         assert evt in app, evt
     # §02 independent plane sort wiring
@@ -751,21 +996,22 @@ def test_required_space_texts_and_structure():
     assert 'setAttribute("data-sort-key", "S_build")' in app
     assert 'setAttribute("data-sort-key", "S_agent")' in app
     assert 'setAttribute("data-sort-dir", "desc")' in app
-    # Controls moved after Hero and before §01; §01 before §02 before footer
+    # Controls moved after Hero and before §01; §01, §02, §03, then footer
     hero_end = index_html.index("</section>", index_html.index('<section class="hero"'))
     controls_pos = index_html.index('id="controls-panel"')
     index_pos = index_html.index('id="memroi-index"')
     verdict_pos = index_html.index('id="verdict"')
+    accuracy_pos = index_html.index('id="accuracy-cost"')
     footer_pos = index_html.index("<footer")
-    assert hero_end < controls_pos < index_pos < verdict_pos < footer_pos, (
-        "controls panel position after Hero before §01"
-    )
+    assert (
+        hero_end < controls_pos < index_pos < verdict_pos < accuracy_pos < footer_pos
+    ), "section order: hero, controls, §01, §02, §03, footer"
     # §01 rows inherit per-arm colours from ARM_META
     assert (
         'if (x.hue == null && x.lightL == null && typeof x.arm === "string") return meta(x.arm);'
         in app
     )
-    # Error cleanup clears only the seven main §01/§02 containers
+    # Error cleanup clears the old seven ids plus the new §03 containers
     empty_error = app[
         app.index("function ensureDynamicEmptyOnError()") : app.index(
             "Promise.allSettled(["
@@ -779,6 +1025,9 @@ def test_required_space_texts_and_structure():
         "plane-build-chart",
         "plane-agent-chart",
         "plane-summary",
+        "accuracy-chart",
+        "build-cost-body",
+        "agent-cost-body",
     ]:
         assert f'"{ident}"' in empty_error, ident
     for gone in ["index-raw-body", "index-caption", "index-raw", "index-assumptions"]:
@@ -796,7 +1045,7 @@ def test_required_space_texts_and_structure():
         "cost-stack",
         "method-example",
     ]:
-        assert old_ident not in empty_error, old_ident
+        assert f'"{old_ident}"' not in empty_error, old_ident
     assert "state.index = null" in empty_error
     assert "method-example" not in app
     for notice in [
@@ -829,6 +1078,18 @@ def test_required_space_texts_and_structure():
         ".plane-col",
         ".plane-bar",
         ".plane-whisker",
+        ".accuracy-col",
+        ".accuracy-seg",
+        ".accuracy-seg-p",
+        ".accuracy-seg-w",
+        ".accuracy-seg-u",
+        ".accuracy-chart-wrap",
+        ".accuracy-swatch",
+        ".cost-grid",
+        ".cost-panel",
+        ".cost-table",
+        ".cost-table-scroll",
+        ".cost-row",
         ".is-hot",
         "repeat(2, minmax(0, 1fr))",
         "overflow-x: auto",
@@ -873,6 +1134,13 @@ def test_required_space_texts_and_structure():
     ]:
         assert old_sel not in style, old_sel
     assert ".verdict-table" not in style and ".defs" not in style
+    for removed_style in (
+        ".controls-scenario",
+        ".index-axis-note",
+        ".index-ranges",
+        ".plane-note",
+    ):
+        assert removed_style not in style, removed_style
     # Script order on both pages and required source/provenance text
     assert index_html.index('src="assets/model.js"') < index_html.index(
         'src="assets/app.js"'
@@ -911,16 +1179,24 @@ def test_required_space_texts_and_structure():
         assert gone not in index_html, gone
         assert gone not in details_html, gone
         assert gone not in readme, gone
-    # README structure: headings for two pages, controls λ/w, no old ROI formulas
+    # README structure: headings for two pages, controls λ/w, §03 policy, no old ROI formulas
     for heading in [
-        "01 Main ranking — MemROI Index",
-        "02 Two independent planes — Build and Agent efficiency",
-        "03 Method",
-        "04 Data & links",
+        "01 MemROI Index",
+        "02 Build & Agent efficiency",
+        "03 Accuracy & cost",
+        "04 Method",
+        "05 Data & links",
         "Page structure",
         "Local preview and checks",
     ]:
         assert heading in readme, heading
+    for gone_heading in (
+        "01 Main ranking — MemROI Index",
+        "02 Two independent planes — Build and Agent efficiency",
+        "03 Method",
+        "04 Data & links",
+    ):
+        assert gone_heading not in readme, gone_heading
     readme_flat = re.sub(r"\s+", " ", readme)
     for token in [
         "sorted independently by its own index descending (best left first)",
@@ -940,8 +1216,19 @@ def test_required_space_texts_and_structure():
         "Method & calculations",
         "details.html",
         "index.html",
+        "Memory formation cost",
+        "Agent work cost",
+        "P + W + U = 110",
+        "sorted by accuracy descending",
+        "5-repeat accuracy",
+        "sqlite_fts5",
+        "$0 · local build (no API charge)",
+        "independent of λ and w",
+        "Visible text on the hero, controls, §01 and §02 contains no `$`",
+        "Limitations are listed in §04",
     ]:
         assert token in readme_flat, token
+    assert "Limitations are listed in §03" not in readme_flat
     assert "03 Why" not in readme and "04 Robustness" not in readme
     assert "Booked vs simulated" not in readme
     assert "θ" not in readme
@@ -955,6 +1242,90 @@ def test_required_space_texts_and_structure():
         "schema_version",
     ):
         assert key in snapshot_text, key
+
+
+def test_tip_aria_parity_and_compact_lengths():
+    node = shutil.which("node")
+    assert node, "node is required for tip/aria parity checks"
+    script = r"""
+const fs = require("node:fs");
+const app = fs.readFileSync(process.argv[1], "utf8");
+const fmtSeg = app.slice(app.indexOf("function fmt1(v)"), app.indexOf("/* ---------- tooltip"));
+const factSeg = app.slice(
+  app.indexOf("function compactAccuracyFacts(r)"),
+  app.indexOf("function indexColHtml(r, scale)")
+);
+const { indexTip, indexAria } = new Function(
+  fmtSeg + "\n" + factSeg + "\n;return { indexTip, indexAria };"
+)();
+function fail(msg) { throw new Error(msg); }
+function check(cond, msg) { if (!cond) fail(msg); }
+const base = {
+  arm: "supermemory", role: "memory", rank: 13, lambda: 10, w: 0.5,
+  I_final: -20.123, I_finalRange: { min: -25.5, max: -12.25 },
+  S_build: -30.123, S_buildRange: { min: -40.5, max: -20.25 },
+  S_agent: -15.123, S_agentRange: { min: -20.5, max: -10.25 },
+  accuracy: 0.6, P: 66, F: 110, errors: 0.2, unknown: 0.2,
+  C_build: 0.123456, C_agent: 1.2345, agentRatioRaw: 0.4567, localBuild: false,
+};
+const common = [
+  "not a confidence interval", "5-repeat", "min–max", "5 repeats",
+  "simulated empty-cache prices", "cold-start prefix-cache simulation", "judge excluded",
+  "of raw", "$",
+];
+function checkPair(label, tip, aria, ref, mode, r) {
+  check(!aria.includes("\n"), label + ": aria must be one line");
+  check(aria.length <= 520, label + ": aria too long (" + aria.length + ")");
+  check(tip.split("\n").length <= 6, label + ": tip has too many lines");
+  if (ref) {
+    for (const token of ["reference anchor, not ranked", "excluded from medians and cost tables", "S_build", "S_agent"]) {
+      check(tip.includes(token), label + ": ref tip missing " + token);
+      check(aria.includes(token), label + ": ref aria missing " + token);
+    }
+    check(!tip.includes("$") && !aria.includes("$"), label + ": ref must not show cost");
+    check(!tip.includes("local build") && !aria.includes("local build"), label + ": ref must not show local build");
+    return;
+  }
+  for (const token of common) {
+    check(tip.includes(token), label + ": tip missing " + token);
+    check(aria.includes(token), label + ": aria missing " + token);
+  }
+  if (mode) {
+    for (const token of ["I_final rank", "§01 rank, not plane rank", "sorted by ", "descending (best left)"]) {
+      check(tip.includes(token), label + ": plane tip missing " + token);
+      check(aria.includes(token), label + ": plane aria missing " + token);
+    }
+  } else {
+    check(tip.includes("rank ") && aria.includes("rank "), label + ": missing rank");
+  }
+  if (r.localBuild) {
+    check(tip.includes("local build (no API charge)") && aria.includes("local build (no API charge)"), label + ": missing local build");
+  }
+  const capLine = tip.split("\n").find((line) => line.startsWith("Cap −10"));
+  if (capLine) {
+    check(aria.includes(capLine), label + ": aria cap note differs from tip");
+    if (mode) {
+      check(capLine.includes("on this plane") && aria.includes("on this plane"), label + ": plane cap must say on this plane");
+    }
+  }
+}
+for (const [name, r] of [["capped", base], ["local", { ...base, arm: "sqlite_fts5", localBuild: true, I_final: 10, I_finalRange: { min: 8, max: 12 }, S_build: 10, S_buildRange: { min: 8, max: 12 }, S_agent: 10, S_agentRange: { min: 8, max: 12 } }]]) {
+  checkPair(name + " index", indexTip(r, false), indexAria(r, false), false, null, r);
+  for (const mode of ["build", "agent"]) {
+    checkPair(name + " " + mode, indexTip(r, false, mode), indexAria(r, false, mode), false, mode, r);
+  }
+}
+const ref = { ...base, arm: "raw_history", role: "baseline", P: 110, accuracy: 1, errors: 0, unknown: 0,
+  I_final: 100, I_finalRange: { min: 100, max: 100 } };
+checkPair("reference", indexTip(ref, true), indexAria(ref, true), true, null, ref);
+"""
+    result = subprocess.run(
+        [node, "-e", script, str(ASSETS / "app.js")],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_details_page_content_and_spec():
@@ -997,6 +1368,9 @@ def test_details_page_content_and_spec():
         'id="index-chart"',
         'id="plane-build-chart"',
         'id="plane-agent-chart"',
+        'id="accuracy-chart"',
+        'id="build-cost-body"',
+        'id="agent-cost-body"',
         'id="error-penalty-lambda"',
         "data-lambda-preset",
         "data-w-preset",
@@ -1136,7 +1510,7 @@ def test_app_js_contracts_and_legacy_redirect():
     assert 'location.replace("details.html" + location.hash)' in app
     assert '"use strict"' in app
     rest = app[app.index("/* MemROI Leaderboard") :]
-    assert "#method" not in rest and "#data" not in rest
+    assert 'href="#method"' not in rest and 'href="#data"' not in rest
     for token in [
         "sp-",
         "index-raw",
@@ -1153,9 +1527,11 @@ def test_app_js_contracts_and_legacy_redirect():
             "function clampLambda(raw)"
         )
     ]
-    assert '["memroi-index", "verdict"]' in realign
+    assert '["memroi-index", "verdict", "accuracy-cost"]' in realign
+    assert "accuracy-cost" in realign
     assert "method" not in realign and "data" not in realign
-    # ensureDynamicEmptyOnError list is the seven main containers
+    assert 'if (location.hash === "#method" || location.hash === "#data")' in app
+    # ensureDynamicEmptyOnError list is the old seven ids plus the new §03 containers
     empty_error = app[
         app.index("function ensureDynamicEmptyOnError()") : app.index(
             "Promise.allSettled(["
@@ -1169,11 +1545,15 @@ def test_app_js_contracts_and_legacy_redirect():
         "plane-build-chart",
         "plane-agent-chart",
         "plane-summary",
+        "accuracy-chart",
+        "build-cost-body",
+        "agent-cost-body",
     ]:
         assert f'"{ident}"' in empty_error, ident
     for gone in ["index-raw-body", "index-caption", "index-raw"]:
         assert f'"{gone}"' not in empty_error, gone
-    # renderHero uses guards and short snapshot text (no spec sheet fields)
+    assert "state.index = null" in empty_error
+    # renderHero uses guards and short snapshot facts; footer carries provenance/disclaimers
     hero = app[
         app.index("function renderHero(d)") : app.index(
             "/* ---------- §01 MemROI Index"
@@ -1186,24 +1566,103 @@ def test_app_js_contracts_and_legacy_redirect():
     assert 'getElementById("footer-meta")' in hero and "if (footer)" in hero
     assert "historical JSON field" not in app
     assert "$" not in hero
-    # renderIndex is compact: no raw/caption, no dollar amounts
+    assert "memory arms" in hero and "judged rows" in hero and "repeats" in hero
+    assert "simulated empty-cache prices" in hero
+    assert "cold-start prefix-cache simulation" in hero
+    assert "judge excluded" in hero
+    assert "Snapshot generated" not in hero
+    # renderIndex is compact: no removed nodes, no dollar amounts
     render_index = app[
         app.index("function renderIndex()") : app.index("function planeTip(r, plane)")
     ]
     assert "index-raw" not in render_index and "index-caption" not in render_index
+    assert "index-ranges" not in render_index and "plane-summary" not in render_index
     assert "fmtMoney" not in render_index and "$" not in render_index
-    assert (
-        "simulated empty-cache prices" in render_index
-        and "judge excluded" in render_index
-    )
-    # renderPlanes summary is compact and has no dollar amounts
+    assert "controls-scenario" not in app
+    # renderPlanes is compact: no summary, no dollar amounts
     render_planes_seg = app[
         app.index("function renderPlanes()") : app.index(
-            "/* ---------- synchronous hover/focus highlight"
+            "/* ---------- §03 Accuracy & cost"
         )
     ]
     assert "fmtMoney" not in render_planes_seg and "$" not in render_planes_seg
-    assert "simulated empty-cache prices" in render_planes_seg
+    assert "plane-summary" not in render_planes_seg
+    assert "index-ranges" not in render_planes_seg
+    # §03 Accuracy & cost: render, sorting, ranges from outcomes, costs, guards
+    accuracy_cost_seg = app[
+        app.index("/* ---------- §03 Accuracy & cost") : app.index(
+            "/* ---------- synchronous hover/focus highlight"
+        )
+    ]
+    for token in [
+        "function accuracySortedRows(rows)",
+        "function costSortedRows(rows, key)",
+        "function accuracyRangeOf(r)",
+        "function accuracyTip(r, range)",
+        "function accuracyAria(r, range)",
+        "function costMultOf(r, kind, idx)",
+        "function costTip(r, kind, range, idx)",
+        "function costAria(r, kind, range, idx)",
+        "function renderAccuracyCost(idx)",
+        'r.role === "memory"',
+        "a.accuracy",
+        "a.errors",
+        "a.unknown",
+        "a[key]",
+        "C_build",
+        "C_agent",
+        "C_build_r",
+        "C_agent_r",
+        "buildMult",
+        "agentMult",
+        "agentRatioRaw",
+        "localBuild",
+        "idx.medians",
+        "correct_per_repeat",
+        "accuracy-seg-p",
+        "accuracy-seg-w",
+        "accuracy-seg-u",
+        "data-arm",
+        "data-tip",
+        "aria-label",
+        "Memory formation cost",
+        "Agent work cost",
+        "local build (no API charge)",
+        "fmtMoney",
+        "$0 · local build (no API charge)",
+        "5-repeat accuracy min–max",
+        "not a confidence interval",
+        "mean of 5 repeats",
+        "median",
+        " of raw",
+        "accuracy-chart",
+        "build-cost-body",
+        "agent-cost-body",
+        "if (!idx)",
+        "if (!memoryRows.length)",
+        "if (chartEl)",
+        "if (buildBody)",
+        "if (agentBody)",
+    ]:
+        assert token in accuracy_cost_seg, token
+    for banned in (
+        "idx.lambda",
+        "idx.w",
+        "state.w",
+        "state.lambdaErr",
+        "I_final",
+        "Q = ",
+        "D_build",
+        "M_build",
+    ):
+        assert banned not in accuracy_cost_seg, (
+            "§03 must not depend on λ/w/formulas: " + banned
+        )
+    assert 'costSortedRows(memoryRows, "C_build")' in accuracy_cost_seg
+    assert 'costSortedRows(memoryRows, "C_agent")' in accuracy_cost_seg
+    assert "accuracySortedRows(memoryRows)" in accuracy_cost_seg
+    assert "accuracyRangeOf(r)" in accuracy_cost_seg
+    assert "renderAccuracyCost(state.index);" in app
     # Theme button guarded
     sync_theme = app[
         app.index("function syncThemeBtn()") : app.index("function initControls()")
@@ -1211,17 +1670,6 @@ def test_app_js_contracts_and_legacy_redirect():
     assert 'getElementById("theme-toggle")' in sync_theme
     assert 'getElementById("theme-toggle-label")' in sync_theme
     assert "if (label)" in sync_theme and "if (btn)" in sync_theme
-    # Controls scenario text unchanged in meaning: prices/judge phrasing, no dollars
-    scenario_start = app.index(
-        'const scenario = document.getElementById("controls-scenario")'
-    )
-    scenario_end = app.index("updateStickyMetrics();", scenario_start)
-    scenario_seg = app[scenario_start:scenario_end]
-    assert "$" not in scenario_seg and "fmtMoney" not in scenario_seg
-    assert (
-        "simulated empty-cache prices" in scenario_seg
-        and "judge excluded" in scenario_seg
-    )
 
 
 def test_details_js_contracts():
@@ -1450,6 +1898,15 @@ def test_css_page_scoping_and_details_styles():
         ".plane-col",
         ".plane-bar",
         ".plane-whisker",
+        ".accuracy-col",
+        ".accuracy-seg",
+        ".accuracy-chart-wrap",
+        ".accuracy-swatch",
+        ".cost-grid",
+        ".cost-panel",
+        ".cost-table",
+        ".cost-table-scroll",
+        ".cost-row",
         ".is-hot",
         ".controls-wrap",
         ".segmented",
@@ -1490,8 +1947,11 @@ def test_page_ids_anchors_and_local_assets_resolve():
         assert frag in index_ids, f"details -> index.html#{frag}"
     assert "details.html#method" in index_html and "details.html#data" in index_html
     assert 'href="#method"' not in index_html and 'href="#data"' not in index_html
+    assert 'href="#accuracy-cost"' in index_html
+    assert 'id="accuracy-cost"' in index_html
     assert 'href="#memroi-index"' not in details_html
     assert 'href="#verdict"' not in details_html
+    assert 'href="#accuracy-cost"' not in details_html
     assert 'id="index-raw"' in details_html
     assert 'id="index-raw-body"' in details_html
     assert 'id="index-raw"' not in index_html
@@ -2109,6 +2569,132 @@ def test_js_validators_throw_on_corruption_and_removal():
     for name, did_throw in probes.items():
         assert did_throw, name
     assert node["outcomesThrow"] is True
+
+
+def test_accuracy_cost_data_contract():
+    lb, fo, sim = _validate_files()
+    F = fo["fields_total"]
+    assert F == 110
+    sim_by = {a["arm"]: a for a in sim["arms"]}
+    fo_by = {a["arm"]: a for a in fo["arms"]}
+    lb_by = {a["arm"]: a for a in lb["arms"]}
+    anchors = {"raw_history", "no_memory"}
+    memory = [a["arm"] for a in lb["arms"] if a["arm"] not in anchors]
+    assert len(memory) == 13
+    rows = {}
+    for arm in memory:
+        o = fo_by[arm]
+        s = sim_by[arm]
+        assert (
+            abs(o["correct_mean"] + o["incorrect_mean"] + o["unknown_mean"] - F) < 1e-9
+        )
+        assert len(o["correct_per_repeat"]) == 5
+        assert len(s["memory_usd_per_repeat"]) == 5
+        assert len(s["agent_usd_per_repeat"]) == 5
+        acc = [v / F for v in o["correct_per_repeat"]]
+        rows[arm] = {
+            "P": o["correct_mean"],
+            "W": o["incorrect_mean"],
+            "U": o["unknown_mean"],
+            "accuracy": o["correct_mean"] / F,
+            "errors": o["incorrect_mean"] / F,
+            "unknown": o["unknown_mean"] / F,
+            "acc_min": min(acc),
+            "acc_max": max(acc),
+            "C_build": s["memory_usd_mean"],
+            "C_agent": s["agent_usd_mean"],
+            "build_min": min(s["memory_usd_per_repeat"]),
+            "build_max": max(s["memory_usd_per_repeat"]),
+            "agent_min": min(s["agent_usd_per_repeat"]),
+            "agent_max": max(s["agent_usd_per_repeat"]),
+            "local": "not_applicable" in (lb_by[arm].get("memory_cost_status") or []),
+        }
+    acc_order = sorted(
+        memory,
+        key=lambda arm: (
+            -rows[arm]["accuracy"],
+            rows[arm]["errors"],
+            rows[arm]["unknown"],
+            arm,
+        ),
+    )
+    build_order = sorted(memory, key=lambda arm: (rows[arm]["C_build"], arm))
+    agent_order = sorted(memory, key=lambda arm: (rows[arm]["C_agent"], arm))
+    assert acc_order == [
+        "claude_mem",
+        "ledgermind",
+        "langmem",
+        "honcho",
+        "hindsight",
+        "reme",
+        "graphiti",
+        "sqlite_fts5",
+        "mem0_oss",
+        "cognee",
+        "supermemory",
+        "letta",
+        "memobase",
+    ]
+    assert build_order == [
+        "sqlite_fts5",
+        "mem0_oss",
+        "memobase",
+        "hindsight",
+        "ledgermind",
+        "reme",
+        "honcho",
+        "langmem",
+        "letta",
+        "claude_mem",
+        "graphiti",
+        "cognee",
+        "supermemory",
+    ]
+    assert agent_order == [
+        "hindsight",
+        "memobase",
+        "mem0_oss",
+        "langmem",
+        "ledgermind",
+        "sqlite_fts5",
+        "reme",
+        "letta",
+        "cognee",
+        "claude_mem",
+        "honcho",
+        "graphiti",
+        "supermemory",
+    ]
+    assert rows["sqlite_fts5"]["local"] is True
+    assert rows["sqlite_fts5"]["C_build"] == 0.0
+    assert all(not rows[arm]["local"] for arm in memory if arm != "sqlite_fts5")
+    assert rows["claude_mem"]["acc_min"] == 107 / F
+    assert rows["claude_mem"]["acc_max"] == 108 / F
+    assert rows["supermemory"]["errors"] == 29.0 / F
+    # Cost/accuracy fields and orders do not depend on λ or w
+    node = _node_output()
+    default = node["indexGrid"]["10-0.5"]["rows"]
+    invariant_keys = (
+        "accuracy",
+        "errors",
+        "unknown",
+        "C_build",
+        "C_agent",
+        "buildMult",
+        "agentMult",
+        "C_build_r",
+        "C_agent_r",
+        "agentRatioRaw",
+        "local_build",
+    )
+    for key, grid in node["indexGrid"].items():
+        for arm in memory:
+            for field in invariant_keys:
+                assert grid["rows"][arm][field] == default[arm][field], (
+                    key,
+                    arm,
+                    field,
+                )
 
 
 def test_removing_cost_simulated_breaks_check():
