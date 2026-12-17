@@ -12,8 +12,8 @@
   "max_output_tokens": 4096,
   "api_key_env": "MODEL_API_KEY",
   "provider_token_file": "${MEMROI_SECRETS_DIR:-~/Проекты/ledgermind/ledgermind-platform/deploy/secrets}/openrouter.token",
-  "provider_rpm": 150,
-  "provider_tpm": 3000000,
+  "provider_rpm": 3000,
+  "provider_tpm": 4000000,
   "prompt_cache_key": true,
   "prompt_cache": {
     "block_tokens": 128,
