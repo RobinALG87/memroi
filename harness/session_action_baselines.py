@@ -98,14 +98,14 @@ FTS5_DEVIATION = (
 # declared once per live run with the instance's actual base instead of
 # being restated per arm. Provider prefix-cache isolation is explicitly
 # not claimed: live measurement 2026-12-13, a fresh key still came back
-# 9716/9765 tokens cached (see CHANGELOG Unreleased).
+# 9716/9765 tokens cached (see CHANGELOG 1.0.0, "Automatic cache-independent comparative pricing").
 GATEWAY_PROMPT_CACHE_KEY_DECLARATION = {
     "applies_to": "every gateway-registered route, llm leg",
     "existing_string_key": "never overwritten; absent/null/false replaced",
     "ledger": "prompt_cache_key recorded per row",
     "provider_cache_isolation": (
         "not guaranteed: live measurement 2026-12-13 - fresh key still "
-        "9716/9765 tokens cached; see CHANGELOG Unreleased"
+        "9716/9765 tokens cached; see CHANGELOG 1.0.0"
     ),
 }
 
