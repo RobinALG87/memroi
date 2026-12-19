@@ -97,7 +97,7 @@ the score.
 - The public leaderboard Space
   [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard)
   is display-only: it is updated only together with a new dataset
-  revision, from derived display copies in
+  revision or a new benchmark version, from derived display copies in
   `spaces/leaderboard/data/leaderboard.json` / `.csv` with the unused
   provider-reported cost fields omitted, and it never recomputes
   results. The canonical copies in the dataset remain the source and
@@ -178,7 +178,7 @@ local bundle you produced also works.
 - [ ] Bundles still verify (`tools/audit_bundle.py`).
 - [ ] Documentation links resolve (`docs/README.md` is the index).
 - [ ] No stale project-version references in docs/CHANGELOG (the
-      benchmark version is 1.0.1; external product pins are not
+      benchmark version is 1.2.0; external product pins are not
       project versions).
 - [ ] Deviations from the shipped product are declared.
 - [ ] `CHANGELOG.md` entry under the current version heading.

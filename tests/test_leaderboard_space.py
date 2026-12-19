@@ -159,7 +159,6 @@ def test_no_old_roi_lexicon_in_space_files_or_readme():
         r"\bCPCF\b",
         r"\bbooked\b",
         r"\bLayer 1\b",
-        r"\bk\s*=\s*1",
         r"cost stack",
         r"cost per use",
         r"first run",
@@ -197,7 +196,6 @@ def test_required_space_texts_and_structure():
         "Accuracy",
         "build cost",
         "agent cost",
-        "normalised",
         "local build",
         "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
@@ -205,15 +203,10 @@ def test_required_space_texts_and_structure():
         "443 judge upgrades",
         "207 judge refusals",
         "language model",
-        "not by a human",
         "not a human judge audit",
-        "comparable",
-        "reproducible",
-        "empty cache",
         "tools/cost_snapshot.py",
         "summary v4",
         "derived snapshot",
-        "human judge audit",
         "simulated empty-cache prices",
         "cold-start prefix-cache simulation",
         "judge excluded",
@@ -221,42 +214,42 @@ def test_required_space_texts_and_structure():
         "2026-12-15",
         "manual_fields_correct_mean",
         "5 repeats",
-        # three-index tokens
-        "S_build",
-        "S_agent",
-        "I_final",
-        "Build Efficiency",
-        "Agent Efficiency",
-        "×median",
-        "median",
-        "geometric",
-        "t = 1",
+        # one index with three axes (spec §4, §5)
+        "100 = ideal memory",
+        "Where to improve — three axes",
+        "Turn ×",
+        "Agent × no_memory",
+        "Build per turn ×",
+        "Biggest lever",
+        "if build cost were 0",
+        "if accuracy were raw_history's",
+        "if agent cost were no_memory's",
+        "k = agent-model price / memory-model price",
+        "R = 323",
+        "C_no",
+        "agent × = C_agent / C_no",
+        "build per turn × = C_build / (R·k·C_no)",
+        "turn × = max(agent × + build per turn ×, 1)",
+        "MemROI Index = Q &gt; 0 ? 100·Q / √(turn ×)",
+        "Q = (F − U − λ·W)/F",
+        "geometric mean",
+        "t = 1 − 1/λ",
         "λ = 1/(1−t)",
         "not a confidence interval",
         "5-repeat",
         "min–max",
-        "vertical",
-        "column",
         "whisker",
-        "Q = (F − U − λ·W)/F",
-        "D_build = 1 + C_build/M_build",
-        "D_agent = 1 + C_agent/M_agent",
-        "sign(Q)",
-        "Two independent planes",
-        "Planes",
-        "descending (best left)",
-        "sorted by S_build descending (best left)",
-        "sorted by S_agent descending (best left)",
-        "I_final rank",
         "P + W + U = 110",
-        # §03 Accuracy & cost tokens
-        "03 Accuracy & cost",
+        "sorted by Q descending (best left)",
+        "sorted by agent × ascending (best left)",
+        "sorted by build per turn × ascending (best left)",
+        "target 100% · raw_history",
+        "target 1× · no_memory",
+        "target 0 · local build",
         "Memory formation cost",
         "Agent work cost",
-        "P / W / U",
-        "$0 · local build (no API charge)",
         "5-repeat accuracy",
-        "× median",
+        "$0 · local build (no API charge)",
         # two-page tokens
         "Method & calculations",
         "details.html",
@@ -265,13 +258,12 @@ def test_required_space_texts_and_structure():
     ]
     for token in required:
         assert token.lower() in combined.lower(), token
-    # Removed old-verdict / pre-index wording must stay gone
+    # Removed old-index wording, controls and symbols must stay gone (spec §0, §4, UI rules)
     for name, text in _space_texts().items():
         lowered = text.lower()
         for banned in (
             "(a + b + g) / 3",
             "equal weights",
-            "equal weights 1/3",
             "a = 100 × p / 110",
             "lowerisbetterscore",
             "lowerisbetterrepeatscore",
@@ -300,15 +292,46 @@ def test_required_space_texts_and_structure():
             "a/3 + b/3 + g/3",
             "bar segments show",
             "index-whisker-inner",
+            "i_final",
+            "s_build",
+            "s_agent",
+            "m_build",
+            "m_agent",
+            "d_build",
+            "d_agent",
+            "×median",
+            "× median",
+            "% of raw",
+            "median normalisation",
+            "median-normalised",
+            "memroi-index-w",
+            "index-w-",
+            "data-w-preset",
+            "balanced 50/50",
+            "expensive agent",
+            "build-heavy",
+            "build efficiency",
+            "agent efficiency",
+            "build index",
+            "agent index",
+            "controls-scenario",
+            "index-ranges",
+            "plane-summary",
+            "plane-note",
+            "index-axis-note",
+            "sortplanerows",
         ):
             assert banned not in lowered, f"{name}: {banned}"
         assert not re.search(r"\bstripes\b|\bdots\b", lowered), name
-        assert not re.search(r"\biPerRepeat\b|\biRange\b", text), name
+        assert not re.search(r"\biPerRepeat\b|\biRange\b|\bI_final\b|\bS_build\b", text), name
+        assert not re.search(r"\bstate\.w\b|\bclampW\b|\bstoredW\b|\bw\s*[:=]\s*0\.|\bw = 0", text), name
         assert ".defs" not in text, name
+    assert 'id="verdict"' not in index_html and "#verdict" not in index_html
+    assert "#verdict" not in details_html
     # Two pages: three sections on the main page, two on details, new numbering
     assert re.findall(r'<section id="([^"]+)"', index_html) == [
         "memroi-index",
-        "verdict",
+        "axes",
         "accuracy-cost",
     ]
     assert re.findall(r'<section id="([^"]+)"', details_html) == [
@@ -317,7 +340,7 @@ def test_required_space_texts_and_structure():
     ]
     for heading in [
         '<span class="sec-no">01</span>MemROI Index',
-        '<span class="sec-no">02</span>Build &amp; Agent efficiency',
+        '<span class="sec-no">02</span>Where to improve — three axes',
         '<span class="sec-no">03</span>Accuracy &amp; cost',
     ]:
         assert heading in index_html, heading
@@ -329,6 +352,7 @@ def test_required_space_texts_and_structure():
     for gone_heading in [
         "Main ranking",
         "Two independent planes",
+        "Build &amp; Agent efficiency",
         "controls-scenario",
         "index-ranges",
         "plane-summary",
@@ -337,7 +361,7 @@ def test_required_space_texts_and_structure():
     ]:
         assert gone_heading not in index_html, gone_heading
     assert "§03" not in details_html, "details section mentions must use §04/§05"
-    # Old layers/ROI sections and controls are gone from both pages (and JS cleanup)
+    # Old layers/ROI sections and controls are gone from both pages
     for doc_name, doc in (("index.html", index_html), ("details.html", details_html)):
         for ident in [
             "why",
@@ -363,6 +387,8 @@ def test_required_space_texts_and_structure():
             "nstar-body",
             "spread-body",
             "booked-body",
+            "index-w-controls",
+            "index-w-readout",
         ]:
             assert f'id="{ident}"' not in doc, f"{doc_name}: {ident}"
         for attr in [
@@ -371,6 +397,7 @@ def test_required_space_texts_and_structure():
             "data-agent-preset",
             "data-sortbtn",
             "data-expand",
+            "data-w-preset",
             'data-lambda-preset="1"',
         ]:
             assert attr not in doc, f"{doc_name}: {attr}"
@@ -386,9 +413,9 @@ def test_required_space_texts_and_structure():
         'id="index-raw"',
         'id="index-raw-body"',
         'id="index-assumptions"',
-        'id="verdict-assumptions"',
+        'id="axes-assumptions"',
         'id="index-caption"',
-        'id="plane-caption"',
+        'id="axes-caption"',
         'id="sp-arms"',
         'id="limitations-title"',
         '<aside class="spec"',
@@ -401,17 +428,12 @@ def test_required_space_texts_and_structure():
         "Limitations",
     ]:
         assert forbidden not in index_html, forbidden
-    # Visible §01/§02 markup and the first screen (hero + controls + caption) carry no dollars;
-    # §02 slice ends before the new §03 Accuracy & cost section.
+    # Visible §01/§02 markup and the first screen carry no dollars; §02 ends before §03
     index_section = index_html[
-        index_html.index('<section id="memroi-index"') : index_html.index(
-            '<section id="verdict"'
-        )
+        index_html.index('<section id="memroi-index"') : index_html.index('<section id="axes"')
     ]
-    planes_html = index_html[
-        index_html.index('<section id="verdict"') : index_html.index(
-            '<section id="accuracy-cost"'
-        )
+    axes_html = index_html[
+        index_html.index('<section id="axes"') : index_html.index('<section id="accuracy-cost"')
     ]
     accuracy_html = index_html[
         index_html.index('<section id="accuracy-cost"') : index_html.index("</main>")
@@ -432,24 +454,26 @@ def test_required_space_texts_and_structure():
         )
     ]
     assert "$" not in index_section, "visible dollar in §01 markup"
-    assert "$" not in planes_html, "visible dollar in §02 markup"
+    assert "$" not in axes_html, "visible dollar in §02 markup"
     assert "$" not in controls_html, "visible dollar in controls/caption"
     assert "$" not in hero_html, "visible dollar in hero"
     assert "$" not in caption_html, "visible dollar in controls caption"
     assert "details.html#method" in caption_html
+    assert "λ/k update §01–§02" in caption_html
     assert "simulated empty-cache prices" in caption_html
     assert "judge excluded" in caption_html
     assert "Index controls — affect §01–§02" in controls_html
     caption_text = re.sub(r"<[^>]+>", "", caption_html)
     assert len(caption_text) <= 200, "controls caption must be one short line"
-    # Hero: one-sentence subtitle, short snapshot facts, CTA without the old plane button
+    # Hero: one-sentence subtitle, short snapshot facts, CTA
     subtitle = re.search(r'<p class="subtitle">(.*?)</p>', hero_html, re.S)
     assert subtitle, "hero subtitle missing"
     subtitle_text = re.sub(r"<[^>]+>", "", subtitle.group(1)).strip()
     assert subtitle_text.count(".") <= 1, "hero subtitle must be one sentence"
     assert len(subtitle_text) <= 160
     for token in (
-        "Three indices",
+        "One MemROI Index",
+        "100 = ideal memory",
         "13 memory arms",
         "simulated empty-cache costs",
         "5 repeats",
@@ -477,21 +501,22 @@ def test_required_space_texts_and_structure():
     )
     assert "Q = (F − U − λ·W)/F" not in caption_html
     assert "D_build" not in caption_html
-    # Short section intros and compact legend/meta (no long prose or removed taxonomy)
+    # Short section intros and compact legend (no long prose)
     index_intro = re.search(r'id="index-intro">(.*?)</p>', index_html, re.S)
-    verdict_intro = re.search(r'id="verdict-intro">(.*?)</p>', index_html, re.S)
+    axes_intro = re.search(r'id="axes-intro">(.*?)</p>', index_html, re.S)
     accuracy_intro = re.search(r'id="accuracy-cost-intro">(.*?)</p>', index_html, re.S)
     for match, name in (
         (index_intro, "index-intro"),
-        (verdict_intro, "verdict-intro"),
+        (axes_intro, "axes-intro"),
         (accuracy_intro, "accuracy-cost-intro"),
     ):
         assert match, name
         text = re.sub(r"<[^>]+>", "", match.group(1))
         assert len(text) <= 240, name + " intro too long"
-    assert "sorted by I_final descending" in index_intro.group(1)
+    assert "Sorted by MemROI Index descending" in index_intro.group(1)
+    assert "100 = ideal memory" in index_intro.group(1)
     assert "not a confidence interval" in index_intro.group(1)
-    assert "sorted by its own index" in verdict_intro.group(1)
+    assert "three axes" in axes_intro.group(1) and "best left" in axes_intro.group(1)
     assert "sorted by accuracy descending" in accuracy_intro.group(1)
     legend_start = index_html.index('id="index-legend"')
     legend_seg = index_html[legend_start : index_html.index("</div>", legend_start)]
@@ -500,162 +525,52 @@ def test_required_space_texts_and_structure():
         "index-swatch-whisker",
         "raw_history",
         "no_memory = 0",
-        "cap −10",
+        "MemROI Index (signed scale)",
     ):
         assert token in legend_seg, token
     assert "geometric aggregate" not in legend_seg
     legend_visible = re.sub(r"<[^>]+>", "", legend_seg[legend_seg.index(">") + 1 :])
     assert len(legend_visible.strip()) <= 160
-    assert (
-        '<span class="caption" id="plane-build-meta">sorted by S_build descending (best left)</span>'
-        in index_html
-    )
-    assert (
-        '<span class="caption" id="plane-agent-meta">sorted by S_agent descending (best left)</span>'
-        in index_html
-    )
-    assert 'id="plane-build-meta">λ' not in index_html
-    assert 'id="plane-agent-meta">λ' not in index_html
-    # Required anchors, notices and controls on the main page
-    for anchor in [
-        'id="memroi-index"',
-        'id="verdict"',
-        'id="accuracy-cost"',
-        'id="index-title"',
-        'id="index-intro"',
-        'id="index-chart"',
-        'id="index-legend"',
-        'id="index-references"',
-        'id="index-table"',
-        'id="index-table-body"',
-        'id="plane-build-chart"',
-        'id="plane-agent-chart"',
-        'id="plane-build-title"',
-        'id="plane-agent-title"',
-        'id="plane-build-meta"',
-        'id="plane-agent-meta"',
-        'id="verdict-title"',
-        'id="verdict-intro"',
-        'id="accuracy-cost-title"',
-        'id="accuracy-cost-intro"',
-        'id="accuracy-cost-caption"',
-        'id="accuracy-chart"',
-        'id="accuracy-legend"',
-        'id="build-cost-title"',
-        'id="build-cost-table"',
-        'id="build-cost-body"',
-        'id="agent-cost-title"',
-        'id="agent-cost-table"',
-        'id="agent-cost-body"',
-        'id="controls-panel"',
-        'id="index-w-controls"',
-        'id="lambda-readout"',
-        'id="index-w-readout"',
-        'id="error-penalty-lambda"',
-        'id="controls-caption"',
-        'id="hero-badge"',
-        'id="hero-snapshot-line"',
-        'id="load-error"',
-        'id="field-outcomes-error"',
-        'id="cost-simulated-error"',
-        'id="theme-toggle"',
-        'id="theme-toggle-label"',
-        'id="colorbar"',
-        'id="footer-meta"',
-        'id="tooltip"',
-        'id="page-title"',
-        'id="top"',
-    ]:
-        assert anchor in index_html, anchor
-    for href in [
-        'href="#memroi-index"',
-        'href="#verdict"',
-        'href="#accuracy-cost"',
-        'href="details.html"',
-        'href="details.html#method"',
-        'href="details.html#data"',
-        'href="#top"',
-    ]:
-        assert href in index_html, href
-    for absent in [
-        'href="#method"',
-        'href="#data"',
-        'href="#why"',
-        'href="#robustness"',
-        'id="controls-scenario"',
-        'id="index-ranges"',
-        'id="plane-summary"',
-        'class="index-axis-note caption"',
-        'class="caption plane-note"',
-    ]:
-        assert absent not in index_html, absent
-    # Main navigation order and labels
-    nav_match = re.search(
-        r'<nav class="masthead-nav"[^>]*>(.*?)</nav>', index_html, re.S
-    )
-    assert nav_match, "main masthead nav missing"
-    nav = nav_match.group(1)
-    nav_order = [
-        'href="#memroi-index"',
-        'href="#verdict"',
-        'href="#accuracy-cost"',
-        'href="details.html"',
-    ]
-    positions = [nav.index(item) for item in nav_order]
-    assert positions == sorted(positions), "main nav order"
-    for label in [">Index<", ">Planes<", ">Accuracy<", ">Method &amp; data<"]:
-        assert label in nav, label
-    assert ">Why<" not in nav and ">Robustness<" not in nav
-    assert ">Verdict<" not in nav
-    # §03 tables: headers and static structure
+    # §01 chart and §02 three axis charts: containers, sort keys, meta and titles
     for token in (
-        "Memory formation cost",
-        "Agent work cost",
-        '<th scope="col">Arm</th>',
-        '<th scope="col">Mean</th>',
-        '<th scope="col">5-repeat min–max</th>',
-        '<th scope="col">× median</th>',
-        '<th scope="col">% of raw</th>',
-        "accuracy-swatch-p",
-        "accuracy-swatch-w",
-        "accuracy-swatch-u",
+        'id="index-chart" class="index-chart" role="list"',
+        'data-sort-key="index" data-sort-dir="desc"',
+        'id="axis-accuracy-chart" class="plane-chart" role="list" data-sort-key="Q" data-sort-dir="desc"',
+        'id="axis-agent-chart" class="plane-chart" role="list" data-sort-key="agentX" data-sort-dir="asc"',
+        'id="axis-build-chart" class="plane-chart" role="list" data-sort-key="buildX" data-sort-dir="asc"',
+        '<span class="caption" id="axis-accuracy-meta">sorted by Q descending (best left)</span>',
+        '<span class="caption" id="axis-agent-meta">sorted by agent × ascending (best left)</span>',
+        "at k = 1 · sorted by build per turn × ascending (best left)",
     ):
-        assert token in accuracy_html, token
-    assert "Q = (F − U − λ·W)/F" not in accuracy_html
-    assert "D_build" not in accuracy_html
-    assert "M_build" not in accuracy_html
-    # Plane chart containers declare independent descending sort
-    assert (
-        'id="plane-build-chart" class="plane-chart" role="list" data-sort-key="S_build" data-sort-dir="desc"'
-        in index_html
-    )
-    assert (
-        'id="plane-agent-chart" class="plane-chart" role="list" data-sort-key="S_agent" data-sort-dir="desc"'
-        in index_html
-    )
-    assert "sorted by S_build descending (best left)" in index_html
-    assert "sorted by S_agent descending (best left)" in index_html
-    # Main table columns in exact order
+        assert token in index_html, token
+    for title in ("Accuracy — Q %", "Agent cost — agent × no_memory", "Build cost — build per turn ×"):
+        assert title in axes_html, title
+    assert axes_html.count('class="panel plane-panel"') == 3
+    assert "plane-grid" in axes_html
+    # Main table columns in exact order, 11 columns, sort keys
     table_start = index_html.index('<table id="index-table"')
     table_head = index_html[table_start : index_html.index("</thead>", table_start)]
     columns = [
         "Rank",
         "Arm",
-        "MemROI Index (I_final)",
-        "Build Index (S_build)",
-        "Agent Index (S_agent)",
+        "MemROI Index",
+        "Q %",
+        "Agent × no_memory",
+        "Build per turn ×",
+        "Turn ×",
+        "Biggest lever",
         "Accuracy %",
         "Errors %",
         "Unknown %",
-        "Q %",
-        "Build (×median)",
-        "Agent (×median)",
-        "% of raw",
     ]
     positions = [table_head.index(col) for col in columns]
     assert positions == sorted(positions), "index table column order"
-    assert table_head.count("data-index-sortbtn=") == 12
-    # Controls: λ presets 2/5/10/20 (no preset 1), custom input min=1, w presets, t readout
+    assert table_head.count("data-index-sortbtn=") == 11
+    for key in ("rank", "arm", "index", "Q", "agentX", "buildX", "turnX", "lever", "accuracy", "errors", "unknown"):
+        assert f'data-index-sortbtn="{key}"' in table_head, key
+    table_full = index_html[table_start : index_html.index("</table>", table_start)]
+    assert table_full.count("<col ") == 11
+    # Controls: λ presets 2/5/10/20 (no preset 1), custom input min=1; k input and presets
     for lam in ("2", "5", "10", "20"):
         assert f'data-lambda-preset="{lam}"' in index_html, lam
     assert 'data-lambda-preset="1"' not in index_html
@@ -665,22 +580,31 @@ def test_required_space_texts_and_structure():
         )
     ]
     assert 'min="1"' in lambda_input
-    for w in ("0.5", "0.75", "0.25"):
-        assert f'data-w-preset="{w}"' in index_html, w
-    for label in ("Balanced 50/50", "Expensive agent 25/75", "Build-heavy 75/25"):
-        assert label in index_html, label
+    k_pos = index_html.index('id="index-k"')
+    k_input = index_html[index_html.rindex("<input", 0, k_pos) : index_html.index(">", k_pos)]
+    for attr in ('type="number"', 'min="0.1"', 'max="1000"', 'step="any"'):
+        assert attr in k_input, attr
+    for k in ("1", "10", "40"):
+        assert f'data-k-preset="{k}"' in index_html, k
+    assert ">1 · measured<" in index_html
+    assert 'id="index-k-controls"' in index_html and 'id="index-k-readout"' in index_html
+    assert 'Error penalty (<span class="sym">λ</span>)' in index_html
+    assert 'Agent/memory price ratio (<span class="sym">k</span>)' in index_html
     assert "t = 1 − 1/λ" in index_html and "90%" in index_html
-    assert "w = 0.50" in index_html
-    # Controls state and localStorage migration contract
+    assert "data-w-preset" not in index_html and "index-w" not in index_html
+    # Controls state and localStorage contract (λ migration kept, k new, w gone)
     assert 'LAMBDA_STORAGE_KEY = "memroi-index-lambda"' in app
     assert 'LEGACY_LAMBDA_STORAGE_KEY = "memroi-roi-lambda"' in app
+    assert 'K_STORAGE_KEY = "memroi-index-k"' in app
     assert "localStorage.setItem(LAMBDA_STORAGE_KEY" in app
     assert "localStorage.getItem(LAMBDA_STORAGE_KEY)" in app
     assert "localStorage.getItem(LEGACY_LAMBDA_STORAGE_KEY)" in app
-    assert "memroi-index-w" in app
+    assert "localStorage.setItem(K_STORAGE_KEY" in app
+    assert "localStorage.getItem(K_STORAGE_KEY)" in app
+    assert "memroi-index-w" not in app and "memroi-index-w" not in details_js
     assert "function clampHorizon" not in app
     assert "function clampLambda(raw)" in app
-    assert "function clampW(raw)" in app
+    assert "function clampK(raw)" in app
     for old in [
         "syncHorizonControls",
         "applyHorizon",
@@ -694,16 +618,21 @@ def test_required_space_texts_and_structure():
         "clampAgentPrice",
         "storedHorizon",
         "storedAgentPrice",
+        "clampW",
+        "storedW",
+        "syncWControls",
+        "applyW",
     ]:
         assert old not in app, old
     assert (
-        "state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated, { lambda: state.lambdaErr, w: state.w })"
+        "state.index = MODEL.memroiIndex(state.data, state.outcomes, state.simulated, { lambda: state.lambdaErr, k: state.k });"
         in app
     )
-    # Model exports and removal of the old ROI layer
-    assert "function sortPlaneRows(rows, key, dir)" in model
-    assert 'dir === undefined ? "desc" : dir' in model
-    assert 'key !== "S_build" && key !== "S_agent"' in model
+    # Model exports and removal of the old index layer
+    assert "function sortAxisRows(rows, axis, dir)" in model
+    assert "AXIS_SORT_KEYS" in model and "function indexValue(q, m)" in model
+    assert "MODEL.sortAxisRows(idx.ranked, pair[1].sort)" in app
+    assert "MODEL.sortPlaneRows" not in app
     for old in [
         "LAYER1",
         "LAMBDA_AXIS",
@@ -720,9 +649,12 @@ def test_required_space_texts_and_structure():
         "verdictText",
         "csvCell",
         "csvView",
+        "signSafeIndex",
+        "combineIndex",
+        "INDEX_W_PRESETS",
     ]:
-        assert old not in model, old
-    # §01/§02/§03 rendering, tip/aria, cap, ref lines (main JS only; raw moved to details.js)
+        assert old not in model and old not in app, old
+    # §01/§02/§03 rendering functions
     for fn in [
         "function indexColHtml(r, scale)",
         "function indexRowHtml(r)",
@@ -730,50 +662,54 @@ def test_required_space_texts_and_structure():
         "function renderIndex()",
         "function renderIndexTable()",
         "function renderIndexReferences()",
-        "function renderPlanes()",
-        "function planeColHtml(r, plane, scale)",
-        "function indexTip(r, reference, mode)",
-        "function indexAria(r, reference, mode)",
+        "function renderAxes(idx)",
+        "function axisColHtml(r, axis, scale)",
+        "function axisChartHtml(rows, axis)",
+        "function indexTip(r, reference)",
+        "function indexAria(r, reference)",
+        "function leverTip(r)",
+        "function axisTip(r, axis)",
+        "function axisAria(r, axis)",
         "function accuracySortedRows(rows)",
         "function costSortedRows(rows, key)",
         "function accuracyRangeOf(r)",
         "function accuracyTip(r, range)",
-        "function costTip(r, kind, range, idx)",
+        "function costTip(r, kind, range)",
         "function renderAccuracyCost(idx)",
         "function wireSyncHighlight()",
         "function updateIndexSortHeaders()",
+        "function syncKControls(opts)",
+        "function applyK(k, opts)",
+        "function updateKReadout()",
+        "function storedK()",
     ]:
         assert fn in app, fn
     assert "function renderIndexRaw" not in app
-    assert (
-        "function renderDynamic()" in app and "renderAccuracyCost(state.index);" in app
-    )
+    assert "function renderPlanes" not in app and "function planeChartHtml" not in app
     render_dynamic = app[
         app.index("function renderDynamic()") : app.index("/* ---------- controls")
     ]
     assert render_dynamic.index("renderIndex();") < render_dynamic.index(
-        "renderPlanes();"
+        "renderAxes(state.index);"
     )
-    assert render_dynamic.index("renderPlanes();") < render_dynamic.index(
+    assert render_dynamic.index("renderAxes(state.index);") < render_dynamic.index(
         "renderAccuracyCost(state.index);"
     )
-    # Saved λ/w are reflected in .js-index-* spans on init even if data fails to load
-    assert "function syncIndexSpans(lam, w)" in app
-    for token in [".js-index-lambda", ".js-index-w", ".js-index-t"]:
+    # Saved λ/k are reflected in .js-index-* spans on init even if data fails to load
+    assert "function syncIndexSpans(lam, k)" in app
+    for token in [".js-index-lambda", ".js-index-k", ".js-index-t"]:
         assert token in app, token
-    sync_init_pos = app.index("syncIndexSpans(state.lambdaErr, state.w);")
+    sync_init_pos = app.index("syncIndexSpans(state.lambdaErr, state.k);")
     assert sync_init_pos < app.index("Promise.allSettled([")
     refresh_seg = app[
-        app.index("function refreshDerived()") : app.index(
-            "function updateStickyMetrics()"
-        )
+        app.index("function refreshDerived()") : app.index("function updateStickyMetrics()")
     ]
-    assert "syncIndexSpans(state.lambdaErr, state.w);" in refresh_seg
-    assert "controls-scenario" not in refresh_seg
+    assert "syncIndexSpans(state.lambdaErr, state.k);" in refresh_seg
     assert "controls-scenario" not in app
     assert "index-ranges" not in refresh_seg
     assert "plane-summary" not in refresh_seg
     assert "plane-note" not in app and "index-axis-note" not in app
+    # Cap, reference lines, whiskers and the target line reuse the existing renderer
     assert "index-cap-break" in app and "index-cap-break" in style
     assert "is-capped" in app and "is-capped" in style
     assert "index-zero-line" in app and "index-zero-line" in style
@@ -781,10 +717,11 @@ def test_required_space_texts_and_structure():
     assert "index-whisker" in app and "index-whisker" in style
     assert "plane-bar" in app and "plane-bar" in style
     assert "plane-whisker" in app and "plane-whisker" in style
+    assert "axis-target-line" in app and "axis-target-line" in style
     assert "index-whisker-inner" not in app
     assert "index-raw-body" in details_js
     assert "index-raw-body" not in app
-    # Visible §01/§02 template functions do not emit raw dollar amounts (tips/aria only)
+    # Visible §01/§02 template functions do not emit dollar amounts (tips/aria only)
     visible_template_segs = [
         app[
             app.index("function indexColHtml(r, scale)") : app.index(
@@ -806,26 +743,8 @@ def test_required_space_texts_and_structure():
                 "function renderIndexReferences()"
             )
         ],
-        app[
-            app.index("function renderIndex()") : app.index(
-                "function planeTip(r, plane)"
-            )
-        ],
-        app[
-            app.index("function planeColHtml(r, plane, scale)") : app.index(
-                "function planeChartHtml(idx, plane)"
-            )
-        ],
-        app[
-            app.index("function planeChartHtml(idx, plane)") : app.index(
-                "function renderPlanes()"
-            )
-        ],
-        app[
-            app.index("function renderPlanes()") : app.index(
-                "/* ---------- §03 Accuracy & cost"
-            )
-        ],
+        app[app.index("function renderIndex()") : app.index("/* §02 axes:")],
+        app[app.index("function axisColHtml(r, axis, scale)") : app.index("function renderAxes(idx)")],
     ]
     for seg in visible_template_segs:
         assert "fmtMoney" not in seg
@@ -839,220 +758,76 @@ def test_required_space_texts_and_structure():
     assert "fmtMoney" in raw_seg
     assert "Raw data (simulated costs, 5 repeats)" in details_html
     assert "Raw data (simulated costs, 5 repeats)" not in index_html
-    # Compact tooltip/aria facts: shared helpers, facts present, formulas/arrays removed
-    for fn in [
-        "function compactAccuracyFacts(r)",
-        "function compactCostFacts(r)",
-        "function compactPricesFact()",
-        "function compactCapFact(keyName, val, range, planeNote)",
-    ]:
-        assert fn in app, fn
-    facts_seg = app[
-        app.index("function compactAccuracyFacts(r)") : app.index(
-            "function indexColHtml(r, scale)"
-        )
-    ]
+    # Tooltip facts for the index and the axes (shared renderers, no formulas or arrays)
     tip_seg = app[
-        app.index("function indexTip(r, reference, mode)") : app.index(
-            "function indexAria(r, reference, mode)"
-        )
+        app.index("function indexRangeText(range)") : app.index("function indexColHtml(r, scale)")
     ]
-    aria_seg = app[
-        app.index("function indexAria(r, reference, mode)") : app.index(
-            "function indexColHtml(r, scale)"
-        )
-    ]
-    for seg, name in ((tip_seg, "indexTip"), (aria_seg, "indexAria")):
-        for token in [
-            "I_final",
-            "S_build",
-            "S_agent",
-            "I_final rank",
-            "§01 rank, not plane rank",
-            "sorted by ",
-            "descending (best left)",
-            "5-repeat",
-            "min–max",
-            "not a confidence interval",
-            "compactAccuracyFacts(r)",
-            "compactCostFacts(r)",
-            "compactCapFact(",
-            "reference anchor, not ranked",
-            "excluded from medians and cost tables",
-        ]:
-            assert token in seg, name + " missing " + token
-        for banned in [
-            "Q = ",
-            "Q_r",
-            "M_build",
-            "M_agent",
-            "D_build",
-            "D_agent",
-            "buildMult",
-            "agentMult",
-            "S_build_r",
-            "S_agent_r",
-            "I_final_r",
-            "C_build_r",
-            "C_agent_r",
-            ".map(",
-            "k=1",
-            "k = 1×",
-        ]:
-            assert banned not in seg, name + " still contains " + banned
     for token in [
-        "fmtMoney",
-        "$0 · local build (no API charge)",
+        "reference anchor, not ranked",
+        "MemROI Index ",
+        " rank ",
+        "5-repeat min–max ",
+        "not a confidence interval",
+        "Q ",
+        "agent × ",
+        "build per turn × ",
+        "turn × ",
+        "biggest lever: ",
+        "if build cost were 0",
+        "Cap −10",
+        "whisker truncated",
+        "(k = ",
+    ]:
+        assert token in tip_seg, token
+    for banned in ["$", "Q_r", "M_build", "M_agent", "D_build", "D_agent", "buildMult", "agentMult", "I_final", "S_build", "C_build_r", "C_agent_r", "compactAccuracyFacts"]:
+        assert banned not in tip_seg, banned
+    axis_seg = app[app.index("const AXES = {") : app.index("function axisColHtml(r, axis, scale)")]
+    for token in [
+        "not a confidence interval",
+        "MemROI rank ",
+        "(§01, not this axis)",
+        "targetLabel",
+        "at k = ",
         "local build (no API charge)",
-        "simulated empty-cache prices",
-        "cold-start prefix-cache simulation",
-        "judge excluded",
-        "Accuracy ",
-        "errors ",
-        "unknown ",
-        "of raw",
-        "at λ ",
+        "sortAxisRows",
         "Cap −10",
     ]:
-        assert token in facts_seg, token
-    assert "compactPricesFact()" in tip_seg and "compactPricesFact()" in aria_seg
-    assert "simulated empty-cache prices" in facts_seg and "judge excluded" in facts_seg
-    assert "on this plane" in facts_seg
-    assert "if (r.I_final < -10 || r.I_finalRange.min < -10)" in tip_seg
-    assert "if (r.I_final < -10 || r.I_finalRange.min < -10)" in aria_seg
-    assert "if (val < -10 || range.min < -10)" in tip_seg
-    assert "if (val < -10 || range.min < -10)" in aria_seg
-    # Aria carries the same plane cap note ("on this plane") and prices disclaimer as tip
-    assert "compactCapFact(planeKey, val, range, true)" in tip_seg
-    assert "compactCapFact(planeKey, val, range, true)" in aria_seg
-    assert "compactCapFact(planeKey, val, range, false)" not in aria_seg
-    assert 'compactCapFact("I_final", r.I_final, r.I_finalRange, false)' in tip_seg
-    assert 'compactCapFact("I_final", r.I_final, r.I_finalRange, false)' in aria_seg
-    # Visible controls/footer carry mandatory facts; the scenario node is gone
-    assert "controls-scenario" not in index_html
-    assert "controls-scenario" not in app
-    footer_html = index_html[
-        index_html.index("<footer") : index_html.index("</footer>")
-    ]
-    for token in [
-        "simulated empty-cache prices",
-        "cold-start prefix-cache simulation",
-        "judge excluded",
-        "Apache-2.0",
-        "CC BY 4.0",
-        "details.html#data",
-    ]:
-        assert token in footer_html, token
-    # λ/w readouts are visible (not hidden by .index-controls > .caption)
-    assert ".index-controls > .caption { display: none; }" in style
-    assert re.search(
-        r"\.index-controls\s*>\s*#lambda-readout[^{]*\{[^}]*display:\s*inline", style
-    ), "lambda-readout must be visible"
-    assert re.search(
-        r"\.index-controls\s*>\s*#index-w-readout[^{]*\{[^}]*display:\s*inline", style
-    ), "index-w-readout must be visible"
-    assert 'class="index-controls"' in index_html
-    assert 'class="index-input"' in index_html
-    assert 'class="index-label"' in index_html
-    for old_cls in (
-        ".horizon-controls",
-        ".horizon-input",
-        ".horizon-label",
-        "horizon-controls",
-        "horizon-input",
-        "horizon-label",
-    ):
-        assert old_cls not in index_html, old_cls
-        assert old_cls not in details_html, old_cls
-        assert old_cls not in style, old_cls
-        assert old_cls not in app, old_cls
-    assert ".panels" not in style
-    assert "HF_DATASET" not in app and "const GH =" not in app
-    assert "function setArmVars" not in app
-    # storedLambda: a present but invalid new key must not fall back to legacy
-    stored_seg = app[
-        app.index("function storedLambda()") : app.index("function clampW(raw)")
-    ]
-    assert "const rawCurrent = localStorage.getItem(LAMBDA_STORAGE_KEY)" in stored_seg
-    assert stored_seg.index("const rawCurrent") < stored_seg.index(
-        "if (rawCurrent !== null)"
-    )
-    assert stored_seg.index("if (rawCurrent !== null)") < stored_seg.index(
-        "const rawLegacy"
-    )
-    assert 'localStorage.setItem(LAMBDA_STORAGE_KEY, "10")' in stored_seg
-    assert "localStorage.setItem(LAMBDA_STORAGE_KEY, String(legacy))" in stored_seg
-    assert "rawCurrent !== null" in stored_seg and "rawLegacy !== null" in stored_seg
-    assert (
-        "function updateLambdaReadout()" in app and "function updateWReadout()" in app
-    )
-    # §02 plane tooltips use plane-specific cap/ranges and do not duplicate the I_final cap block
-    plane_tip_seg = app[
-        app.index("function planeTip(r, plane)") : app.index(
-            "function planeAria(r, plane)"
-        )
-    ]
-    plane_aria_seg = app[
-        app.index("function planeAria(r, plane)") : app.index(
-            "function planeColHtml(r, plane, scale)"
-        )
-    ]
-    assert "indexTip(r, false, plane)" in plane_tip_seg
-    assert "indexAria(r, false, plane)" in plane_aria_seg
-    assert "I_final rank" in tip_seg and "I_final rank" in aria_seg
-    assert "sorted by " in tip_seg and "descending (best left)" in tip_seg
-    assert "sorted by " in aria_seg and "descending (best left)" in aria_seg
-    assert "exact " in facts_seg and "exact range " in facts_seg
-    assert "whisker truncated" in facts_seg
-    assert "compactCapFact(" in tip_seg and "compactCapFact(" in aria_seg
-    # Sorting and synchronous hover highlight (including §03)
-    assert 'indexSortKey: "I_final"' in app and "indexSortDir: -1" in app
+        assert token in axis_seg or token in app, token
+    assert "$" not in axis_seg
+    for target in ("target: 100,", "target: 1,", "target: 0,"):
+        assert target in app, target
+    for label in ("target 100% · raw_history", "target 1× · no_memory", "target 0 · local build"):
+        assert label in app, label
+    assert "is off-scale" in app
+    # Sorting, §02 lever sort key and synchronous hover/focus highlight
+    assert 'indexSortKey: "index"' in app and "indexSortDir: -1" in app
     assert "aria-sort" in app
     assert "state.indexSortKey" in app and "state.indexSortDir" in app
+    assert "lever: (r) => (r.lever ? r.lever.index : null)" in app
     assert "is-hot" in style and "is-hot" in app
-    assert "#accuracy-cost [data-arm]" in app
-    assert 'target.closest("#memroi-index, #verdict, #accuracy-cost")' in app
-    assert 'document.getElementById("accuracy-cost")' in app
+    assert "#axes [data-arm]" in app and "#accuracy-cost [data-arm]" in app
+    assert 'target.closest("#memroi-index, #axes, #accuracy-cost")' in app
     for evt in ("mouseover", "mouseout", "focusin", "focusout"):
         assert evt in app, evt
-    # §02 independent plane sort wiring
-    plane_chart_seg = app[
-        app.index("function planeChartHtml(idx, plane)") : app.index(
-            "function renderPlanes()"
-        )
-    ]
-    assert 'MODEL.sortPlaneRows(idx.ranked, key, "desc")' in plane_chart_seg
-    assert 'const key = plane === "build" ? "S_build" : "S_agent";' in app
-    assert "idx.ranked.map" not in plane_chart_seg
-    assert (
-        'data-sort-key="' in plane_chart_seg
-        and 'data-sort-dir="desc"' in plane_chart_seg
-    )
-    plane_col_seg = app[
-        app.index("function planeColHtml(r, plane, scale)") : app.index(
-            "function planeChartHtml(idx, plane)"
-        )
-    ]
-    assert "index-rank" not in plane_col_seg and "r.rank" not in plane_col_seg
-    assert 'setAttribute("data-sort-key", "S_build")' in app
-    assert 'setAttribute("data-sort-key", "S_agent")' in app
-    assert 'setAttribute("data-sort-dir", "desc")' in app
+    # §02 axis wiring: independent sort via sortAxisRows, axis keys and targets
+    for token in ['sort: "accuracy"', 'sort: "agent"', 'sort: "build"', 'key: "Q"', 'key: "agentX"', 'key: "buildX"']:
+        assert token in app, token
     # Controls moved after Hero and before §01; §01, §02, §03, then footer
     hero_end = index_html.index("</section>", index_html.index('<section class="hero"'))
     controls_pos = index_html.index('id="controls-panel"')
     index_pos = index_html.index('id="memroi-index"')
-    verdict_pos = index_html.index('id="verdict"')
+    axes_pos = index_html.index('id="axes"')
     accuracy_pos = index_html.index('id="accuracy-cost"')
     footer_pos = index_html.index("<footer")
     assert (
-        hero_end < controls_pos < index_pos < verdict_pos < accuracy_pos < footer_pos
+        hero_end < controls_pos < index_pos < axes_pos < accuracy_pos < footer_pos
     ), "section order: hero, controls, §01, §02, §03, footer"
     # §01 rows inherit per-arm colours from ARM_META
     assert (
         'if (x.hue == null && x.lightL == null && typeof x.arm === "string") return meta(x.arm);'
         in app
     )
-    # Error cleanup clears the old seven ids plus the new §03 containers
+    # Error cleanup clears the new ids and never the removed ones
     empty_error = app[
         app.index("function ensureDynamicEmptyOnError()") : app.index(
             "Promise.allSettled(["
@@ -1061,34 +836,27 @@ def test_required_space_texts_and_structure():
     for ident in [
         "index-chart",
         "index-references",
-        "index-ranges",
         "index-table-body",
-        "plane-build-chart",
-        "plane-agent-chart",
-        "plane-summary",
+        "axis-accuracy-chart",
+        "axis-agent-chart",
+        "axis-build-chart",
         "accuracy-chart",
         "build-cost-body",
         "agent-cost-body",
     ]:
         assert f'"{ident}"' in empty_error, ident
-    for gone in ["index-raw-body", "index-caption", "index-raw", "index-assumptions"]:
-        assert f'"{gone}"' not in empty_error, gone
-    for old_ident in [
-        "triangle-body",
-        "perf-body",
-        "cost-body",
-        "lambda-body",
-        "nstar-body",
-        "spread-body",
-        "booked-body",
-        "roi-bars",
-        "roi-curves",
-        "cost-stack",
-        "method-example",
+    for gone in [
+        "index-raw-body",
+        "index-caption",
+        "index-raw",
+        "index-assumptions",
+        "index-ranges",
+        "plane-summary",
+        "plane-build-chart",
+        "plane-agent-chart",
     ]:
-        assert f'"{old_ident}"' not in empty_error, old_ident
+        assert f'"{gone}"' not in empty_error, gone
     assert "state.index = null" in empty_error
-    assert "method-example" not in app
     for notice in [
         'id="load-error"',
         'id="field-outcomes-error"',
@@ -1103,7 +871,22 @@ def test_required_space_texts_and_structure():
         assert notice in details_html, notice
     assert "state.fieldOutcomes" not in app and "state.rows" not in app
     assert "baselineCheck" in app and "function baselineCheck(lb, outcomes, sim)" in app
-    # CSS required classes and responsive layout
+    # Storage contract: a present but invalid λ key does not fall back to legacy
+    stored_seg = app[
+        app.index("function storedLambda()") : app.index("function clampK(raw)")
+    ]
+    assert "const rawCurrent = localStorage.getItem(LAMBDA_STORAGE_KEY)" in stored_seg
+    assert stored_seg.index("const rawCurrent") < stored_seg.index(
+        "if (rawCurrent !== null)"
+    )
+    assert stored_seg.index("if (rawCurrent !== null)") < stored_seg.index(
+        "const rawLegacy"
+    )
+    assert 'localStorage.setItem(LAMBDA_STORAGE_KEY, "10")' in stored_seg
+    assert "localStorage.setItem(LAMBDA_STORAGE_KEY, String(legacy))" in stored_seg
+    assert "rawCurrent !== null" in stored_seg and "rawLegacy !== null" in stored_seg
+    assert "function updateLambdaReadout()" in app and "function updateKReadout()" in app
+    # CSS: required classes, scoping, k readout visibility, three-column §02 grid
     for token in [
         ".index-col",
         ".index-bar",
@@ -1119,6 +902,7 @@ def test_required_space_texts_and_structure():
         ".plane-col",
         ".plane-bar",
         ".plane-whisker",
+        ".axis-target-line",
         ".accuracy-col",
         ".accuracy-seg",
         ".accuracy-seg-p",
@@ -1131,7 +915,10 @@ def test_required_space_texts_and_structure():
         ".cost-table",
         ".cost-table-scroll",
         ".cost-row",
+        ".index-k-controls",
         ".is-hot",
+        ".sym",
+        "--plane-label-gutter",
         "repeat(2, minmax(0, 1fr))",
         "overflow-x: auto",
         ".controls-wrap",
@@ -1149,6 +936,11 @@ def test_required_space_texts_and_structure():
         ".site-footer",
     ]:
         assert token in style, token
+    grid_rule = re.search(r"\.plane-grid \{([^}]*)\}", style)
+    assert grid_rule, ".plane-grid rule missing"
+    assert "grid-template-columns: minmax(0, 1fr)" in grid_rule.group(1), grid_rule.group(1)
+    assert "repeat(" not in grid_rule.group(1), grid_rule.group(1)
+    assert not re.search(r"@media[^{]*\{\s*\.plane-grid", style), "no media rule may split the axis panels"
     for old_sel in [
         ".reference-strip",
         ".econ-panels",
@@ -1172,16 +964,36 @@ def test_required_space_texts_and_structure():
         ".controls-download",
         ".legend-swatch",
         ".plane-col-label .index-rank",
+        ".index-w-controls",
+        "#index-w-readout",
     ]:
         assert old_sel not in style, old_sel
     assert ".verdict-table" not in style and ".defs" not in style
-    for removed_style in (
-        ".controls-scenario",
-        ".index-axis-note",
-        ".index-ranges",
-        ".plane-note",
+    assert ".index-controls > .caption { display: none; }" in style
+    assert re.search(
+        r"\.index-controls\s*>\s*#lambda-readout[^{]*\{[^}]*display:\s*inline", style
+    ), "lambda-readout must be visible"
+    assert re.search(
+        r"\.index-controls\s*>\s*#index-k-readout[^{]*\{[^}]*display:\s*inline", style
+    ), "index-k-readout must be visible"
+    assert 'class="index-controls"' in index_html
+    assert 'class="index-input"' in index_html
+    assert 'class="index-label"' not in index_html or "index-label" in style
+    for old_cls in (
+        ".horizon-controls",
+        ".horizon-input",
+        ".horizon-label",
+        "horizon-controls",
+        "horizon-input",
+        "horizon-label",
     ):
-        assert removed_style not in style, removed_style
+        assert old_cls not in index_html, old_cls
+        assert old_cls not in details_html, old_cls
+        assert old_cls not in style, old_cls
+        assert old_cls not in app, old_cls
+    assert ".panels" not in style
+    assert "HF_DATASET" not in app and "const GH =" not in app
+    assert "function setArmVars" not in app
     # Script order on both pages and required source/provenance text
     assert index_html.index('src="assets/model.js"') < index_html.index(
         'src="assets/app.js"'
@@ -1196,7 +1008,6 @@ def test_required_space_texts_and_structure():
     assert "source_runs" in combined and "repeat_ids" in combined
     assert "cold-start prefix-cache simulation" in index_html
     assert "λ = 1/(1−t)" in details_html
-    assert "median normalisation" in details_html.lower()
     assert "editorial" in details_html.lower()
     assert "visual" in details_html.lower() and "cap" in details_html.lower()
     # Method/README: links kept, old economic sources removed
@@ -1220,10 +1031,10 @@ def test_required_space_texts_and_structure():
         assert gone not in index_html, gone
         assert gone not in details_html, gone
         assert gone not in readme, gone
-    # README structure: headings for two pages, controls λ/w, §03 policy, no old ROI formulas
+    # README structure: two pages, λ/k controls, storage keys, no old index wording
     for heading in [
         "01 MemROI Index",
-        "02 Build & Agent efficiency",
+        "02 Where to improve — three axes",
         "03 Accuracy & cost",
         "04 Method",
         "05 Data & links",
@@ -1240,13 +1051,11 @@ def test_required_space_texts_and_structure():
         assert gone_heading not in readme, gone_heading
     readme_flat = re.sub(r"\s+", " ", readme)
     for token in [
-        "sorted independently by its own index descending (best left first)",
-        "Build Efficiency by `S_build` descending and Agent Efficiency by",
+        "sorted by the MemROI Index descending (best left)",
         "tie-break",
         "memroi-index-lambda",
-        "memroi-index-w",
+        "memroi-index-k",
         "legacy key `memroi-roi-lambda`",
-        "three dimensionless MemROI indices",
         "cold-start prefix-cache simulation",
         "judge excluded",
         "not a human judge audit",
@@ -1264,15 +1073,20 @@ def test_required_space_texts_and_structure():
         "5-repeat accuracy",
         "sqlite_fts5",
         "$0 · local build (no API charge)",
-        "independent of λ and w",
+        "Build per turn ×",
+        "Agent × no_memory",
+        "dollar values do not depend on λ or k",
         "Visible text on the hero, controls, §01 and §02 contains no `$`",
         "Limitations are listed in §04",
+        "(index methodology, 2026-12-18)",
+        "reissued 2026-12-17",
     ]:
         assert token in readme_flat, token
     assert "Limitations are listed in §03" not in readme_flat
     assert "03 Why" not in readme and "04 Robustness" not in readme
     assert "Booked vs simulated" not in readme
     assert "θ" not in readme
+    assert "memroi-index-w" not in readme and "w=0.5" not in readme
     snapshot_text = (DATA / "cost-simulated.json").read_text(encoding="utf-8").lower()
     assert "transcribed" not in snapshot_text
     for key in (
@@ -1291,74 +1105,80 @@ def test_tip_aria_parity_and_compact_lengths():
     script = r"""
 const fs = require("node:fs");
 const app = fs.readFileSync(process.argv[1], "utf8");
-const fmtSeg = app.slice(app.indexOf("function fmt1(v)"), app.indexOf("/* ---------- tooltip"));
-const factSeg = app.slice(
-  app.indexOf("function compactAccuracyFacts(r)"),
-  app.indexOf("function indexColHtml(r, scale)")
-);
-const { indexTip, indexAria } = new Function(
-  fmtSeg + "\n" + factSeg + "\n;return { indexTip, indexAria };"
+const fmtSeg = app.slice(app.indexOf("/* ---------- formatting ---------- */"), app.indexOf("/* ---------- tooltip"));
+const armSeg = app.slice(app.indexOf("const ARM_META = {"), app.indexOf("const state = {"));
+const scaleSeg = app.slice(app.indexOf("function niceIndexTop(v)"), app.indexOf("function indexRangeText(range)"));
+const indexSeg = app.slice(app.indexOf("function indexRangeText(range)"), app.indexOf("function indexColHtml(r, scale)"));
+const axisSeg = app.slice(app.indexOf("const AXES = {"), app.indexOf("/* ---------- §03 Accuracy & cost"));
+const api = new Function(
+  armSeg + "\n" + fmtSeg + "\n" + scaleSeg + "\n" + indexSeg + "\n" + axisSeg +
+    "\n;return { indexTip, indexAria, leverTip, axisTip, axisAria, AXES, axisChartHtml };"
 )();
+const { indexTip, indexAria, leverTip, axisTip, axisAria, AXES, axisChartHtml } = api;
 function fail(msg) { throw new Error(msg); }
 function check(cond, msg) { if (!cond) fail(msg); }
 const base = {
-  arm: "supermemory", role: "memory", rank: 13, lambda: 10, w: 0.5,
-  I_final: -20.123, I_finalRange: { min: -25.5, max: -12.25 },
-  S_build: -30.123, S_buildRange: { min: -40.5, max: -20.25 },
-  S_agent: -15.123, S_agentRange: { min: -20.5, max: -10.25 },
-  accuracy: 0.6, P: 66, F: 110, errors: 0.2, unknown: 0.2,
-  C_build: 0.123456, C_agent: 1.2345, agentRatioRaw: 0.4567, localBuild: false,
+  arm: "supermemory", role: "memory", rank: 13, k: 1, lambda: 10,
+  index: -661.143719, indexRange: { min: -770.7158, max: -526.0515 },
+  Q: -1.849091, QRange: { min: -2.2, max: -1.2 },
+  agentX: 5.527502, agentXRange: { min: 5.4, max: 5.7 },
+  buildX: 7.256748, buildXRange: { min: 7.1, max: 7.4 },
+  turnX: 12.784249, accuracy: 0.6, errors: 0.2, unknown: 0.2, P: 66, F: 110,
+  localBuild: false, lever: { axis: "accuracy", index: 27.968 },
 };
-const common = [
-  "not a confidence interval", "5-repeat", "min–max", "5 repeats",
-  "simulated empty-cache prices", "cold-start prefix-cache simulation", "judge excluded",
-  "of raw", "$",
-];
-function checkPair(label, tip, aria, ref, mode, r) {
+const local = { ...base, arm: "sqlite_fts5", localBuild: true, index: 10, indexRange: { min: 8, max: 12 },
+  Q: 0.5, QRange: { min: 0.4, max: 0.6 }, agentX: 2, agentXRange: { min: 1.9, max: 2.1 },
+  buildX: 0, buildXRange: { min: 0, max: 0 }, turnX: 2, lever: { axis: "build", index: 12 } };
+const raw = { ...base, arm: "raw_history", role: "baseline", rank: null, index: 20.512745,
+  indexRange: { min: 20.5048, max: 20.5256 }, Q: 1, QRange: { min: 1, max: 1 }, agentX: 23.765799,
+  agentXRange: { min: 23.7, max: 23.8 }, buildX: 0, buildXRange: { min: 0, max: 0 }, turnX: 23.765799,
+  accuracy: 1, errors: 0, unknown: 0, P: 110, lever: null };
+function lineCheck(label, tip, aria, tokens) {
   check(!aria.includes("\n"), label + ": aria must be one line");
   check(aria.length <= 520, label + ": aria too long (" + aria.length + ")");
   check(tip.split("\n").length <= 6, label + ": tip has too many lines");
-  if (ref) {
-    for (const token of ["reference anchor, not ranked", "excluded from medians and cost tables", "S_build", "S_agent"]) {
-      check(tip.includes(token), label + ": ref tip missing " + token);
-      check(aria.includes(token), label + ": ref aria missing " + token);
-    }
-    check(!tip.includes("$") && !aria.includes("$"), label + ": ref must not show cost");
-    check(!tip.includes("local build") && !aria.includes("local build"), label + ": ref must not show local build");
-    return;
-  }
-  for (const token of common) {
+  check(aria === tip.split("\n").join(" · "), label + ": aria must be the tip facts in one line");
+  for (const token of tokens) {
     check(tip.includes(token), label + ": tip missing " + token);
     check(aria.includes(token), label + ": aria missing " + token);
   }
-  if (mode) {
-    for (const token of ["I_final rank", "§01 rank, not plane rank", "sorted by ", "descending (best left)"]) {
-      check(tip.includes(token), label + ": plane tip missing " + token);
-      check(aria.includes(token), label + ": plane aria missing " + token);
-    }
-  } else {
-    check(tip.includes("rank ") && aria.includes("rank "), label + ": missing rank");
-  }
-  if (r.localBuild) {
-    check(tip.includes("local build (no API charge)") && aria.includes("local build (no API charge)"), label + ": missing local build");
-  }
-  const capLine = tip.split("\n").find((line) => line.startsWith("Cap −10"));
-  if (capLine) {
-    check(aria.includes(capLine), label + ": aria cap note differs from tip");
-    if (mode) {
-      check(capLine.includes("on this plane") && aria.includes("on this plane"), label + ": plane cap must say on this plane");
-    }
+}
+const indexCommon = ["not a confidence interval", "5-repeat min–max", "MemROI Index", "Q ", "agent × ", "build per turn × ", "turn × "];
+lineCheck("index capped", indexTip(base, false), indexAria(base, false), indexCommon.concat(["rank 13", "biggest lever: if accuracy were raw_history's", "Cap −10", "whisker truncated"]));
+lineCheck("index local", indexTip(local, false), indexAria(local, false), indexCommon.concat(["rank 13", "if build cost were 0", "(k = 1)"]));
+lineCheck("reference", indexTip(raw, true), indexAria(raw, true), ["reference anchor, not ranked", "MemROI Index", "not a confidence interval", "Q ", "agent × ", "turn × "]);
+for (const [name, r] of [["capped", base], ["local", local]]) {
+  for (const axisName of ["accuracy", "agent", "build"]) {
+    const axis = AXES[axisName];
+    const tokens = ["5-repeat min–max", "not a confidence interval", "MemROI rank ", "(§01, not this axis)"];
+    if (axisName === "build") tokens.push("at k = 1");
+    lineCheck(name + " " + axisName, axisTip(r, axis), axisAria(r, axis), tokens);
   }
 }
-for (const [name, r] of [["capped", base], ["local", { ...base, arm: "sqlite_fts5", localBuild: true, I_final: 10, I_finalRange: { min: 8, max: 12 }, S_build: 10, S_buildRange: { min: 8, max: 12 }, S_agent: 10, S_agentRange: { min: 8, max: 12 } }]]) {
-  checkPair(name + " index", indexTip(r, false), indexAria(r, false), false, null, r);
-  for (const mode of ["build", "agent"]) {
-    checkPair(name + " " + mode, indexTip(r, false, mode), indexAria(r, false, mode), false, mode, r);
-  }
-}
-const ref = { ...base, arm: "raw_history", role: "baseline", P: 110, accuracy: 1, errors: 0, unknown: 0,
-  I_final: 100, I_finalRange: { min: 100, max: 100 } };
-checkPair("reference", indexTip(ref, true), indexAria(ref, true), true, null, ref);
+check(axisTip(base, AXES.accuracy).includes("Cap −10%"), "accuracy cap note missing");
+check(!axisTip(local, AXES.accuracy).includes("Cap"), "no cap note above the floor");
+check(axisTip(local, AXES.build).includes("local build (no API charge)"), "local build fact missing on build axis");
+check(leverTip(base).split("\n")[0] === "if accuracy were raw_history's: 27.97", "lever tip text: " + leverTip(base));
+check(leverTip(local).split("\n")[0] === "if build cost were 0: 12.00", "lever tip text: " + leverTip(local));
+const accRow = (arm, rank, q, qmin, qmax) => ({
+  arm: arm, rank: rank, role: "memory", k: 1, localBuild: false, lever: null,
+  Q: q, QRange: { min: qmin, max: qmax }, agentX: 2, agentXRange: { min: 2, max: 2 },
+  buildX: 0, buildXRange: { min: 0, max: 0 }, turnX: 2, index: 0, indexRange: { min: 0, max: 0 },
+  accuracy: 0.5, errors: 0, unknown: 0, P: 55, W: 0, U: 0, F: 110,
+});
+const accHtml = axisChartHtml([
+  accRow("claude_mem", 1, 0.6, 0.58, 0.62),
+  accRow("cognee", 12, -0.238, -0.27, -0.2),
+  accRow("supermemory", 13, -1.849091, -2.2, -1.2),
+], AXES.accuracy);
+check(AXES.accuracy.target === 100, "accuracy axis target must be 100 in percent, not scaled twice");
+check(accHtml.includes('<div class="axis-target-line" style="bottom:100.000%">'), "accuracy target line must sit at 100");
+check(accHtml.includes("<span>target 100% · raw_history</span>"), "accuracy target label missing");
+check(accHtml.includes('<span class="plane-y-label" style="bottom:100.000%">100</span>'), "accuracy scale must top out at 100");
+check(!accHtml.includes("10000"), "accuracy scale must not reach 10000");
+check((accHtml.match(/is-capped/g) || []).length === 4 && accHtml.includes("plane-cap-break"), "negative Q % must be capped at -10 with break markers");
+check(accHtml.includes('<span class="plane-col-val is-capped">−23.8</span>') && accHtml.includes('<span class="plane-col-val is-capped">−184.9</span>'), "exact negative Q % values missing from labels");
+check(accHtml.includes('<div class="plane-zero-line is-low"'), "zero label must sit above its line in the lower half");
 """
     result = subprocess.run(
         [node, "-e", script, str(ASSETS / "app.js")],
@@ -1379,9 +1199,9 @@ def test_details_page_content_and_spec():
         'id="data-title"',
         'id="limitations-title"',
         'id="index-assumptions"',
-        'id="verdict-assumptions"',
+        'id="axes-assumptions"',
         'id="index-caption"',
-        'id="plane-caption"',
+        'id="axes-caption"',
         'id="controls-caption-details"',
         'id="index-raw"',
         'id="index-raw-body"',
@@ -1407,13 +1227,16 @@ def test_details_page_content_and_spec():
         assert anchor in details_html, anchor
     for forbidden in [
         'id="index-chart"',
-        'id="plane-build-chart"',
-        'id="plane-agent-chart"',
+        'id="axis-accuracy-chart"',
+        'id="axis-agent-chart"',
+        'id="axis-build-chart"',
         'id="accuracy-chart"',
         'id="build-cost-body"',
         'id="agent-cost-body"',
         'id="error-penalty-lambda"',
+        'id="index-k"',
         "data-lambda-preset",
+        "data-k-preset",
         "data-w-preset",
         'id="controls-panel"',
         'id="index-table-body"',
@@ -1423,7 +1246,7 @@ def test_details_page_content_and_spec():
         assert forbidden not in details_html, forbidden
     for token in [
         "Raw data (simulated costs, 5 repeats)",
-        "Summary v4",
+        "summary v4",
         "650 judged field rows",
         "443 judge upgrades",
         "207 judge refusals",
@@ -1440,10 +1263,14 @@ def test_details_page_content_and_spec():
         "tools/cost_snapshot.py",
         "https://github.com/sl4m3/memroi",
         "Q = (F − U − λ·W)/F",
-        "D_build = 1 + C_build/M_build",
-        "S_build = Q ≥ 0",
-        "I_final = Q = 0 ? 0",
+        "agent × = C_agent / C_no",
+        "build per turn × = C_build / (R·k·C_no)",
+        "turn × = max(agent × + build per turn ×, 1)",
+        "MemROI Index = Q &gt; 0 ? 100·Q / √(turn ×)",
+        "100 = ideal memory",
         "t = 1 − 1/λ",
+        "R = 323 / 24",
+        "k = agent-model price / memory-model price",
         "Limitations",
         "cold-start prefix-cache simulation",
         "simulated empty-cache prices",
@@ -1451,10 +1278,12 @@ def test_details_page_content_and_spec():
         "5 repeats",
         "not a confidence interval",
     ]:
-        if token == "Summary v4":
-            assert "Summary v4" in details_html or "summary v4" in details_html, token
-        else:
-            assert token in details_html, token
+        assert token in details_html, token
+    assert "many times the bare agent" in details_html
+    assert "about 24×" not in details_html
+    assert "R is a protocol constant of this snapshot" not in details_html
+    assert "323 source rounds is a constant of the corpus" in details_html
+    assert "<code>probes_total</code> is read from <code>leaderboard.json</code>" in details_html
     # Raw block is a closed <details> with the summary and body placeholder
     raw_start = details_html.index('<details id="index-raw"')
     raw_tag = details_html[raw_start : details_html.index(">", raw_start) + 1]
@@ -1469,6 +1298,8 @@ def test_details_page_content_and_spec():
         "sp-price-source must stay static dd"
     )
     assert 'id="sp-price-source"' in details_html
+    assert "1.2.0 (index methodology, 2026-12-18) · data snapshot of benchmark 1.0.1 (2026-12-17)" in details_html
+    assert "Benchmark 1.2.0 · V9-Season1" in details_html
     # Data grid has exactly 14 cards and all previous targets
     data_start = details_html.index('<div class="data-grid">')
     data_grid = details_html[data_start : details_html.index("</div>", data_start)]
@@ -1499,16 +1330,16 @@ def test_details_page_content_and_spec():
     nav_order = [
         'href="index.html"',
         'href="index.html#memroi-index"',
-        'href="index.html#verdict"',
+        'href="index.html#axes"',
         'href="#method"',
         'href="#data"',
     ]
     positions = [nav.index(item) for item in nav_order]
     assert positions == sorted(positions), "details nav order"
-    for label in [">Leaderboard<", ">Index<", ">Planes<", ">Method<", ">Data<"]:
+    for label in [">Leaderboard<", ">Index<", ">Axes<", ">Method<", ">Data<"]:
         assert label in nav, label
     assert 'href="#memroi-index"' not in details_html
-    assert 'href="#verdict"' not in details_html
+    assert 'href="#axes"' not in details_html
     assert 'href="index.html#top"' in details_html
     assert 'href="index.html"' in details_html
     assert "Back to leaderboard" in details_html
@@ -1550,15 +1381,16 @@ def test_app_js_contracts_and_legacy_redirect():
     assert legacy_at < app.index("const state = {")
     assert 'location.replace("details.html" + location.hash)' in app
     assert '"use strict"' in app
+    assert 'const BENCHMARK_VERSION = "1.2.0";' in app
     rest = app[app.index("/* MemROI Leaderboard") :]
     assert 'href="#method"' not in rest and 'href="#data"' not in rest
     for token in [
         "sp-",
         "index-raw",
         "index-caption",
-        "plane-caption",
+        "axes-caption",
         "index-assumptions",
-        "verdict-assumptions",
+        "axes-assumptions",
         "renderIndexRaw",
     ]:
         assert token not in app, token
@@ -1568,11 +1400,10 @@ def test_app_js_contracts_and_legacy_redirect():
             "function clampLambda(raw)"
         )
     ]
-    assert '["memroi-index", "verdict", "accuracy-cost"]' in realign
-    assert "accuracy-cost" in realign
+    assert '["memroi-index", "axes", "accuracy-cost"]' in realign
     assert "method" not in realign and "data" not in realign
     assert 'if (location.hash === "#method" || location.hash === "#data")' in app
-    # ensureDynamicEmptyOnError list is the old seven ids plus the new §03 containers
+    # ensureDynamicEmptyOnError: the dynamic containers of §01 to §03
     empty_error = app[
         app.index("function ensureDynamicEmptyOnError()") : app.index(
             "Promise.allSettled(["
@@ -1581,17 +1412,16 @@ def test_app_js_contracts_and_legacy_redirect():
     for ident in [
         "index-chart",
         "index-references",
-        "index-ranges",
         "index-table-body",
-        "plane-build-chart",
-        "plane-agent-chart",
-        "plane-summary",
+        "axis-accuracy-chart",
+        "axis-agent-chart",
+        "axis-build-chart",
         "accuracy-chart",
         "build-cost-body",
         "agent-cost-body",
     ]:
         assert f'"{ident}"' in empty_error, ident
-    for gone in ["index-raw-body", "index-caption", "index-raw"]:
+    for gone in ["index-raw-body", "index-caption", "index-raw", "plane-summary"]:
         assert f'"{gone}"' not in empty_error, gone
     assert "state.index = null" in empty_error
     # renderHero uses guards and short snapshot facts; footer carries provenance/disclaimers
@@ -1605,6 +1435,7 @@ def test_app_js_contracts_and_legacy_redirect():
     assert 'getElementById("masthead-meta")' in hero and "if (mast)" in hero
     assert 'getElementById("hero-snapshot-line")' in hero and "if (snap)" in hero
     assert 'getElementById("footer-meta")' in hero and "if (footer)" in hero
+    assert "benchmarkLabel(d)" in hero and "BENCHMARK_VERSION" in app
     assert "historical JSON field" not in app
     assert "$" not in hero
     assert "memory arms" in hero and "judged rows" in hero and "repeats" in hero
@@ -1612,23 +1443,22 @@ def test_app_js_contracts_and_legacy_redirect():
     assert "cold-start prefix-cache simulation" in hero
     assert "judge excluded" in hero
     assert "Snapshot generated" not in hero
-    # renderIndex is compact: no removed nodes, no dollar amounts
+    # renderIndex and renderAxes are compact: no removed nodes, no dollar amounts
     render_index = app[
-        app.index("function renderIndex()") : app.index("function planeTip(r, plane)")
+        app.index("function renderIndex()") : app.index("/* §02 axes:")
     ]
     assert "index-raw" not in render_index and "index-caption" not in render_index
-    assert "index-ranges" not in render_index and "plane-summary" not in render_index
     assert "fmtMoney" not in render_index and "$" not in render_index
     assert "controls-scenario" not in app
-    # renderPlanes is compact: no summary, no dollar amounts
-    render_planes_seg = app[
-        app.index("function renderPlanes()") : app.index(
+    render_axes_seg = app[
+        app.index("function renderAxes(idx)") : app.index(
             "/* ---------- §03 Accuracy & cost"
         )
     ]
-    assert "fmtMoney" not in render_planes_seg and "$" not in render_planes_seg
-    assert "plane-summary" not in render_planes_seg
-    assert "index-ranges" not in render_planes_seg
+    assert "fmtMoney" not in render_axes_seg and "$" not in render_axes_seg
+    assert "plane-summary" not in render_axes_seg
+    assert "index-ranges" not in render_axes_seg
+    assert "axis-agent-meta" in render_axes_seg and "is off-scale" in render_axes_seg
     # §03 Accuracy & cost: render, sorting, ranges from outcomes, costs, guards
     accuracy_cost_seg = app[
         app.index("/* ---------- §03 Accuracy & cost") : app.index(
@@ -1641,9 +1471,8 @@ def test_app_js_contracts_and_legacy_redirect():
         "function accuracyRangeOf(r)",
         "function accuracyTip(r, range)",
         "function accuracyAria(r, range)",
-        "function costMultOf(r, kind, idx)",
-        "function costTip(r, kind, range, idx)",
-        "function costAria(r, kind, range, idx)",
+        "function costMultOf(r, kind)",
+        "function costTip(r, kind, range)",
         "function renderAccuracyCost(idx)",
         'r.role === "memory"',
         "a.accuracy",
@@ -1652,13 +1481,11 @@ def test_app_js_contracts_and_legacy_redirect():
         "a[key]",
         "C_build",
         "C_agent",
-        "C_build_r",
-        "C_agent_r",
-        "buildMult",
-        "agentMult",
-        "agentRatioRaw",
+        "buildRepeat",
+        "agentRepeat",
+        "buildX",
+        "agentX",
         "localBuild",
-        "idx.medians",
         "correct_per_repeat",
         "accuracy-seg-p",
         "accuracy-seg-w",
@@ -1674,8 +1501,6 @@ def test_app_js_contracts_and_legacy_redirect():
         "5-repeat accuracy min–max",
         "not a confidence interval",
         "mean of 5 repeats",
-        "median",
-        " of raw",
         "accuracy-chart",
         "build-cost-body",
         "agent-cost-body",
@@ -1691,13 +1516,22 @@ def test_app_js_contracts_and_legacy_redirect():
         "idx.w",
         "state.w",
         "state.lambdaErr",
+        "state.k",
         "I_final",
         "Q = ",
         "D_build",
         "M_build",
+        "C_build_r",
+        "C_agent_r",
+        "buildMult",
+        "agentMult",
+        "agentRatioRaw",
+        "idx.medians",
+        " of raw",
+        "× median",
     ):
         assert banned not in accuracy_cost_seg, (
-            "§03 must not depend on λ/w/formulas: " + banned
+            "§03 must not depend on λ/k or the removed formulas: " + banned
         )
     assert 'costSortedRows(memoryRows, "C_build")' in accuracy_cost_seg
     assert 'costSortedRows(memoryRows, "C_agent")' in accuracy_cost_seg
@@ -1716,15 +1550,17 @@ def test_app_js_contracts_and_legacy_redirect():
 def test_details_js_contracts():
     details_js = (ASSETS / "details.js").read_text(encoding="utf-8")
     assert '"use strict"' in details_js
+    assert 'const BENCHMARK_VERSION = "1.2.0";' in details_js
     assert 'LAMBDA_STORAGE_KEY = "memroi-index-lambda"' in details_js
     assert 'LEGACY_LAMBDA_STORAGE_KEY = "memroi-roi-lambda"' in details_js
-    assert "memroi-index-w" in details_js
+    assert 'K_STORAGE_KEY = "memroi-index-k"' in details_js
+    assert "memroi-index-w" not in details_js
     assert "memroi-theme" in details_js
     assert "function clampLambda(raw)" in details_js
-    assert "function clampW(raw)" in details_js
+    assert "function clampK(raw)" in details_js
     stored_seg = details_js[
         details_js.index("function storedLambda()") : details_js.index(
-            "function clampW(raw)"
+            "function clampK(raw)"
         )
     ]
     assert "const rawCurrent = localStorage.getItem(LAMBDA_STORAGE_KEY)" in stored_seg
@@ -1755,9 +1591,8 @@ def test_details_js_contracts():
     assert "aria-pressed" in details_js and "aria-label" in details_js
     assert "--masthead-height" in details_js and "ResizeObserver" in details_js
     # Storage/index span fill
-    for token in [".js-index-lambda", ".js-index-w", ".js-index-t"]:
+    for token in [".js-index-lambda", ".js-index-k", ".js-index-t"]:
         assert token in details_js, token
-    assert "Number(w).toFixed(2)" in details_js
     assert "fmtT(lam)" in details_js
     # Spec filling with guards, static price source not overwritten
     spec_seg = details_js[
@@ -1781,9 +1616,12 @@ def test_details_js_contracts():
     ]:
         assert f'"{ident}"' in spec_seg, ident
     assert "sp-price-source" not in details_js
-    for token in [".js-protocol", ".js-rubric", ".js-corpus", "canonicalDataset"]:
-        assert token in spec_seg, token
-    # Fetch/validate/compute with saved λ/w and baseline check
+    for token in [".js-protocol", ".js-rubric", ".js-corpus", "canonicalDataset", "BENCHMARK_VERSION", "METHOD_DATE", "data_snapshot"]:
+        if token == "data_snapshot":
+            assert "data snapshot of benchmark" in spec_seg, token
+        else:
+            assert token in spec_seg, token
+    # Fetch/validate/compute with saved λ/k and baseline check
     for url in [
         "data/leaderboard.json",
         "data/field-outcomes.json",
@@ -1794,13 +1632,13 @@ def test_details_js_contracts():
     assert "MODEL.validateOutcomes(d, foRes.value)" in details_js
     assert "MODEL.validateSimulated(d, simRes.value)" in details_js
     assert (
-        "MODEL.memroiIndex(d, outcomes, simRes.value, { lambda: storedLambda(), w: storedW() })"
+        "MODEL.memroiIndex(d, outcomes, simRes.value, { lambda: storedLambda(), k: storedK() })"
         in details_js
     )
     assert "raw_history.agent_usd_mean" in details_js
     assert "Number(raw.agent_usd_mean) > 0" in details_js
     assert "if (!MODEL)" in details_js
-    # Raw table: formatting, 16 columns, local build note, footer formulas
+    # Raw table: formatting, 15 columns, local build note, footer values
     raw_seg = details_js[
         details_js.index("function renderIndexRaw(idx)") : details_js.index(
             "function ensureRawHiddenOnError()"
@@ -1817,33 +1655,33 @@ def test_details_js_contracts():
         "Q",
         "C_build",
         "C_agent",
-        "buildMult",
-        "agentMult",
-        "S_build",
-        "S_agent",
-        "I_final",
+        "agent ×",
+        "build per turn ×",
+        "turn ×",
+        "MemROI Index",
         "C_build per repeat (5)",
         "C_agent per repeat (5)",
-        "I_final_r (5)",
+        "MemROI Index 5-repeat min–max",
     ]:
         assert col in raw_seg, col
     assert 'id="index-raw-body"' not in raw_seg
     assert "index-raw-body" in details_js
     assert "local build, no API charge" in raw_seg
     for token in [
-        "M_build",
-        "M_agent",
+        "R = rounds / probes",
+        "C_no",
         "λ",
         "t = 1 − 1/λ",
+        "k = ",
         "F = ",
         "5 repeats",
         "cold-start prefix-cache simulation",
         "simulated empty-cache prices",
         "judge excluded",
-        "S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build",
-        "I_final = Q = 0 ? 0 : sign(Q)",
     ]:
         assert token in raw_seg, token
+    for banned in ("M_build", "M_agent", "S_build", "S_agent", "I_final", "buildMult", "agentMult", "C_build_r", "C_agent_r", "I_final_r", "medians"):
+        assert banned not in details_js, banned
     # ensureRawHiddenOnError clears and hides raw, resets open
     hide_seg = details_js[
         details_js.index("function ensureRawHiddenOnError()") : details_js.index(
@@ -1869,7 +1707,7 @@ def test_details_js_contracts():
         )
     ]
     assert '["method", "data"]' in realign
-    assert "memroi-index" not in realign and "verdict" not in realign
+    assert "memroi-index" not in realign and "axes" not in realign
     # Error notice ids
     for ident in [
         "details-load-error",
@@ -1880,13 +1718,14 @@ def test_details_js_contracts():
     # No main-only controls/charts/listeners in details.js
     for token in [
         "error-penalty-lambda",
+        '"index-k"',
         "data-lambda-preset",
+        "data-k-preset",
         "data-w-preset",
         "controls-panel",
         "index-chart",
-        "plane-build-chart",
-        "plane-agent-chart",
-        "renderPlanes",
+        "axis-accuracy-chart",
+        "renderAxes",
         "wireSyncHighlight",
         "tooltip",
         "colorbar",
@@ -2018,12 +1857,27 @@ def test_snapshot_dataset_canonical_and_source_paths_relative():
 
 # ------------------------------------------------------ independent model (py)
 
+ROUNDS_TOTAL = 323  # spec §1: the corpus has 323 source rounds (agent turns)
 
-def _py_memroi_index(lb, fo, sim, lam=10, w=0.5):
+
+def _py_index_value(q, turn):
+    if q > 0:
+        return 100.0 * q / math.sqrt(turn)
+    if q < 0:
+        return 100.0 * q * math.sqrt(turn)
+    return 0.0
+
+
+def _py_memroi_index(lb, fo, sim, lam=10, k=1):
+    """Independent reference of spec §1 (MemROI 1.2.0): distance to the ideal point."""
     fields = fo["fields_total"]
-    sim_by = {a["arm"]: a for a in sim["arms"]}
+    probes = lb["probes_total"]
+    rounds_per_probe = ROUNDS_TOTAL / probes
     out_by = {a["arm"]: a for a in fo["arms"]}
-    raw_rows = []
+    sim_by = {a["arm"]: a for a in sim["arms"]}
+    c_no = sim_by["no_memory"]["agent_usd_mean"]
+    assert c_no > 0
+    rows = []
     for arm in lb["arms"]:
         name = arm["arm"]
         o = out_by[name]
@@ -2035,117 +1889,92 @@ def _py_memroi_index(lb, fo, sim, lam=10, w=0.5):
             if name == "no_memory"
             else "memory"
         )
-        P = o["correct_mean"]
-        W = o["incorrect_mean"]
-        U = o["unknown_mean"]
-        C_build = s["memory_usd_mean"]
-        C_agent = s["agent_usd_mean"]
         status = arm.get("memory_cost_status") or []
-        raw_rows.append(
-            {
-                "arm": name,
-                "role": role,
-                "rank": None,
-                "P": P,
-                "W": W,
-                "U": U,
-                "C_build": C_build,
-                "C_agent": C_agent,
-                "local_build": role == "memory" and "not_applicable" in status,
-                "out": o,
-                "sim": s,
-            }
-        )
-    memory = [r for r in raw_rows if r["role"] == "memory"]
-    M_build = statistics.median(r["C_build"] for r in memory)
-    M_agent = statistics.median(r["C_agent"] for r in memory)
-    raw_agent = sim_by.get("raw_history", {}).get("agent_usd_mean")
-    if not (isinstance(raw_agent, (int, float)) and raw_agent > 0):
-        raw_agent = None
-
-    def sign_safe(q, d):
-        return 100.0 * q / d if q >= 0 else 100.0 * q * d
-
-    def combine(sb, sa, q):
-        if q == 0:
-            return 0.0
-        return math.copysign(abs(sb) ** (1 - w) * abs(sa) ** w, q)
-
-    for r in raw_rows:
-        o = r.pop("out")
-        s = r.pop("sim")
-        Q = (fields - r["U"] - lam * r["W"]) / fields
-        D_build = 1.0 + r["C_build"] / M_build
-        D_agent = 1.0 + r["C_agent"] / M_agent
-        S_build = sign_safe(Q, D_build)
-        S_agent = sign_safe(Q, D_agent)
-        I_final = combine(S_build, S_agent, Q)
-        Q_r, S_build_r, S_agent_r, I_final_r = [], [], [], []
-        C_build_r, C_agent_r = [], []
+        q = (fields - o["unknown_mean"] - lam * o["incorrect_mean"]) / fields
+        agent_x = s["agent_usd_mean"] / c_no
+        build_x = s["memory_usd_mean"] / (rounds_per_probe * k * c_no)
+        turn_x = max(agent_x + build_x, 1.0)
+        index = _py_index_value(q, turn_x)
+        q_r, agent_r, build_r, index_r = [], [], [], []
         for j in range(len(o["correct_per_repeat"])):
-            qr = (
+            qj = (
                 fields - o["unknown_per_repeat"][j] - lam * o["incorrect_per_repeat"][j]
             ) / fields
-            dbr = 1.0 + s["memory_usd_per_repeat"][j] / M_build
-            dar = 1.0 + s["agent_usd_per_repeat"][j] / M_agent
-            sbr = sign_safe(qr, dbr)
-            sar = sign_safe(qr, dar)
-            Q_r.append(qr)
-            S_build_r.append(sbr)
-            S_agent_r.append(sar)
-            I_final_r.append(combine(sbr, sar, qr))
-            C_build_r.append(s["memory_usd_per_repeat"][j])
-            C_agent_r.append(s["agent_usd_per_repeat"][j])
-        r.update(
-            {
-                "F": fields,
-                "repeats": len(Q_r),
-                "accuracy": r["P"] / fields,
-                "errors": r["W"] / fields,
-                "unknown": r["U"] / fields,
-                "Q": Q,
-                "lambda": lam,
-                "w": w,
-                "t": 1.0 - 1.0 / lam,
-                "M_build": M_build,
-                "M_agent": M_agent,
-                "D_build": D_build,
-                "D_agent": D_agent,
-                "buildMult": r["C_build"] / M_build,
-                "agentMult": r["C_agent"] / M_agent,
-                "S_build": S_build,
-                "S_agent": S_agent,
-                "I_final": I_final,
-                "Q_r": Q_r,
-                "S_build_r": S_build_r,
-                "S_agent_r": S_agent_r,
-                "I_final_r": I_final_r,
-                "C_build_r": C_build_r,
-                "C_agent_r": C_agent_r,
-                "S_buildRange": {"min": min(S_build_r), "max": max(S_build_r)},
-                "S_agentRange": {"min": min(S_agent_r), "max": max(S_agent_r)},
-                "I_finalRange": {"min": min(I_final_r), "max": max(I_final_r)},
-                "agentRatioRaw": r["C_agent"] / raw_agent if raw_agent else None,
-            }
-        )
-    ranked = sorted(
-        memory,
-        key=lambda r: (-r["I_final"], -r["S_build"], -r["S_agent"], r["arm"]),
-    )
+            aj = s["agent_usd_per_repeat"][j] / c_no
+            bj = s["memory_usd_per_repeat"][j] / (rounds_per_probe * k * c_no)
+            q_r.append(qj)
+            agent_r.append(aj)
+            build_r.append(bj)
+            index_r.append(_py_index_value(qj, max(aj + bj, 1.0)))
+        row = {
+            "arm": name,
+            "role": role,
+            "rank": None,
+            "F": fields,
+            "repeats": len(q_r),
+            "P": o["correct_mean"],
+            "W": o["incorrect_mean"],
+            "U": o["unknown_mean"],
+            "accuracy": o["correct_mean"] / fields,
+            "errors": o["incorrect_mean"] / fields,
+            "unknown": o["unknown_mean"] / fields,
+            "C_build": s["memory_usd_mean"],
+            "C_agent": s["agent_usd_mean"],
+            "localBuild": role == "memory" and "not_applicable" in status,
+            "pRepeat": list(o["correct_per_repeat"]),
+            "wRepeat": list(o["incorrect_per_repeat"]),
+            "uRepeat": list(o["unknown_per_repeat"]),
+            "buildRepeat": list(s["memory_usd_per_repeat"]),
+            "agentRepeat": list(s["agent_usd_per_repeat"]),
+            "Q": q,
+            "agentX": agent_x,
+            "buildX": build_x,
+            "turnX": turn_x,
+            "index": index,
+            "indexRange": {"min": min(index_r), "max": max(index_r)},
+            "QRange": {"min": min(q_r), "max": max(q_r)},
+            "agentXRange": {"min": min(agent_r), "max": max(agent_r)},
+            "buildXRange": {"min": min(build_r), "max": max(build_r)},
+            "ifAccuracy": None,
+            "ifBuild": None,
+            "ifAgent": None,
+            "lever": None,
+            "lambda": lam,
+            "k": k,
+        }
+        if role == "memory":
+            row["ifAccuracy"] = 100.0 / math.sqrt(turn_x)
+            row["ifBuild"] = _py_index_value(q, max(agent_x, 1.0))
+            row["ifAgent"] = _py_index_value(q, max(1.0 + build_x, 1.0))
+            axes = [
+                ("accuracy", row["ifAccuracy"]),
+                ("build", row["ifBuild"]),
+                ("agent", row["ifAgent"]),
+            ]
+            best = axes[0]
+            for axis in axes[1:]:
+                if axis[1] > best[1]:
+                    best = axis
+            row["lever"] = {"axis": best[0], "index": best[1]}
+        rows.append(row)
+    memory = [r for r in rows if r["role"] == "memory"]
+    ranked = sorted(memory, key=lambda r: (-r["index"], -r["Q"], r["turnX"], r["arm"]))
     for i, r in enumerate(ranked, 1):
         r["rank"] = i
-    anchors = [r for r in raw_rows if r["role"] != "memory"]
-    rows = ranked + anchors
+    anchors = [r for r in rows if r["role"] != "memory"]
     return {
-        "rows": rows,
+        "rows": ranked + anchors,
         "by_arm": {r["arm"]: r for r in rows},
         "ranked": ranked,
         "anchors": anchors,
-        "medians": {"build": M_build, "agent": M_agent},
         "lambda": lam,
-        "w": w,
+        "k": k,
         "t": 1.0 - 1.0 / lam,
         "fieldsTotal": fields,
+        "roundsTotal": ROUNDS_TOTAL,
+        "probesTotal": probes,
+        "turnsPerProbe": rounds_per_probe,
+        "noMemoryAgentUsd": c_no,
     }
 
 
@@ -2196,87 +2025,119 @@ const badFo = JSON.parse(JSON.stringify(fo));
 badFo.arms[0].correct_mean += 1;
 let outcomesThrow = false;
 try { M.validateOutcomes(lb, badFo); } catch (e) { outcomesThrow = true; }
+function errorOf(fn) {
+  try { fn(); return null; } catch (e) { return String(e.message); }
+}
+const noMemSim = JSON.parse(JSON.stringify(sim));
+noMemSim.arms = noMemSim.arms.filter((a) => a.arm !== "no_memory");
+const zeroNoMemSim = JSON.parse(JSON.stringify(sim));
+zeroNoMemSim.arms.find((a) => a.arm === "no_memory").agent_usd_mean = 0;
+const noMemLb = JSON.parse(JSON.stringify(lb));
+noMemLb.arms = noMemLb.arms.filter((a) => a.arm !== "no_memory");
+const badProbesLb = JSON.parse(JSON.stringify(lb));
+badProbesLb.probes_total = 0;
+const memroiErrors = {
+  bad_k_zero: errorOf(() => M.memroiIndex(lb, outcomes, sim, { k: 0 })),
+  bad_k_string: errorOf(() => M.memroiIndex(lb, outcomes, sim, { k: "1" })),
+  missing_no_memory_price: errorOf(() => M.memroiIndex(lb, outcomes, noMemSim)),
+  zero_no_memory_price: errorOf(() => M.memroiIndex(lb, outcomes, zeroNoMemSim)),
+  leaderboard_without_no_memory: errorOf(() => M.memroiIndex(noMemLb, outcomes, sim)),
+  bad_probes_total: errorOf(() => M.memroiIndex(badProbesLb, outcomes, sim)),
+};
 function indexRowOut(r) {
   return {
     arm: r.arm, role: r.role, rank: r.rank, F: r.F, repeats: r.repeats,
     P: r.P, W: r.W, U: r.U, accuracy: r.accuracy, errors: r.errors, unknown: r.unknown,
-    Q: r.Q, lambda: r.lambda, w: r.w, t: r.t,
-    C_build: r.C_build, C_agent: r.C_agent, M_build: r.M_build, M_agent: r.M_agent,
-    D_build: r.D_build, D_agent: r.D_agent, buildMult: r.buildMult, agentMult: r.agentMult,
-    S_build: r.S_build, S_agent: r.S_agent, I_final: r.I_final,
-    Q_r: r.Q_r, S_build_r: r.S_build_r, S_agent_r: r.S_agent_r, I_final_r: r.I_final_r,
-    C_build_r: r.C_build_r, C_agent_r: r.C_agent_r,
-    S_buildRange: r.S_buildRange, S_agentRange: r.S_agentRange, I_finalRange: r.I_finalRange,
-    local_build: r.localBuild, agentRatioRaw: r.agentRatioRaw,
+    Q: r.Q, C_build: r.C_build, C_agent: r.C_agent, localBuild: r.localBuild,
+    pRepeat: r.pRepeat, wRepeat: r.wRepeat, uRepeat: r.uRepeat,
+    buildRepeat: r.buildRepeat, agentRepeat: r.agentRepeat,
+    agentX: r.agentX, buildX: r.buildX, turnX: r.turnX, index: r.index,
+    indexRange: r.indexRange, QRange: r.QRange, agentXRange: r.agentXRange,
+    buildXRange: r.buildXRange,
+    ifAccuracy: r.ifAccuracy, ifBuild: r.ifBuild, ifAgent: r.ifAgent, lever: r.lever,
+    lambda: r.lambda, k: r.k,
+  };
+}
+function indexOut(res) {
+  return {
+    lambda: res.lambda, t: res.t, k: res.k, fieldsTotal: res.fieldsTotal,
+    roundsTotal: res.roundsTotal, probesTotal: res.probesTotal,
+    turnsPerProbe: res.turnsPerProbe, noMemoryAgentUsd: res.noMemoryAgentUsd,
+    ranked: res.ranked.map((r) => r.arm),
+    anchors: res.anchors.map((r) => r.arm),
+    rows: Object.fromEntries(res.rows.map((r) => [r.arm, indexRowOut(r)])),
   };
 }
 const indexGrid = {};
 for (const lam of [2, 5, 10, 20]) {
-  for (const w of [0.25, 0.5, 0.75]) {
-    const res = M.memroiIndex(lb, outcomes, sim, { lambda: lam, w });
-    indexGrid[lam + "-" + w] = {
-      medians: res.medians, lambda: res.lambda, w: res.w, t: res.t, fieldsTotal: res.fieldsTotal,
-      ranked: res.ranked.map((r) => r.arm),
-      anchors: res.anchors.map((r) => r.arm),
-      rows: Object.fromEntries(res.rows.map((r) => [r.arm, indexRowOut(r)])),
-    };
+  for (const k of [1, 10, 40]) {
+    indexGrid[lam + "-" + k] = indexOut(M.memroiIndex(lb, outcomes, sim, { lambda: lam, k }));
   }
 }
-const indexDefaultFull = M.memroiIndex(lb, outcomes, sim);
-const indexLam1 = M.memroiIndex(lb, outcomes, sim, { lambda: 1, w: 0.5 });
-const indexLam1Out = {
-  lambda: indexLam1.lambda, t: indexLam1.t,
-  rows: Object.fromEntries(indexLam1.rows.map((r) => [r.arm, indexRowOut(r)])),
-  ranked: indexLam1.ranked.map((r) => r.arm),
-};
-const removedModelExports = [
+const indexLam1 = indexOut(M.memroiIndex(lb, outcomes, sim, { lambda: 1, k: 1 }));
+const defaultRes = M.memroiIndex(lb, outcomes, sim);
+const removedExports = [
+  "INDEX_W_PRESETS", "median", "signSafeIndex", "combineIndex", "sortPlaneRows",
   "LAYER1", "LAMBDA_AXIS", "baselineOf", "bookedBaselineOf", "ceilNStar",
   "perRepeatSpread", "perRepeatRoi", "deriveArm", "deriveArms", "bookedComparison",
   "lambdaSensitivity", "verdictKind", "verdictText", "csvCell", "csvView",
+  "lowerIsBetterScore", "lowerIsBetterRepeatScore", "INDEX_RANGE_ZERO_SCORE",
 ].filter((k) => k in M);
-const oldIndexInfo = {
-  oldExports: ["lowerIsBetterScore", "lowerIsBetterRepeatScore", "INDEX_RANGE_ZERO_SCORE"].filter((k) => k in M),
-  oldResultKeys: ["ranges", "weights", "reference"].filter((k) => k in indexDefaultFull),
-  oldRowFields: ["A", "B", "G", "I", "iPerRepeat", "iRange"].filter((k) => k in indexDefaultFull.rows[0]),
-  removedModelExports,
+const exportInfo = {
+  removedExports,
+  missingNewExports: ["INDEX_K_PRESETS", "ROUNDS_TOTAL", "indexValue", "sortAxisRows"].filter(
+    (k) => !(k in M)
+  ),
+  oldResultKeys: ["medians", "w", "ranges", "weights", "reference"].filter((k) => k in defaultRes),
+  oldRowFields: [
+    "M_build", "M_agent", "D_build", "D_agent", "buildMult", "agentMult", "S_build", "S_agent",
+    "I_final", "S_buildRange", "S_agentRange", "I_finalRange", "Q_r", "S_build_r", "S_agent_r",
+    "I_final_r", "C_build_r", "C_agent_r", "agentRatioRaw", "t", "w", "A", "B", "G", "I",
+    "iPerRepeat", "iRange",
+  ].filter((k) => k in defaultRes.rows[0]),
 };
-const planeRows = indexDefaultFull.ranked;
-const planeSort = {};
-for (const key of ["S_build", "S_agent"]) {
+const axisRows = defaultRes.ranked;
+const axisSort = {};
+for (const axis of ["accuracy", "agent", "build"]) {
   for (const dir of ["desc", "asc"]) {
-    planeSort[key + "-" + dir] = M.sortPlaneRows(planeRows, key, dir).map((r) => r.arm);
+    axisSort[axis + "-" + dir] = M.sortAxisRows(axisRows, axis, dir).map((r) => r.arm);
   }
+  axisSort[axis + "-default"] = M.sortAxisRows(axisRows, axis).map((r) => r.arm);
 }
-planeSort["build-default"] = M.sortPlaneRows(planeRows, "S_build").map((r) => r.arm);
-const planeInputSnapshot = planeRows.map((r) => r.arm).join(",");
-M.sortPlaneRows(planeRows, "S_build", "desc");
-planeSort["input-preserved"] = planeRows.map((r) => r.arm).join(",") === planeInputSnapshot;
-planeSort["returns-new-array"] = M.sortPlaneRows(planeRows, "S_build") !== planeRows;
+const axisInputSnapshot = axisRows.map((r) => r.arm).join(",");
+M.sortAxisRows(axisRows, "accuracy", "desc");
+axisSort["input-preserved"] = axisRows.map((r) => r.arm).join(",") === axisInputSnapshot;
+axisSort["returns-new-array"] = M.sortAxisRows(axisRows, "build") !== axisRows;
 const emptyInput = [];
-const emptyOut = M.sortPlaneRows(emptyInput, "S_build");
-planeSort["empty"] = Array.isArray(emptyOut) && emptyOut.length === 0 && emptyOut !== emptyInput;
-const tieRows = [
-  { arm: "b", S_build: 10, S_agent: 1, I_final: 99, rank: 3 },
-  { arm: "a", S_build: 10, S_agent: 1, I_final: -99, rank: 12 },
-  { arm: "c", S_build: 20, S_agent: 1, I_final: 0, rank: 7 },
+const emptyOut = M.sortAxisRows(emptyInput, "agent");
+axisSort["empty"] = Array.isArray(emptyOut) && emptyOut.length === 0 && emptyOut !== emptyInput;
+const axisTieRows = [
+  { arm: "b", Q: 0.1, agentX: 2, buildX: 1 },
+  { arm: "a", Q: 0.1, agentX: 2, buildX: 1 },
+  { arm: "c", Q: 0.2, agentX: 1, buildX: 0.5 },
 ];
-planeSort["tie-desc"] = M.sortPlaneRows(tieRows, "S_build", "desc").map((r) => r.arm);
-planeSort["tie-asc"] = M.sortPlaneRows(tieRows, "S_build", "asc").map((r) => r.arm);
-function planeThrows(fn) {
-  try { fn(); return false; } catch (e) { return /^sortPlaneRows:/.test(String(e.message)); }
+axisSort["tie-accuracy-desc"] = M.sortAxisRows(axisTieRows, "accuracy").map((r) => r.arm);
+axisSort["tie-build-default"] = M.sortAxisRows(axisTieRows, "build").map((r) => r.arm);
+function axisThrows(fn) {
+  try { fn(); return false; } catch (e) { return /^sortAxisRows:/.test(String(e.message)); }
 }
-planeSort["errors"] = {
-  non_array: planeThrows(() => M.sortPlaneRows(null, "S_build")),
-  bad_key: planeThrows(() => M.sortPlaneRows(planeRows, "I_final")),
-  bad_dir: planeThrows(() => M.sortPlaneRows(planeRows, "S_build", "sideways")),
-  nan_value: planeThrows(() => M.sortPlaneRows([{ arm: "a", S_build: NaN }], "S_build")),
-  infinity_value: planeThrows(() => M.sortPlaneRows([{ arm: "a", S_build: Infinity }], "S_build")),
-  missing_arm: planeThrows(() => M.sortPlaneRows([{ S_build: 1 }], "S_build")),
-  non_object: planeThrows(() => M.sortPlaneRows([42], "S_build")),
+axisSort["errors"] = {
+  non_array: axisThrows(() => M.sortAxisRows(null, "accuracy")),
+  bad_axis: axisThrows(() => M.sortAxisRows(axisRows, "index")),
+  bad_dir: axisThrows(() => M.sortAxisRows(axisRows, "build", "sideways")),
+  nan_value: axisThrows(() => M.sortAxisRows([{ arm: "a", buildX: NaN }], "build")),
+  infinity_value: axisThrows(() => M.sortAxisRows([{ arm: "a", buildX: Infinity }], "build")),
+  missing_arm: axisThrows(() => M.sortAxisRows([{ buildX: 1 }], "build")),
+  non_object: axisThrows(() => M.sortAxisRows([42], "build")),
 };
 console.log(JSON.stringify({
-  indexGrid, indexLam1: indexLam1Out, oldIndexInfo, planeSort,
-  validationProbes, outcomesThrow,
+  constants: {
+    INDEX_DEFAULTS: M.INDEX_DEFAULTS,
+    INDEX_LAMBDA_PRESETS: M.INDEX_LAMBDA_PRESETS,
+    INDEX_K_PRESETS: M.INDEX_K_PRESETS,
+    ROUNDS_TOTAL: M.ROUNDS_TOTAL,
+  },
+  indexGrid, indexLam1, exportInfo, axisSort, validationProbes, outcomesThrow, memroiErrors,
 }));
 """
 
@@ -2313,66 +2174,179 @@ def _row_close(got, exp, label, tol=1e-9):
         "Q",
         "C_build",
         "C_agent",
-        "M_build",
-        "M_agent",
-        "D_build",
-        "D_agent",
-        "buildMult",
-        "agentMult",
-        "S_build",
-        "S_agent",
-        "I_final",
-        "agentRatioRaw",
+        "agentX",
+        "buildX",
+        "turnX",
+        "index",
+        "ifAccuracy",
+        "ifBuild",
+        "ifAgent",
     ):
         _close(got[key], exp[key], tol, label + " " + key)
-    for key in ("lambda", "w", "t"):
-        _close(got[key], exp[key], 1e-12, label + " " + key)
-    assert got["rank"] == exp["rank"], label + " rank"
-    assert got["role"] == exp["role"], label + " role"
-    assert got["local_build"] == exp["local_build"], label + " local_build"
-    assert got["F"] == exp["F"] and got["repeats"] == exp["repeats"], label + " shape"
-    for key in ("Q_r", "S_build_r", "S_agent_r", "I_final_r", "C_build_r", "C_agent_r"):
-        assert len(got[key]) == exp["repeats"], label + " " + key + " length"
-        for j in range(exp["repeats"]):
-            _close(got[key][j], exp[key][j], tol, label + f" {key}[{j}]")
-    for key in ("S_buildRange", "S_agentRange", "I_finalRange"):
+    for key in ("QRange", "agentXRange", "buildXRange", "indexRange"):
         for edge in ("min", "max"):
             _close(got[key][edge], exp[key][edge], tol, label + f" {key}.{edge}")
         assert got[key]["min"] <= got[key]["max"], label + " " + key + " ordered"
-    assert got["I_finalRange"]["min"] <= got["I_final"] <= got["I_finalRange"]["max"], (
-        label + " I_final in range"
-    )
-    for old_key in ("A", "B", "G", "I", "iPerRepeat", "iRange"):
+    if exp["lever"] is None:
+        assert got["lever"] is None, label + " lever null"
+    else:
+        assert got["lever"]["axis"] == exp["lever"]["axis"], label + " lever axis"
+        _close(got["lever"]["index"], exp["lever"]["index"], tol, label + " lever index")
+    for key in ("lambda", "k"):
+        _close(got[key], exp[key], 1e-12, label + " " + key)
+    assert got["rank"] == exp["rank"], label + " rank"
+    assert got["role"] == exp["role"], label + " role"
+    assert got["localBuild"] == exp["localBuild"], label + " localBuild"
+    assert got["F"] == exp["F"] and got["repeats"] == exp["repeats"], label + " shape"
+    for key in ("pRepeat", "wRepeat", "uRepeat", "buildRepeat", "agentRepeat"):
+        assert got[key] == exp[key], label + " " + key
+    for old_key in (
+        "A", "B", "G", "I", "iPerRepeat", "iRange", "M_build", "M_agent", "D_build",
+        "D_agent", "buildMult", "agentMult", "S_build", "S_agent", "I_final",
+        "agentRatioRaw", "C_build_r", "C_agent_r", "Q_r", "t", "w",
+    ):
         assert old_key not in got, label + " old field " + old_key
 
 
-def test_plane_sort_matches_independent_python():
+def test_axis_sort_matches_independent_python():
     lb, fo, sim = _validate_files()
-    node = _node_output()
-    plane_sort = node["planeSort"]
-    ref = _py_memroi_index(lb, fo, sim)
-    rows = ref["ranked"]
-    for key in ("S_build", "S_agent"):
-        for direction in ("desc", "asc"):
-            ordered = sorted(rows, key=lambda r: r["arm"])
-            ordered.sort(key=lambda r: r[key], reverse=(direction == "desc"))
-            expected = [r["arm"] for r in ordered]
-            assert plane_sort[f"{key}-{direction}"] == expected, f"{key} {direction}"
-        assert plane_sort[f"{key}-desc"][0] == (
-            "ledgermind" if key == "S_build" else "langmem"
+    axis_sort = _node_output()["axisSort"]
+    rows = _py_memroi_index(lb, fo, sim)["ranked"]
+    for axis, key, default_dir in (
+        ("accuracy", "Q", "desc"),
+        ("agent", "agentX", "asc"),
+        ("build", "buildX", "asc"),
+    ):
+        expected_desc = sorted(rows, key=lambda r: (-r[key], r["arm"]))
+        expected_asc = sorted(rows, key=lambda r: (r[key], r["arm"]))
+        assert axis_sort[f"{axis}-desc"] == [r["arm"] for r in expected_desc], axis + " desc"
+        assert axis_sort[f"{axis}-asc"] == [r["arm"] for r in expected_asc], axis + " asc"
+        assert axis_sort[f"{axis}-default"] == axis_sort[f"{axis}-{default_dir}"], (
+            axis + " default"
         )
-        assert plane_sort[f"{key}-desc"][-1] == "supermemory"
-        assert plane_sort[f"{key}-desc"] != [r["arm"] for r in rows], (
-            f"{key} differs from I_final order"
-        )
-    assert plane_sort["build-default"] == plane_sort["S_build-desc"]
-    assert plane_sort["input-preserved"] is True
-    assert plane_sort["returns-new-array"] is True
-    assert plane_sort["empty"] is True
-    assert plane_sort["tie-desc"] == ["c", "a", "b"]
-    assert plane_sort["tie-asc"] == ["a", "b", "c"]
-    for name, did_throw in plane_sort["errors"].items():
+    assert axis_sort["accuracy-desc"][0] == "claude_mem"
+    assert axis_sort["accuracy-desc"][-1] == "supermemory"
+    assert axis_sort["agent-asc"][0] == "hindsight"
+    assert axis_sort["agent-asc"][-1] == "supermemory"
+    assert axis_sort["build-asc"][0] == "sqlite_fts5"
+    assert axis_sort["build-asc"][-1] == "supermemory"
+    assert axis_sort["accuracy-desc"] != [r["arm"] for r in rows], (
+        "accuracy order differs from the index order"
+    )
+    assert axis_sort["input-preserved"] is True
+    assert axis_sort["returns-new-array"] is True
+    assert axis_sort["empty"] is True
+    assert axis_sort["tie-accuracy-desc"] == ["c", "a", "b"]
+    assert axis_sort["tie-build-default"] == ["c", "a", "b"]
+    for name, did_throw in axis_sort["errors"].items():
         assert did_throw, name
+
+
+# spec §3 and expected_values.txt: MemROI index (6 dp) for every λ/k block
+EXPECTED_INDEX = {
+    (10, 1): {
+        "ledgermind": 41.460473,
+        "langmem": 40.145769,
+        "claude_mem": 38.696874,
+        "hindsight": 32.722170,
+        "honcho": 24.698394,
+        "reme": 10.868426,
+        "graphiti": 10.177212,
+        "mem0_oss": 9.675995,
+        "letta": 7.700361,
+        "memobase": -1.999889,
+        "sqlite_fts5": -6.132801,
+        "cognee": -60.113207,
+        "supermemory": -661.143719,
+        "raw_history": 20.512745,
+        "no_memory": 0.0,
+    },
+    (10, 10): {
+        "langmem": 57.696126,
+        "ledgermind": 54.061961,
+        "claude_mem": 52.957014,
+        "hindsight": 46.552852,
+        "honcho": 31.257735,
+        "reme": 14.558590,
+        "graphiti": 13.938243,
+        "letta": 10.724190,
+        "mem0_oss": 10.098435,
+        "memobase": -1.809699,
+        "sqlite_fts5": -6.132801,
+        "cognee": -41.067072,
+        "supermemory": -462.390181,
+        "raw_history": 20.512745,
+        "no_memory": 0.0,
+    },
+    (10, 40): {
+        "langmem": 60.441709,
+        "ledgermind": 55.711926,
+        "claude_mem": 54.994782,
+        "hindsight": 48.675976,
+        "honcho": 32.072133,
+        "reme": 15.065768,
+        "graphiti": 14.476444,
+        "letta": 11.170414,
+        "mem0_oss": 10.136188,
+        "memobase": -1.792940,
+        "sqlite_fts5": -6.132801,
+        "cognee": -39.062941,
+        "supermemory": -441.809708,
+        "raw_history": 20.512745,
+        "no_memory": 0.0,
+    },
+    (5, 1): {
+        "ledgermind": 46.726815,
+        "langmem": 43.682841,
+        "hindsight": 41.249120,
+        "claude_mem": 39.830571,
+        "honcho": 32.817243,
+        "mem0_oss": 30.118239,
+        "sqlite_fts5": 26.002975,
+        "reme": 25.481437,
+        "graphiti": 19.523632,
+        "letta": 15.950748,
+        "cognee": 8.933008,
+        "memobase": 8.198800,
+        "supermemory": -189.826908,
+        "raw_history": 20.512745,
+        "no_memory": 0.0,
+    },
+    (2, 1): {
+        "ledgermind": 49.886620,
+        "hindsight": 46.365290,
+        "langmem": 45.805085,
+        "sqlite_fts5": 43.467660,
+        "mem0_oss": 42.383586,
+        "claude_mem": 40.510790,
+        "honcho": 37.688553,
+        "reme": 34.249243,
+        "graphiti": 25.131483,
+        "letta": 20.900980,
+        "cognee": 19.955186,
+        "memobase": 13.752826,
+        "supermemory": 7.271696,
+        "raw_history": 20.512745,
+        "no_memory": 0.0,
+    },
+    (20, 1): {
+        "claude_mem": 36.429479,
+        "langmem": 33.071625,
+        "ledgermind": 30.927789,
+        "hindsight": 15.668270,
+        "honcho": 8.460695,
+        "memobase": -36.997955,
+        "letta": -47.120256,
+        "mem0_oss": -55.548559,
+        "graphiti": -58.731113,
+        "reme": -72.753011,
+        "sqlite_fts5": -121.122822,
+        "cognee": -294.141721,
+        "supermemory": -1603.777339,
+        "raw_history": 20.512745,
+        "no_memory": 0.0,
+    },
+}
 
 
 def test_memroi_index_matches_independent_python_grid():
@@ -2381,31 +2355,21 @@ def test_memroi_index_matches_independent_python_grid():
     grid = node["indexGrid"]
     count = 0
     for lam in (2, 5, 10, 20):
-        for w in (0.25, 0.5, 0.75):
-            key = f"{lam}-{w}"
+        for k in (1, 10, 40):
+            key = f"{lam}-{k}"
             assert key in grid, key
             got = grid[key]
-            ref = _py_memroi_index(lb, fo, sim, lam, w)
+            ref = _py_memroi_index(lb, fo, sim, lam, k)
             assert got["ranked"] == [r["arm"] for r in ref["ranked"]], key + " ranked"
-            assert got["anchors"] == [r["arm"] for r in ref["anchors"]], (
-                key + " anchors"
-            )
-            _close(
-                got["medians"]["build"],
-                ref["medians"]["build"],
-                1e-12,
-                key + " M_build",
-            )
-            _close(
-                got["medians"]["agent"],
-                ref["medians"]["agent"],
-                1e-12,
-                key + " M_agent",
-            )
-            _close(got["lambda"], ref["lambda"], 1e-12, key + " lambda")
-            _close(got["w"], ref["w"], 1e-12, key + " w")
+            assert got["anchors"] == [r["arm"] for r in ref["anchors"]], key + " anchors"
+            _close(got["lambda"], lam, 0.0, key + " lambda")
+            _close(got["k"], k, 0.0, key + " k")
             _close(got["t"], ref["t"], 1e-12, key + " t")
             assert got["fieldsTotal"] == ref["fieldsTotal"] == 110, key + " fieldsTotal"
+            assert got["roundsTotal"] == ref["roundsTotal"] == 323, key + " roundsTotal"
+            assert got["probesTotal"] == ref["probesTotal"] == 24, key + " probesTotal"
+            _close(got["turnsPerProbe"], ref["turnsPerProbe"], 1e-12, key + " turnsPerProbe")
+            _close(got["noMemoryAgentUsd"], ref["noMemoryAgentUsd"], 1e-12, key + " C_no")
             assert set(got["rows"]) == set(ref["by_arm"]), key + " row arms"
             for arm, exp in ref["by_arm"].items():
                 _row_close(got["rows"][arm], exp, f"{key} {arm}", 1e-9)
@@ -2413,194 +2377,85 @@ def test_memroi_index_matches_independent_python_grid():
     assert count == 12
     # λ=1 is supported as a custom model setting (t=0)
     lam1 = node["indexLam1"]
-    ref1 = _py_memroi_index(lb, fo, sim, 1, 0.5)
+    ref1 = _py_memroi_index(lb, fo, sim, 1, 1)
     assert lam1["lambda"] == 1 and lam1["t"] == 0, "λ=1 t=0"
     assert lam1["ranked"] == [r["arm"] for r in ref1["ranked"]], "λ=1 ranked"
     for arm, exp in ref1["by_arm"].items():
         _row_close(lam1["rows"][arm], exp, f"λ=1 {arm}", 1e-9)
-    # Old index symbols/result fields removed
-    assert node["oldIndexInfo"]["oldExports"] == []
-    assert node["oldIndexInfo"]["oldResultKeys"] == []
-    assert node["oldIndexInfo"]["oldRowFields"] == []
-    assert node["oldIndexInfo"]["removedModelExports"] == []
+    # Model API constants and removed or added exports (spec §2)
+    constants = node["constants"]
+    assert constants["INDEX_DEFAULTS"] == {"lambda": 10, "k": 1}
+    assert constants["INDEX_LAMBDA_PRESETS"] == [2, 5, 10, 20]
+    assert constants["INDEX_K_PRESETS"] == [1, 10, 40]
+    assert constants["ROUNDS_TOTAL"] == 323
+    info = node["exportInfo"]
+    assert info["removedExports"] == [], info["removedExports"]
+    assert info["missingNewExports"] == [], info["missingNewExports"]
+    assert info["oldResultKeys"] == [], info["oldResultKeys"]
+    assert info["oldRowFields"] == [], info["oldRowFields"]
 
 
-def test_memroi_index_control_points_per_repeat_and_lambda_w():
+def test_memroi_index_control_points_per_repeat_and_lambda_k():
     node = _node_output()
-    default = node["indexGrid"]["10-0.5"]
-    by = default["rows"]
-    _close(default["medians"]["build"], 0.2695018, 1e-9, "M_build reference")
-    _close(default["medians"]["agent"], 0.02068598, 1e-9, "M_agent reference")
-    _close(default["t"], 0.9, 1e-12, "t at λ=10")
-    expected_order = [
-        "ledgermind",
-        "langmem",
-        "claude_mem",
-        "hindsight",
-        "honcho",
-        "reme",
-        "graphiti",
-        "mem0_oss",
-        "letta",
-        "memobase",
-        "sqlite_fts5",
-        "cognee",
-        "supermemory",
-    ]
-    assert default["ranked"] == expected_order
-    assert default["anchors"] == ["raw_history", "no_memory"]
-    assert [by[arm]["rank"] for arm in expected_order] == list(range(1, 14))
-    assert by["raw_history"]["rank"] is None and by["no_memory"]["rank"] is None
-    control_i = {
-        "ledgermind": 41.267,
-        "langmem": 40.026,
-        "claude_mem": 37.837,
-        "hindsight": 32.212,
-        "honcho": 24.640,
-        "reme": 10.818,
-        "graphiti": 9.754,
-        "mem0_oss": 9.237,
-        "letta": 7.583,
-        "memobase": -2.103,
-        "sqlite_fts5": -6.142,
-        "cognee": -61.746,
-        "supermemory": -777.624,
-        "raw_history": 27.949,
-        "no_memory": 0.0,
-    }
-    for arm, val in control_i.items():
-        _close(by[arm]["I_final"], val, 0.002, arm + " control I_final")
-    ctrl = {
-        "ledgermind": {
-            "S_build": 42.638,
-            "S_agent": 39.940,
-            "Qpct": 78.727,
-            "buildMult": 0.846,
-            "agentMult": 0.971,
-        },
-        "langmem": {"S_build": 36.801, "S_agent": 43.534, "Qpct": 82.545},
-        "claude_mem": {"S_build": 36.689, "S_agent": 39.021, "Qpct": 93.091},
-        "hindsight": {"S_build": 30.351, "S_agent": 34.188, "Qpct": 55.818},
-        "sqlite_fts5": {"S_build": -4.364, "S_agent": -8.644, "C_build": 0.0},
-        "supermemory": {"S_build": -873.253, "S_agent": -692.468, "Qpct": -184.909},
-    }
-    for arm, e in ctrl.items():
-        r = by[arm]
-        if "S_build" in e:
-            _close(r["S_build"], e["S_build"], 0.002, arm + " S_build")
-        if "S_agent" in e:
-            _close(r["S_agent"], e["S_agent"], 0.002, arm + " S_agent")
-        if "Qpct" in e:
-            _close(r["Q"] * 100, e["Qpct"], 0.002, arm + " Q%")
-        if "buildMult" in e:
-            _close(r["buildMult"], e["buildMult"], 0.002, arm + " buildMult")
-        if "agentMult" in e:
-            _close(r["agentMult"], e["agentMult"], 0.002, arm + " agentMult")
-        if "C_build" in e:
-            _close(r["C_build"], e["C_build"], 1e-12, arm + " C_build")
-    raw = by["raw_history"]
-    _close(raw["I_final"], 27.949, 0.002, "raw_history I_final")
-    _close(raw["S_build"], 100.0, 1e-9, "raw_history S_build")
-    _close(raw["S_agent"], 7.811, 0.002, "raw_history S_agent")
-    _close(raw["Q"], 1.0, 1e-12, "raw_history Q")
-    _close(raw["D_build"], 1.0, 1e-12, "raw_history D_build")
-    _close(raw["D_agent"], 12.802, 0.002, "raw_history D_agent")
-    nomem = by["no_memory"]
-    assert (
-        nomem["I_final"] == 0.0
-        and nomem["S_build"] == 0.0
-        and nomem["S_agent"] == 0.0
-        and nomem["Q"] == 0.0
-    )
-    assert (
-        by["sqlite_fts5"]["local_build"] is True and by["sqlite_fts5"]["C_build"] == 0.0
-    )
-    _close(by["raw_history"]["agentRatioRaw"], 1.0, 1e-12, "raw_history % of raw")
-    # raw_history w behaviour and no_memory = 0 any w
-    for w, expected in ((0.25, 52.867), (0.5, 27.949), (0.75, 14.776)):
-        grid = node["indexGrid"][f"10-{w}"]["rows"]
-        _close(grid["raw_history"]["I_final"], expected, 0.002, f"raw_history w={w}")
-        assert grid["no_memory"]["I_final"] == 0.0, f"no_memory 0 w={w}"
-    # λ effects
-    for lam, expected in ((2, 6.18), (5, -223.27), (10, -777.624), (20, -1886.33)):
-        _close(
-            node["indexGrid"][f"{lam}-0.5"]["rows"]["supermemory"]["I_final"],
-            expected,
-            0.05,
-            f"supermemory λ={lam}",
+    grid = node["indexGrid"]
+    for (lam, k), table in EXPECTED_INDEX.items():
+        block = grid[f"{lam}-{k}"]
+        by = block["rows"]
+        for arm, val in table.items():
+            _close(by[arm]["index"], val, 1e-6, f"λ={lam} k={k} {arm} index")
+        expected_order = sorted(
+            (arm for arm in table if arm not in ("raw_history", "no_memory")),
+            key=lambda arm: -table[arm],
         )
-    assert node["indexGrid"]["2-0.5"]["rows"]["supermemory"]["I_final"] > 0, (
-        "supermemory positive at λ=2"
-    )
-    assert node["indexGrid"]["20-0.5"]["ranked"][0] == "claude_mem", (
-        "λ=20 top-1 claude_mem"
-    )
-    _close(
-        node["indexGrid"]["20-0.5"]["rows"]["claude_mem"]["I_final"],
-        35.62,
-        0.01,
-        "λ=20 claude_mem",
-    )
-    _close(
-        node["indexGrid"]["20-0.5"]["rows"]["ledgermind"]["I_final"],
-        30.78,
-        0.01,
-        "λ=20 ledgermind",
-    )
-    # Per-repeat top-4 statistics (sample SD), headline from mean fields
-    per_repeat = {
-        "ledgermind": {
-            "S_build": (37.975, 42.635, 48.778, 4.339),
-            "S_agent": (34.906, 39.945, 44.185, 3.956),
-            "I_final": (36.408, 41.264, 46.425, 4.089),
-        },
-        "langmem": {
-            "S_build": (35.204, 36.791, 39.648, 1.913),
-            "S_agent": (40.096, 43.552, 47.259, 2.835),
-            "I_final": (37.571, 40.027, 43.286, 2.323),
-        },
-        "claude_mem": {
-            "S_build": (34.959, 36.693, 39.037, 1.876),
-            "S_agent": (35.759, 39.068, 41.957, 2.728),
-            "I_final": (35.471, 37.859, 40.471, 2.261),
-        },
-        "hindsight": {
-            "S_build": (25.906, 30.351, 36.813, 4.516),
-            "S_agent": (28.629, 34.226, 41.655, 5.375),
-            "I_final": (27.233, 32.230, 39.159, 4.925),
-        },
+        assert block["ranked"] == expected_order, f"λ={lam} k={k} rank order"
+        assert block["anchors"] == ["raw_history", "no_memory"], f"λ={lam} k={k} anchors"
+    default = grid["10-1"]
+    by = default["rows"]
+    _close(default["turnsPerProbe"], 323 / 24, 1e-12, "R = 323/24")
+    _close(default["noMemoryAgentUsd"], 0.01027248, 1e-12, "C_no")
+    _close(default["t"], 0.9, 1e-12, "t at λ=10")
+    assert [by[arm]["rank"] for arm in default["ranked"]] == list(range(1, 14))
+    assert by["raw_history"]["rank"] is None and by["no_memory"]["rank"] is None
+    # per-repeat ranges (4 dp) and biggest levers (3 dp) at λ=10, k=1
+    ranges = {
+        "ledgermind": (36.5472, 46.5667, "build", 56.296),
+        "langmem": (37.7355, 43.4023, "build", 61.448),
+        "claude_mem": (36.4017, 41.2982, "build", 55.728),
+        "hindsight": (27.6679, 39.8395, "accuracy", 58.623),
+        "honcho": (20.3153, 28.2579, "accuracy", 47.004),
+        "reme": (-5.4925, 25.8553, "accuracy", 50.232),
+        "graphiti": (0.6882, 18.1364, "accuracy", 38.078),
+        "mem0_oss": (9.0773, 10.5502, "accuracy", 74.955),
+        "letta": (-10.5078, 13.5840, "accuracy", 43.216),
+        "memobase": (-36.7509, 8.8207, "accuracy", 72.731),
+        "sqlite_fts5": (-6.4300, -5.1405, "accuracy", 71.152),
+        "cognee": (-182.2256, 16.7132, "accuracy", 39.622),
+        "supermemory": (-770.7158, -526.0515, "accuracy", 27.968),
+        "raw_history": (20.5048, 20.5256, None, None),
+        "no_memory": (0.0, 0.0, None, None),
     }
-    for arm, stats in per_repeat.items():
+    for arm, (lo, hi, axis, lever) in ranges.items():
         r = by[arm]
-        for key, arr_key in (
-            ("S_build", "S_build_r"),
-            ("S_agent", "S_agent_r"),
-            ("I_final", "I_final_r"),
-        ):
-            vals = r[arr_key]
-            lo, mean, hi, sd = stats[key]
-            _close(min(vals), lo, 0.005, f"{arm} {key} min")
-            _close(sum(vals) / len(vals), mean, 0.005, f"{arm} {key} mean")
-            _close(max(vals), hi, 0.005, f"{arm} {key} max")
-            _close(statistics.stdev(vals), sd, 0.005, f"{arm} {key} sample SD")
+        _close(r["indexRange"]["min"], lo, 1e-4, f"{arm} index range min")
+        _close(r["indexRange"]["max"], hi, 1e-4, f"{arm} index range max")
+        if axis is None:
+            assert r["lever"] is None and r["ifAccuracy"] is None, f"{arm} anchor has no lever"
+        else:
+            assert r["lever"]["axis"] == axis, f"{arm} lever axis"
+            _close(r["lever"]["index"], lever, 1e-3, f"{arm} lever index")
     led = by["ledgermind"]
-    assert abs(sum(led["I_final_r"]) / 5 - led["I_final"]) > 1e-4, (
-        "headline is not mean(I_final_r)"
-    )
-    _close(led["I_final"], 41.267, 0.002, "headline ledgermind from mean fields")
-
-    def _ov(a, b):
-        return a["min"] <= b["max"] and b["min"] <= a["max"]
-
-    rl, rg, rc = (
-        by["ledgermind"]["I_finalRange"],
-        by["langmem"]["I_finalRange"],
-        by["claude_mem"]["I_finalRange"],
-    )
-    assert _ov(rl, rg) and _ov(rl, rc) and _ov(rg, rc), "top-3 ranges overlap"
-    assert _ov(by["hindsight"]["I_finalRange"], rc), (
-        "hindsight range overlaps claude_mem range"
-    )
+    _close(led["agentX"], 1.955640, 1e-6, "ledgermind agentX")
+    _close(led["buildX"], 1.649996, 1e-6, "ledgermind buildX")
+    _close(led["turnX"], 3.605636, 1e-6, "ledgermind turnX")
+    assert by["sqlite_fts5"]["localBuild"] is True and by["sqlite_fts5"]["buildX"] == 0.0
+    _close(by["no_memory"]["agentX"], 1.0, 1e-12, "no_memory agentX")
+    assert by["no_memory"]["index"] == 0.0 and by["no_memory"]["Q"] == 0.0
+    # raw_history is the same reference line at every k (buildX = 0)
+    for k in (1, 10, 40):
+        raw = grid[f"10-{k}"]["rows"]["raw_history"]
+        _close(raw["index"], 20.512745, 1e-6, f"raw_history index k={k}")
+        _close(raw["indexRange"]["min"], 20.5048, 1e-4, f"raw_history range min k={k}")
+        _close(raw["indexRange"]["max"], 20.5256, 1e-4, f"raw_history range max k={k}")
 
 
 def test_js_validators_throw_on_corruption_and_removal():
@@ -2610,6 +2465,29 @@ def test_js_validators_throw_on_corruption_and_removal():
     for name, did_throw in probes.items():
         assert did_throw, name
     assert node["outcomesThrow"] is True
+    errors = node["memroiErrors"]
+    assert set(errors) == {
+        "bad_k_zero",
+        "bad_k_string",
+        "missing_no_memory_price",
+        "zero_no_memory_price",
+        "leaderboard_without_no_memory",
+        "bad_probes_total",
+    }
+    for name, message in errors.items():
+        assert isinstance(message, str), name
+    assert errors["bad_k_zero"] == "memroiIndex: k must be a finite number > 0, got 0"
+    assert errors["bad_k_string"].startswith("memroiIndex: k must be a finite number > 0")
+    assert errors["missing_no_memory_price"].startswith(
+        "memroiIndex: missing simulated price for no_memory"
+    )
+    assert errors["zero_no_memory_price"].startswith("memroiIndex: no_memory agent_usd_mean (C_no)")
+    assert errors["leaderboard_without_no_memory"].startswith(
+        "memroiIndex: leaderboard must list no_memory"
+    )
+    assert errors["bad_probes_total"].startswith(
+        "memroiIndex: probes_total must be a finite number > 0"
+    )
 
 
 def test_accuracy_cost_data_contract():
@@ -2712,30 +2590,17 @@ def test_accuracy_cost_data_contract():
     assert rows["claude_mem"]["acc_min"] == 107 / F
     assert rows["claude_mem"]["acc_max"] == 108 / F
     assert rows["supermemory"]["errors"] == 29.0 / F
-    # Cost/accuracy fields and orders do not depend on λ or w
+    # Cost/accuracy fields and orders do not depend on λ or k
     node = _node_output()
-    default = node["indexGrid"]["10-0.5"]["rows"]
-    invariant_keys = (
-        "accuracy",
-        "errors",
-        "unknown",
-        "C_build",
-        "C_agent",
-        "buildMult",
-        "agentMult",
-        "C_build_r",
-        "C_agent_r",
-        "agentRatioRaw",
-        "local_build",
-    )
-    for key, grid in node["indexGrid"].items():
-        for arm in memory:
-            for field in invariant_keys:
-                assert grid["rows"][arm][field] == default[arm][field], (
-                    key,
-                    arm,
-                    field,
-                )
+    default = node["indexGrid"]["10-1"]["rows"]
+    invariant_keys = ("accuracy", "errors", "unknown", "C_build", "C_agent", "localBuild")
+    for lam in (2, 5, 10, 20):
+        for k in (1, 10, 40):
+            key = f"{lam}-{k}"
+            rows_now = node["indexGrid"][key]["rows"]
+            for arm in memory:
+                for field in invariant_keys:
+                    assert rows_now[arm][field] == default[arm][field], (key, arm, field)
 
 
 def test_removing_cost_simulated_breaks_check():
@@ -2757,3 +2622,34 @@ def test_removing_cost_simulated_breaks_check():
     corrupted["derived_from"] = "transcribed table"
     with pytest.raises(ValueError):
         mod.check_snapshot(corrupted, lb)
+
+
+def test_benchmark_version_matches_pyproject():
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    project_version = re.search(r'^version = "([^"]+)"', pyproject, re.M)
+    assert project_version, "pyproject.toml has no version line"
+    for name in ("app.js", "details.js"):
+        text = (ASSETS / name).read_text(encoding="utf-8")
+        found = re.search(r'^const BENCHMARK_VERSION = "([^"]+)";', text, re.M)
+        assert found, name + " has no BENCHMARK_VERSION constant"
+        assert found.group(1) == project_version.group(1), name
+
+
+def test_axis_panels_fill_row_and_target_labels_fit_gutter():
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    grid_rule = re.search(r"\.plane-grid \{([^}]*)\}", style)
+    assert grid_rule, ".plane-grid rule missing"
+    assert "grid-template-columns: minmax(0, 1fr)" in grid_rule.group(1), grid_rule.group(1)
+    widths = [int(v) for v in re.findall(r"\.plane-chart \{ min-width: (\d+)px", style)]
+    index_min = int(re.search(r"\.index-chart \{ min-width: (\d+)px", style).group(1))
+    assert widths and min(widths) >= index_min, widths
+    gutter = int(re.search(r"--plane-label-gutter:\s*(\d+)px", style).group(1))
+    assert re.search(r"\.plane-cols \{[^}]*margin-right: var\(--plane-label-gutter", style)
+    labels = re.findall(r'targetLabel: "([^"]+)"', app)
+    assert len(labels) == 3, labels
+    # 9px monospace glyphs advance about 5.4px; the longest target label must fit in the reserved gutter
+    assert max(len(t) for t in labels) * 5.4 + 8 <= gutter, (labels, gutter)
+    assert re.search(r"\.axis-target-line span \{[^}]*right: 2px", style)
+    assert ".plane-zero-line.is-low span" in style and ".axis-target-line.is-low span" in style
+    assert ".sym { text-transform: none; }" in style

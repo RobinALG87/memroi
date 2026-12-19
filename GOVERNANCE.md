@@ -95,7 +95,7 @@ the steward's, with reasons on record.
   `CITATION.cff`, and a migration note in `CHANGELOG.md`. The project
   version is kept in sync across `pyproject.toml`, `CITATION.cff`
   (`date-released`), and the `CHANGELOG.md` heading — currently
-  **1.0.1** (`date-released: 2026-12-17`) everywhere. A git tag /
+  **1.2.0** (`date-released: 2026-12-18`) everywhere. A git tag /
   GitHub Release for that version is a separate step after commit and
   review; none is created by documentation changes alone.
 - Scoring changes are never applied retroactively. Mid-season
@@ -104,6 +104,9 @@ the steward's, with reasons on record.
 - Benchmark 1.0.1 (2026-12-17) reissued revision `v9-season1` after a
   harness adapter fix and a re-run of the Honcho arm; the rubric and
   scoring rules did not change.
+- Benchmark 1.2.0 (2026-12-18) replaced the derived leaderboard index
+  shown by the Space; recorded field outcomes and simulated costs of
+  `v9-season1` are unchanged.
 - Season dates, held-out rotation dates, and challenge windows
   are announced before the season starts.
 

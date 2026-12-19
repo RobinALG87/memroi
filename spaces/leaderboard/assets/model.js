@@ -1,8 +1,8 @@
 "use strict";
-/* MemROI Leaderboard pure model: validation of the Space snapshots and the
-   three dimensionless MemROI indices (S_build, S_agent, I_final), plus the
-   independent plane sort helper. DOM-free so the same code runs in the page
-   and under Node in tests/test_leaderboard_model.js.
+/* MemROI Leaderboard pure model: validation of the Space snapshots, the MemROI
+   Index (one distance-to-ideal index with three axes) and the independent axis
+   sort helper. DOM-free so the same code runs in the page and under Node in
+   tests/test_leaderboard_model.js.
 
    All prices on the page are simulated empty-cache prices from
    data/cost-simulated.json (summary v4 via tools/cost_snapshot.py); the
@@ -20,9 +20,10 @@ const GENERATED_BY = "tools/cost_snapshot.py";
 const SCHEMA_VERSION = 1;
 const MEAN_TOLERANCE = 1e-6;
 const TOTAL_TOLERANCE = 1e-8;
-const INDEX_DEFAULTS = { lambda: 10, w: 0.5 };
+const INDEX_DEFAULTS = { lambda: 10, k: 1 };
 const INDEX_LAMBDA_PRESETS = [2, 5, 10, 20];
-const INDEX_W_PRESETS = [0.5, 0.75, 0.25];
+const INDEX_K_PRESETS = [1, 10, 40];
+const ROUNDS_TOTAL = 323;
 
 function canonicalDataset(id) {
   return id === HISTORICAL_DATASET ? CANONICAL_DATASET : (id || CANONICAL_DATASET);
@@ -230,35 +231,29 @@ function meanOf(arr) {
 function minOf(arr) { return Math.min.apply(null, arr); }
 function maxOf(arr) { return Math.max.apply(null, arr); }
 
-/* ---------- MemROI Index (§01): three dimensionless indices ----------
-   For each arm (F fields):
-     Q = (F - U - lambda * W) / F                (normalised effective fields)
-     D_build = 1 + C_build / M_build             (M_* medians over the 13 memory arms)
-     D_agent = 1 + C_agent / M_agent
-     S_build = Q >= 0 ? 100 * Q / D_build : 100 * Q * D_build
-     S_agent = same with D_agent
-     I_final = Q === 0 ? 0 : sign(Q) * |S_build|^(1-w) * |S_agent|^w
-   Medians M_build / M_agent are computed from the mean fields of the 13
-   role === "memory" arms only (raw_history and no_memory anchors excluded).
-   Per-repeat values use the same fixed medians from the mean fields.
-   Headline S_build / S_agent / I_final are computed from the mean fields.
-   Purely associative relative to the loaded base snapshots; independent of
-   sort controls. */
+/* ---------- MemROI Index (§01): distance to the ideal memory ----------
+   The ideal memory scores 100: the accuracy of raw_history (Q = 1), a local
+   build at $0 (C_build = 0) and the agent cost of no_memory (C_agent = C_no).
+   For each arm (F fields; mean fields P correct, W incorrect, U unknown):
+     Q      = (F - U - lambda * W) / F
+     agentX = C_agent / C_no                          (target 1)
+     buildX = C_build / (R * k * C_no)                (target 0)
+     turnX  = max(agentX + buildX, 1)                 (one agent turn with its build share)
+     index  = Q > 0 ? 100 * Q / sqrt(turnX) : Q < 0 ? 100 * Q * sqrt(turnX) : 0
+   R = ROUNDS_TOTAL / probes_total (323 source rounds over 24 probes: each round is
+   an agent turn, probes sample those turns, memory is built once). k = agent-model
+   price / memory-model price; k = 1 is the measured setting (one model for both).
+   Per-repeat ranges use the same C_no, R and k. There are no medians: an arm
+   depends only on its own outcomes and costs and on C_no. */
 
-function median(values) {
-  if (!Array.isArray(values) || !values.length) {
-    throw new Error("median: expected a non-empty array of finite numbers");
-  }
-  const nums = [];
-  for (let i = 0; i < values.length; i++) {
-    if (!isNumber(values[i])) {
-      throw new Error("median: values[" + i + "]: expected a finite number, got " + JSON.stringify(values[i]));
-    }
-    nums.push(values[i]);
-  }
-  nums.sort((a, b) => a - b);
-  const mid = Math.floor(nums.length / 2);
-  return nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+function indexValue(q, m) {
+  if (q > 0) return (100 * q) / Math.sqrt(m);
+  if (q < 0) return 100 * q * Math.sqrt(m);
+  return 0;
+}
+
+function indexRangeOf(values) {
+  return { min: minOf(values), max: maxOf(values) };
 }
 
 function compareIndexRows(a, b) {
@@ -267,7 +262,7 @@ function compareIndexRows(a, b) {
     if (!row || typeof row !== "object" || Array.isArray(row)) {
       throw new Error("compareIndexRows: " + label + " must be an index row object");
     }
-    for (const key of ["I_final", "S_build", "S_agent"]) {
+    for (const key of ["index", "Q", "turnX"]) {
       if (!isNumber(row[key])) {
         throw new Error("compareIndexRows: " + label + "." + key + " must be a finite number, got " +
           JSON.stringify(row[key]));
@@ -277,8 +272,7 @@ function compareIndexRows(a, b) {
       throw new Error("compareIndexRows: " + label + ".arm must be a non-empty string");
     }
   }
-  return (b.I_final - a.I_final) || (b.S_build - a.S_build) ||
-    (b.S_agent - a.S_agent) || a.arm.localeCompare(b.arm);
+  return (b.index - a.index) || (b.Q - a.Q) || (a.turnX - b.turnX) || a.arm.localeCompare(b.arm);
 }
 
 function indexArmLookup(collection, what) {
@@ -332,17 +326,13 @@ function indexMean(entry, key, arm, F, what) {
   return v;
 }
 
-function signSafeIndex(q, d) {
-  return q >= 0 ? (100 * q) / d : 100 * q * d;
-}
-
-function combineIndex(sBuild, sAgent, q, w) {
-  if (q === 0) return 0;
-  return Math.sign(q) * Math.pow(Math.abs(sBuild), 1 - w) * Math.pow(Math.abs(sAgent), w);
-}
-
-function indexRangeOf(values) {
-  return { min: minOf(values), max: maxOf(values) };
+/* Biggest lever: the index of each memory arm with one axis made ideal.
+   Ties keep the earlier axis: accuracy, then build, then agent. */
+function leverOf(ifAccuracy, ifBuild, ifAgent) {
+  let best = { axis: "accuracy", index: ifAccuracy };
+  if (ifBuild > best.index) best = { axis: "build", index: ifBuild };
+  if (ifAgent > best.index) best = { axis: "agent", index: ifAgent };
+  return best;
 }
 
 function memroiIndex(leaderboard, outcomes, simulated, options) {
@@ -354,16 +344,32 @@ function memroiIndex(leaderboard, outcomes, simulated, options) {
   if (!isNumber(lambda) || lambda < 1) {
     throw new Error("memroiIndex: lambda must be a finite number >= 1, got " + JSON.stringify(opts.lambda));
   }
-  const w = opts.w == null ? INDEX_DEFAULTS.w : opts.w;
-  if (!isNumber(w) || w < 0 || w > 1) {
-    throw new Error("memroiIndex: w must be a finite number in [0, 1], got " + JSON.stringify(opts.w));
+  const k = opts.k == null ? INDEX_DEFAULTS.k : opts.k;
+  if (!isNumber(k) || !(k > 0)) {
+    throw new Error("memroiIndex: k must be a finite number > 0, got " + JSON.stringify(opts.k));
   }
   if (!leaderboard || typeof leaderboard !== "object" || Array.isArray(leaderboard) ||
       !Array.isArray(leaderboard.arms) || !leaderboard.arms.length) {
     throw new Error("memroiIndex: leaderboard must list arms");
   }
+  if (!leaderboard.arms.some((entry) => entry && entry.arm === "no_memory")) {
+    throw new Error("memroiIndex: leaderboard must list no_memory (the C_no anchor)");
+  }
+  const probesTotal = leaderboard.probes_total;
+  if (!isNumber(probesTotal) || !(probesTotal > 0)) {
+    throw new Error("memroiIndex: probes_total must be a finite number > 0, got " + JSON.stringify(probesTotal));
+  }
   const outcomeByArm = indexArmLookup(outcomes, "outcomes");
   const simByArm = indexArmLookup(simulated, "simulated");
+  const noMemorySim = simByArm.get("no_memory");
+  if (!noMemorySim || typeof noMemorySim !== "object" || Array.isArray(noMemorySim)) {
+    throw new Error("memroiIndex: missing simulated price for no_memory (the C_no anchor)");
+  }
+  const noMemoryAgentUsd = noMemorySim.agent_usd_mean;
+  if (!isNumber(noMemoryAgentUsd) || !(noMemoryAgentUsd > 0)) {
+    throw new Error("memroiIndex: no_memory agent_usd_mean (C_no) must be a finite number > 0, got " +
+      JSON.stringify(noMemoryAgentUsd));
+  }
   const rawFT = outcomes && outcomes.fields_total != null
     ? outcomes.fields_total
     : (leaderboard.fields_total != null ? leaderboard.fields_total : FIELDS_DEFAULT);
@@ -380,9 +386,6 @@ function memroiIndex(leaderboard, outcomes, simulated, options) {
     }
     repeats = n;
   }
-  const rawAgentEntry = simByArm.get("raw_history");
-  const rawAgent = rawAgentEntry && isNumber(rawAgentEntry.agent_usd_mean) && rawAgentEntry.agent_usd_mean > 0
-    ? rawAgentEntry.agent_usd_mean : null;
   const rawRows = leaderboard.arms.map((lbArm) => {
     if (!lbArm || typeof lbArm !== "string" && typeof lbArm.arm !== "string" || !lbArm.arm) {
       throw new Error("memroiIndex: leaderboard arm entry must have a name");
@@ -428,110 +431,99 @@ function memroiIndex(leaderboard, outcomes, simulated, options) {
       agentRepeat: agentRepeat,
     };
   });
-  const memoryRaw = rawRows.filter((r) => r.role === "memory");
-  if (!memoryRaw.length) {
-    throw new Error("memroiIndex: no memory arms to compute medians");
-  }
-  const M_build = median(memoryRaw.map((r) => r.C_build));
-  const M_agent = median(memoryRaw.map((r) => r.C_agent));
-  if (!(M_build > 0)) {
-    throw new Error("memroiIndex: M_build median must be > 0, got " + JSON.stringify(M_build));
-  }
-  if (!(M_agent > 0)) {
-    throw new Error("memroiIndex: M_agent median must be > 0, got " + JSON.stringify(M_agent));
-  }
-  const t = 1 - 1 / lambda;
-  for (const r of rawRows) {
+  const turnsPerProbe = ROUNDS_TOTAL / probesTotal;
+  const buildDivisor = turnsPerProbe * k * noMemoryAgentUsd;
+  const all = rawRows.map((r) => {
     const Q = (F - r.U - lambda * r.W) / F;
-    const D_build = 1 + r.C_build / M_build;
-    const D_agent = 1 + r.C_agent / M_agent;
-    const S_build = signSafeIndex(Q, D_build);
-    const S_agent = signSafeIndex(Q, D_agent);
-    const I_final = combineIndex(S_build, S_agent, Q, w);
-    const Q_r = [], S_build_r = [], S_agent_r = [], I_final_r = [];
+    const agentX = r.C_agent / noMemoryAgentUsd;
+    const buildX = r.C_build / buildDivisor;
+    const turnX = Math.max(agentX + buildX, 1);
+    const QR = [], agentXR = [], buildXR = [], indexR = [];
     for (let j = 0; j < r.repeats; j++) {
       const qr = (F - r.uRepeat[j] - lambda * r.wRepeat[j]) / F;
-      const dbr = 1 + r.buildRepeat[j] / M_build;
-      const dar = 1 + r.agentRepeat[j] / M_agent;
-      const sbr = signSafeIndex(qr, dbr);
-      const sar = signSafeIndex(qr, dar);
-      Q_r.push(qr);
-      S_build_r.push(sbr);
-      S_agent_r.push(sar);
-      I_final_r.push(combineIndex(sbr, sar, qr, w));
+      const agentXr = r.agentRepeat[j] / noMemoryAgentUsd;
+      const buildXr = r.buildRepeat[j] / buildDivisor;
+      QR.push(qr);
+      agentXR.push(agentXr);
+      buildXR.push(buildXr);
+      indexR.push(indexValue(qr, Math.max(agentXr + buildXr, 1)));
     }
-    r.P = r.P; r.W = r.W; r.U = r.U;
     r.accuracy = r.P / F;
     r.errors = r.W / F;
     r.unknown = r.U / F;
     r.Q = Q;
+    r.agentX = agentX;
+    r.buildX = buildX;
+    r.turnX = turnX;
+    r.index = indexValue(Q, turnX);
+    r.indexRange = indexRangeOf(indexR);
+    r.QRange = indexRangeOf(QR);
+    r.agentXRange = indexRangeOf(agentXR);
+    r.buildXRange = indexRangeOf(buildXR);
+    r.ifAccuracy = null;
+    r.ifBuild = null;
+    r.ifAgent = null;
+    r.lever = null;
+    if (r.role === "memory") {
+      r.ifAccuracy = 100 / Math.sqrt(turnX);
+      r.ifBuild = indexValue(Q, Math.max(agentX, 1));
+      r.ifAgent = indexValue(Q, Math.max(1 + buildX, 1));
+      r.lever = leverOf(r.ifAccuracy, r.ifBuild, r.ifAgent);
+    }
     r.lambda = lambda;
-    r.w = w;
-    r.t = t;
-    r.M_build = M_build;
-    r.M_agent = M_agent;
-    r.D_build = D_build;
-    r.D_agent = D_agent;
-    r.buildMult = r.C_build / M_build;
-    r.agentMult = r.C_agent / M_agent;
-    r.S_build = S_build;
-    r.S_agent = S_agent;
-    r.I_final = I_final;
-    r.Q_r = Q_r;
-    r.S_build_r = S_build_r;
-    r.S_agent_r = S_agent_r;
-    r.I_final_r = I_final_r;
-    r.S_buildRange = indexRangeOf(S_build_r);
-    r.S_agentRange = indexRangeOf(S_agent_r);
-    r.I_finalRange = indexRangeOf(I_final_r);
-    r.C_build_r = r.buildRepeat.slice();
-    r.C_agent_r = r.agentRepeat.slice();
-    r.agentRatioRaw = rawAgent != null ? r.C_agent / rawAgent : null;
-    delete r.pRepeat;
-    delete r.wRepeat;
-    delete r.uRepeat;
-    delete r.buildRepeat;
-    delete r.agentRepeat;
-  }
-  const ranked = rawRows.filter((r) => r.role === "memory").slice().sort(compareIndexRows);
+    r.k = k;
+    return r;
+  });
+  const ranked = all.filter((r) => r.role === "memory").slice().sort(compareIndexRows);
   ranked.forEach((r, i) => { r.rank = i + 1; });
-  const anchors = rawRows.filter((r) => r.role !== "memory");
+  const anchors = all.filter((r) => r.role !== "memory");
   return {
     rows: ranked.concat(anchors),
     ranked: ranked,
     anchors: anchors,
-    medians: { build: M_build, agent: M_agent },
     lambda: lambda,
-    w: w,
-    t: t,
+    t: 1 - 1 / lambda,
+    k: k,
     fieldsTotal: F,
+    roundsTotal: ROUNDS_TOTAL,
+    probesTotal: probesTotal,
+    turnsPerProbe: turnsPerProbe,
+    noMemoryAgentUsd: noMemoryAgentUsd,
   };
 }
 
-/* sortPlaneRows(rows, key, dir): independent sorting for the §02 planes.
-   key is "S_build" or "S_agent"; dir is "desc" (default: best left first) or
-   "asc". Does not mutate rows; returns a new array. Ties break by arm name. */
-function sortPlaneRows(rows, key, dir) {
+/* sortAxisRows(rows, axis, dir): independent sorting for the §02 axis panels.
+   axis "accuracy" sorts by Q (default "desc": best left); "agent" sorts by agentX
+   and "build" by buildX (default "asc": best = smallest first). dir overrides the
+   default. Does not mutate rows; returns a new array. Ties break by arm name. */
+const AXIS_SORT_KEYS = {
+  accuracy: { key: "Q", dir: "desc" },
+  agent: { key: "agentX", dir: "asc" },
+  build: { key: "buildX", dir: "asc" },
+};
+
+function sortAxisRows(rows, axis, dir) {
   if (!Array.isArray(rows)) {
-    throw new Error("sortPlaneRows: rows must be an array");
+    throw new Error("sortAxisRows: rows must be an array");
   }
-  if (key !== "S_build" && key !== "S_agent") {
-    throw new Error("sortPlaneRows: key must be \"S_build\" or \"S_agent\", got " + JSON.stringify(key));
+  if (typeof axis !== "string" || !Object.prototype.hasOwnProperty.call(AXIS_SORT_KEYS, axis)) {
+    throw new Error("sortAxisRows: axis must be \"accuracy\", \"agent\" or \"build\", got " + JSON.stringify(axis));
   }
-  const direction = dir === undefined ? "desc" : dir;
+  const key = AXIS_SORT_KEYS[axis].key;
+  const direction = dir === undefined ? AXIS_SORT_KEYS[axis].dir : dir;
   if (direction !== "desc" && direction !== "asc") {
-    throw new Error("sortPlaneRows: dir must be \"desc\" or \"asc\", got " + JSON.stringify(dir));
+    throw new Error("sortAxisRows: dir must be \"desc\" or \"asc\", got " + JSON.stringify(dir));
   }
   const validated = rows.map((row, index) => {
     if (!row || typeof row !== "object" || Array.isArray(row)) {
-      throw new Error("sortPlaneRows: rows[" + index + "] must be an index row object");
+      throw new Error("sortAxisRows: rows[" + index + "] must be an index row object");
     }
     if (!isNumber(row[key])) {
-      throw new Error("sortPlaneRows: rows[" + index + "]." + key + " must be a finite number, got " +
+      throw new Error("sortAxisRows: rows[" + index + "]." + key + " must be a finite number, got " +
         JSON.stringify(row[key]));
     }
     if (typeof row.arm !== "string" || !row.arm) {
-      throw new Error("sortPlaneRows: rows[" + index + "].arm must be a non-empty string");
+      throw new Error("sortAxisRows: rows[" + index + "].arm must be a non-empty string");
     }
     return row;
   });
@@ -548,9 +540,9 @@ const model = {
   GENERATED_BY, SCHEMA_VERSION,
   canonicalDataset, roleOf, meanOf, minOf, maxOf,
   validateOutcomes, validateSimulated,
-  INDEX_DEFAULTS, INDEX_LAMBDA_PRESETS, INDEX_W_PRESETS,
-  median, compareIndexRows, signSafeIndex, combineIndex, indexRangeOf,
-  memroiIndex, sortPlaneRows,
+  INDEX_DEFAULTS, INDEX_LAMBDA_PRESETS, INDEX_K_PRESETS, ROUNDS_TOTAL,
+  compareIndexRows, indexValue, indexRangeOf,
+  memroiIndex, sortAxisRows,
 };
 
 if (typeof module !== "undefined" && module.exports) module.exports = model;

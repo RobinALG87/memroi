@@ -33,7 +33,7 @@ The Space is a display of that snapshot, not a source of data.
 
 | Term | Meaning |
 |---|---|
-| benchmark 1.0.1 | Project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`) — the first version (patch 1.0.1, 2026-12-17: Honcho arm adapter fix and re-run; v9-season1 reissued) |
+| benchmark 1.2.0 | Project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`) — minor 1.2.0 (2026-12-18: new MemROI index methodology); history: 1.0.1 (patch, 2026-12-17: Honcho arm adapter fix and re-run; v9-season1 reissued), 1.0.0 (2026-12-15: first version) |
 | protocol v9 | Current bundle protocol (`ACTION_PROTOCOL_VERSION = 9`); verifier accepts v4–v9. Changed only the provider/gateway retry policy |
 | wire (unchanged since v5) | Action envelope and `action_history` injection contract, unchanged since protocol v5 |
 | rubric v3 | Scoring rubric version (`rubric.json`, schema 1) |

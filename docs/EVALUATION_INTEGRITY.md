@@ -23,7 +23,7 @@ envelope, memory injection inside `action_history`) is unchanged since
 v5; **rubric v3** is the scoring rubric; **corpus v5** is the version of
 `data/memory-lifecycle-2026-11-22/corpus.json`
 (`3-long-history-actions-memory-necessary-v5`, `schema_version` 4;
-`sessions.json` schema 3, `rubric.json` schema 1); **benchmark 1.0.1**
+`sessions.json` schema 3, `rubric.json` schema 1); **benchmark 1.2.0**
 is the project version (`pyproject.toml`, `CITATION.cff`, `CHANGELOG.md`).
 
 ## 1. How an answer is scored

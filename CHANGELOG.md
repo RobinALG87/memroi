@@ -1,6 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-18
+
+- **New MemROI Index (minor: methodology change):** the derived
+  leaderboard index is replaced by one index, measured as a distance to
+  an ideal point that scores 100: `raw_history` accuracy (Q = 1), a
+  local build with cost 0, and the agent cost of `no_memory`. Nothing
+  can exceed 100. Per arm, with F fields, the wrong (W) and unknown (U)
+  field means and the penalty λ ≥ 1 (default 10):
+  `Q = (F - U - λ*W) / F`, `agentX = C_agent / C_no`,
+  `buildX = C_build / (R*k*C_no)`, `turnX = max(agentX + buildX, 1)`,
+  `index = 100*Q / sqrt(turnX)` (sign-safe). There are no medians, so
+  an arm's score depends only on its own numbers and on `C_no`; the
+  weight `w` is removed. The agent/memory price ratio `k` (presets 1,
+  10 and 40; k = 1 is the measured case) and the protocol constant
+  R = 323 rounds / 24 probes set the build/agent trade-off. On the
+  Space (`spaces/leaderboard/`), §02 is now three axes (accuracy, agent
+  cost, build cost per turn), and the main table has a biggest-lever
+  column.
+
+- **Migration note (λ = 10, k = 1):** the order of all 13 memory arms
+  is unchanged versus 1.0.1. Index values change: ledgermind 41.267 →
+  41.460, langmem 40.026 → 40.146, claude_mem 37.837 → 38.697,
+  hindsight 32.212 → 32.722, honcho 24.640 → 24.698. The raw_history
+  reference moves 27.949 → 20.513 and is now the same at every k.
+  Recorded field outcomes and simulated costs are unchanged.
 
 - **Loom arm registered (protocol unchanged):** new external arm `loom`
   (ClickHouse Loom self-hosted stack + pinned Codex plugin hooks +

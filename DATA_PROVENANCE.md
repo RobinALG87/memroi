@@ -1,4 +1,4 @@
-# Data provenance — MemROI 1.0.1
+# Data provenance — MemROI 1.2.0
 
 ## Origin
 
@@ -49,7 +49,7 @@ published corpus.
 | Author email and IP fragments | Unchanged | Consent confirmed |
 | Placeholders `[SECRET]`, `***`, `[REDACTED]`, `[LONG_IDENTIFIER]` | Unchanged | Not live values |
 | Absolute home-directory username | Replaced with `<user>` | Author's own local path |
-| Live secret values | None found in the 1.0.0 release scan (1.0.1 adds no new source data); replace with `<secret>` after rotation if ever found | Release security scan |
+| Live secret values | None found in the 1.0.0 release scan (1.0.1 and 1.2.0 add no new source data); replace with `<secret>` after rotation if ever found | Release security scan |
 
 No third-party identities were scrubbed. Context, errors and tool-call
 fragments were preserved because they define the task.

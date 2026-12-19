@@ -1,4 +1,4 @@
-# Redaction policy — MemROI 1.0.1
+# Redaction policy — MemROI 1.2.0
 
 Policy: **maximum realism, minimum redaction**. The corpus is the value of
 this benchmark; over-cleaning would destroy the task. Exactly two rules were
@@ -23,7 +23,7 @@ If a real live secret is found, its **value** becomes `<secret>`, and the
 credential must be rotated before publication. Verified placeholders such as
 `[SECRET]`, `***`, `[REDACTED]` and `[LONG_IDENTIFIER]` are never modified.
 
-The 1.0.0 release scan (`tools/redaction_map.json`, unchanged in the 1.0.1 patch) found no live secret
+The 1.0.0 release scan (`tools/redaction_map.json`, unchanged in 1.0.1 and 1.2.0) found no live secret
 values (rule `live_secret`: 0 occurrences); the home-username rule
 recorded 1120 occurrences. The only pattern-shaped matches were
 environment-variable names inside a code transcript; no replacement was

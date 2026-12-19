@@ -311,11 +311,12 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
   font-family: var(--mono); font-size: 11px; text-transform: uppercase;
   letter-spacing: .08em; color: var(--muted);
 }
-.index-w-controls .segmented button { text-transform: none; letter-spacing: 0; }
+.index-k-controls .segmented button { text-transform: none; letter-spacing: 0; }
 .controls-caption { margin: 8px 0 5px; }
+.sym { text-transform: none; }
 .index-controls > .caption { display: none; }
 .index-controls > #lambda-readout,
-.index-controls > #index-w-readout { display: inline; color: var(--text); }
+.index-controls > #index-k-readout { display: inline; color: var(--text); }
 @media (min-width: 1080px) {
   body[data-page="index"] .controls-wrap { position: sticky; top: var(--masthead-height, 59px); padding-top: 4px; box-shadow: 0 6px 0 var(--bg); }
   body[data-page="index"] section {
@@ -339,6 +340,7 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
   --index-whisker-in: rgba(10, 12, 16, .9);
   --index-plot-h: 280px;
   --plane-plot-h: 220px;
+  --plane-label-gutter: 160px;
   --accuracy-plot-h: 250px;
   --accuracy-p: #5CC08A;
   --accuracy-w: #F06A4A;
@@ -524,7 +526,7 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 .index-ref-row .arm-badge { border-bottom-color: var(--line); color: var(--muted); }
 .index-ref-metrics { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; }
 .index-values {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px 10px; font-variant-numeric: tabular-nums;
 }
 .index-metric { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; font-family: var(--mono); }
@@ -545,11 +547,11 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 .index-raw-table .index-raw-note { font-family: var(--mono); font-size: .7rem; color: var(--muted); margin: 8px 0 0; white-space: normal; }
 
 /* ---------- §02 two independent planes ---------- */
-.plane-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 6px; }
+.plane-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 6px; }
 .plane-panel { min-width: 0; }
 .plane-panel .panel-head { margin-bottom: 8px; }
 .plane-chart-wrap { overflow-x: auto; max-width: 100%; padding-top: 6px; }
-.plane-chart { min-width: 440px; }
+.plane-chart { min-width: 900px; }
 .plane-panel .panel-head .caption { font-size: .68rem; }
 .plane-chart-area { position: relative; }
 .plane-overlay {
@@ -565,9 +567,18 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 .plane-zero-line { position: absolute; left: 34px; right: 0; height: 0; border-top: 2px solid var(--text); z-index: 3; }
 .plane-zero-line span {
   position: absolute; right: 2px; top: 3px; font-family: var(--mono); font-size: 9px;
-  background: var(--surface); padding: 0 3px; color: var(--text);
+  background: var(--surface); padding: 0 3px; color: var(--text); white-space: nowrap;
 }
-.plane-cols { display: flex; align-items: flex-start; gap: 3px; padding-left: 34px; }
+.axis-target-line {
+  position: absolute; left: 34px; right: 0; height: 0; border-top: 2px dashed var(--accent); z-index: 3;
+  pointer-events: none;
+}
+.axis-target-line span {
+  position: absolute; right: 2px; top: 3px; font-family: var(--mono); font-size: 9px; line-height: 1;
+  background: var(--surface); padding: 1px 3px; color: var(--accent-text); white-space: nowrap;
+}
+.plane-zero-line.is-low span, .axis-target-line.is-low span { top: auto; bottom: 3px; }
+.plane-cols { display: flex; align-items: flex-start; gap: 3px; padding-left: 34px; margin-right: var(--plane-label-gutter, 160px); }
 .plane-col {
   flex: 1 1 0; min-width: 0; display: flex; flex-direction: column;
   padding: 0 1px 2px; border-radius: 2px; cursor: default;
@@ -606,10 +617,10 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 }
 .plane-col-label .marker { width: 7px; height: 7px; }
 .plane-col-label .arm-id {
-  font-size: 8px; line-height: 1; color: var(--text); white-space: nowrap;
-  writing-mode: vertical-rl; transform: rotate(180deg); height: 54px; display: block;
+  font-size: 9px; line-height: 1; color: var(--text); white-space: nowrap;
+  writing-mode: vertical-rl; transform: rotate(180deg); height: 64px; display: block;
 }
-.plane-col-val { font-size: 8.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.plane-col-val { font-size: 9px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .plane-col-val.is-capped { color: var(--warn); }
 
 /* ---------- §03 Accuracy & cost ---------- */
@@ -695,12 +706,11 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 .cost-table .cost-num { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
 .cost-local { display: inline; font-family: var(--mono); font-size: .66rem; font-weight: 400; color: var(--muted); white-space: normal; }
 @media (max-width: 900px) {
-  .plane-grid { grid-template-columns: 1fr; }
   .cost-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
   .index-chart { min-width: 960px; }
-  .plane-chart { min-width: 500px; }
+  .plane-chart { min-width: 960px; }
   .accuracy-chart { min-width: 920px; }
   :root { --index-plot-h: 210px; --plane-plot-h: 190px; --accuracy-plot-h: 210px; }
   .index-table { min-width: 960px; }
@@ -710,7 +720,6 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
   .index-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .plane-chart { min-width: 520px; }
   .controls-group-label { font-size: 9px; }
   .index-controls { gap: 6px; }
   body[data-page="details"] .hero.hero-details h1 { font-size: clamp(2.1rem, 11vw, 3rem); }

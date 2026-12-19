@@ -4,12 +4,15 @@
    (data/leaderboard.json) and the raw simulated-cost table from
    data/leaderboard.json, data/field-outcomes.json and data/cost-simulated.json
    using the pure model in assets/model.js (window.MemROIModel) at the saved
-   λ and w (defaults λ=10, w=0.5 from localStorage). Method and data links are
+   λ and k (defaults λ=10, k=1 from localStorage). Method and data links are
    static; the raw table and dynamic metadata need JavaScript. */
 
+const BENCHMARK_VERSION = "1.2.0";
+const METHOD_DATE = "2026-12-18";
 const MODEL = window.MemROIModel;
 const LAMBDA_STORAGE_KEY = "memroi-index-lambda";
 const LEGACY_LAMBDA_STORAGE_KEY = "memroi-roi-lambda";
+const K_STORAGE_KEY = "memroi-index-k";
 
 /* ---------- storage contract (mirrors the main page) ---------- */
 function clampLambda(raw) {
@@ -40,16 +43,16 @@ function storedLambda() {
     return 10;
   } catch (e) { return 10; }
 }
-function clampW(raw) {
+function clampK(raw) {
   if (raw == null) return null;
   const s = String(raw).trim();
   if (s === "") return null;
   const n = Number(s);
-  if (!Number.isFinite(n) || n < 0 || n > 1) return null;
+  if (!Number.isFinite(n) || n < 0.1 || n > 1000) return null;
   return n;
 }
-function storedW() {
-  try { const w = clampW(localStorage.getItem("memroi-index-w")); return w == null ? 0.5 : w; } catch (e) { return 0.5; }
+function storedK() {
+  try { const k = clampK(localStorage.getItem(K_STORAGE_KEY)); return k == null ? 1 : k; } catch (e) { return 1; }
 }
 
 /* ---------- formatting ---------- */
@@ -61,10 +64,12 @@ function fmtIdx(v, digits) {
   if (v == null) return "—";
   return Number(v).toFixed(digits == null ? 1 : digits).replace("-", "−");
 }
-function fmtIdx1(v) { return fmtIdx(v, 1); }
 function fmtIdx2(v) { return fmtIdx(v, 2); }
-function fmtIdx3(v) { return fmtIdx(v, 3); }
-function fmtMult(v) { return v == null ? "—" : Number(v).toFixed(2) + "×"; }
+function fmtRatio(v) {
+  if (v == null || !Number.isFinite(Number(v))) return "—";
+  const n = Number(v);
+  return n.toFixed(Math.abs(n) < 0.1 ? 3 : 2) + "×";
+}
 function fmtPct1Signed(frac) {
   if (frac == null) return "—";
   const v = Number(frac) * 100;
@@ -80,6 +85,7 @@ function fmtT(lam) {
 }
 function fmtMoney(v) { return v == null ? "—" : "$" + Number(v).toFixed(4); }
 function fmtLambda(v) { return v == null ? "—" : String(Number(v)); }
+function fmtK(v) { return v == null ? "—" : String(Number(v)); }
 function corpusShort(v) {
   const m = /v(\d+)$/.exec(String(v || ""));
   return m ? "v" + m[1] : String(v || "");
@@ -115,28 +121,31 @@ function initTheme() {
 }
 function fillIndexSpans() {
   const lam = storedLambda();
-  const w = storedW();
+  const k = storedK();
   document.querySelectorAll(".js-index-lambda").forEach((el) => { el.textContent = fmtLambda(lam); });
-  document.querySelectorAll(".js-index-w").forEach((el) => { el.textContent = Number(w).toFixed(2); });
+  document.querySelectorAll(".js-index-k").forEach((el) => { el.textContent = fmtK(k); });
   document.querySelectorAll(".js-index-t").forEach((el) => { el.textContent = fmtT(lam); });
 }
 
 /* ---------- spec sheet ---------- */
 function renderDetailsSpec(d) {
   const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  const methodLabel = "1.2.0 (index methodology, " + METHOD_DATE + ")";
   setText("sp-arms", String(d.arms_total));
   setText("sp-repeats", String(d.repeats_per_arm));
   setText("sp-fields", String(d.fields_total));
   setText("sp-protocol", "v" + d.protocol_version);
   setText("sp-rubric", "v" + d.rubric_version);
   setText("sp-corpus", corpusShort(d.corpus_version));
-  setText("sp-benchmark", String(d.benchmark_version));
+  setText("sp-benchmark", methodLabel + " · data snapshot of benchmark " + d.benchmark_version +
+    " (" + d.generated_at + ")");
   setText("sp-generated", String(d.generated_at));
   setText("sp-revision", String(d.dataset_revision));
   setText("sp-dataset", MODEL.canonicalDataset(d.dataset));
-  setText("masthead-meta", "Benchmark " + d.benchmark_version + " · " + String(d.dataset_revision).toUpperCase());
+  setText("masthead-meta", "Benchmark " + BENCHMARK_VERSION + " · " + String(d.dataset_revision).toUpperCase());
   setText("details-snapshot-line",
-    "Snapshot generated " + d.generated_at + " from " + MODEL.CANONICAL_DATASET + " @ " + d.dataset_revision +
+    "Benchmark " + BENCHMARK_VERSION + " (index methodology, " + METHOD_DATE + ") · data snapshot of benchmark " +
+    d.benchmark_version + " (" + d.generated_at + ") from " + MODEL.CANONICAL_DATASET + " @ " + d.dataset_revision +
     " · simulated empty-cache prices, judge excluded.");
   document.querySelectorAll(".js-protocol").forEach((el) => { el.textContent = "v" + d.protocol_version; });
   document.querySelectorAll(".js-rubric").forEach((el) => { el.textContent = "v" + d.rubric_version; });
@@ -149,32 +158,31 @@ function renderIndexRaw(idx) {
   if (!rawBody) return;
   if (!idx) { rawBody.innerHTML = ""; return; }
   const allRows = idx.ranked.concat(idx.anchors);
-  const head = ["Arm", "Role / Rank", "P", "W", "U", "Q", "C_build", "C_agent", "buildMult", "agentMult",
-    "S_build", "S_agent", "I_final", "C_build per repeat (5)", "C_agent per repeat (5)", "I_final_r (5)"];
+  const head = ["Arm", "Role / Rank", "P", "W", "U", "Q", "C_build", "C_agent", "agent ×", "build per turn ×",
+    "turn ×", "MemROI Index", "C_build per repeat (5)", "C_agent per repeat (5)", "MemROI Index 5-repeat min–max"];
   const body = allRows.map((r) => {
     const rankLabel = r.rank == null ? r.role : r.rank;
     return "<tr><td>" + esc(r.arm) + "</td><td>" + esc(String(rankLabel)) + "</td>" +
       "<td>" + esc(fmt1(r.P)) + "</td><td>" + esc(fmt1(r.W)) + "</td><td>" + esc(fmt1(r.U)) + "</td>" +
-      "<td>" + esc(fmtIdx3(r.Q)) + "</td>" +
+      "<td>" + esc(fmtPct1Signed(r.Q)) + "</td>" +
       "<td>" + esc(fmtMoney(r.C_build)) + (r.localBuild ? " (local build, no API charge)" : "") + "</td>" +
       "<td>" + esc(fmtMoney(r.C_agent)) + "</td>" +
-      "<td>" + esc(Number(r.buildMult).toFixed(3)) + "</td><td>" + esc(Number(r.agentMult).toFixed(3)) + "</td>" +
-      "<td>" + esc(fmtIdx3(r.S_build)) + "</td><td>" + esc(fmtIdx3(r.S_agent)) + "</td>" +
-      "<td>" + esc(fmtIdx3(r.I_final)) + "</td>" +
-      "<td>" + esc((r.C_build_r || []).map((v) => fmtMoney(v)).join(", ")) + "</td>" +
-      "<td>" + esc((r.C_agent_r || []).map((v) => fmtMoney(v)).join(", ")) + "</td>" +
-      "<td>" + esc(r.I_final_r.map((v) => fmtIdx3(v)).join(", ")) + "</td></tr>";
+      "<td>" + esc(fmtRatio(r.agentX)) + "</td><td>" + esc(fmtRatio(r.buildX)) + "</td>" +
+      "<td>" + esc(fmtRatio(r.turnX)) + "</td>" +
+      "<td>" + esc(fmtIdx2(r.index)) + "</td>" +
+      "<td>" + esc(r.buildRepeat.map((v) => fmtMoney(v)).join(", ")) + "</td>" +
+      "<td>" + esc(r.agentRepeat.map((v) => fmtMoney(v)).join(", ")) + "</td>" +
+      "<td>" + esc(fmtIdx2(r.indexRange.min) + "…" + fmtIdx2(r.indexRange.max)) + "</td></tr>";
   }).join("");
-  const med = idx.medians;
   rawBody.innerHTML = '<table class="index-raw-table"><thead><tr>' +
     head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" + body + "</tbody></table>" +
-    '<p class="index-raw-note">M_build = median(C_build over 13 memory arms, mean fields) = ' + esc(fmtMoney(med.build)) +
-    " · M_agent = median(C_agent over 13 memory arms, mean fields) = " + esc(fmtMoney(med.agent)) +
-    " · λ = " + esc(fmtLambda(idx.lambda)) + ", w = " + esc(Number(idx.w).toFixed(2)) +
+    '<p class="index-raw-note">R = rounds / probes = ' + esc(String(idx.roundsTotal)) + "/" +
+    esc(String(idx.probesTotal)) + " = " + esc(String(idx.turnsPerProbe.toFixed(4))) +
+    " · C_no = " + esc(fmtMoney(idx.noMemoryAgentUsd)) + " (mean agent cost of no_memory, the floor and the scale)" +
+    " · λ = " + esc(fmtLambda(idx.lambda)) + ", k = " + esc(fmtK(idx.k)) +
     ", t = 1 − 1/λ = " + esc(fmtT(idx.lambda)) + " · F = " + esc(String(idx.fieldsTotal)) +
     " fields · 5 repeats · cold-start prefix-cache simulation, simulated empty-cache prices, deterministic, judge excluded." +
-    " S_build = Q ≥ 0 ? 100·Q/D_build : 100·Q·D_build; S_agent = Q ≥ 0 ? 100·Q/D_agent : 100·Q·D_agent; I_final = Q = 0 ? 0 : sign(Q)·|S_build|^(1−w)·|S_agent|^w." +
-    " Headline values use mean fields; per-repeat values use fixed medians from mean fields. Raw data (simulated costs, 5 repeats).</p>";
+    " Headline values use mean fields; per-repeat ranges use the same mean C_no, R and k. Raw data (simulated costs, 5 repeats).</p>";
 }
 function ensureRawHiddenOnError() {
   const body = document.getElementById("index-raw-body");
@@ -273,7 +281,7 @@ function initPage() {
     try {
       MODEL.validateSimulated(d, simRes.value);
       baselineCheck(simRes.value);
-      idx = MODEL.memroiIndex(d, outcomes, simRes.value, { lambda: storedLambda(), w: storedW() });
+      idx = MODEL.memroiIndex(d, outcomes, simRes.value, { lambda: storedLambda(), k: storedK() });
     } catch (e) {
       ensureRawHiddenOnError();
       showSimulatedError();
