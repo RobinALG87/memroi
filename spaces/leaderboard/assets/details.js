@@ -157,6 +157,8 @@ function renderIndexRaw(idx) {
   const rawBody = document.getElementById("index-raw-body");
   if (!rawBody) return;
   if (!idx) { rawBody.innerHTML = ""; return; }
+  document.querySelectorAll(".js-turns-per-probe").forEach((el) => { el.textContent = idx.turnsPerProbe.toFixed(4) + "…"; });
+  document.querySelectorAll(".js-rounds-probes").forEach((el) => { el.textContent = String(idx.roundsTotal) + "/" + String(idx.probesTotal); });
   const allRows = idx.ranked.concat(idx.anchors);
   const head = ["Arm", "Role / Rank", "P", "W", "U", "Q", "C_build", "C_agent", "agent ×", "build per turn ×",
     "turn ×", "MemROI Index", "C_build per repeat (5)", "C_agent per repeat (5)", "MemROI Index 5-repeat min–max"];
