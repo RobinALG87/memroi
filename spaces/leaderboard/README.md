@@ -26,7 +26,7 @@ review. The Space has two static pages:
 - **`details.html` — Method & calculations** (details page): §04 Method,
   §05 Data & links, the snapshot specification, the raw simulated-cost table
   and the data cards. The details page reads the saved λ and k from
-  `localStorage` (defaults λ=10, k=1) only to render its raw table; it works
+  `localStorage` (defaults λ=10, k=1) only to render its current-settings line and its raw table; it works
   independently of the main page.
 
 The leaderboard presents one dimensionless index, the **MemROI Index**, for

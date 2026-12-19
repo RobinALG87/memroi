@@ -5,7 +5,7 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/leaderboard-histogram-dark.png">
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/leaderboard-histogram-light.png">
-      <img src="docs/assets/leaderboard-histogram-light.png" alt="MemROI Index histogram: I_final across 13 memory arms with 5-repeat min-max whiskers, raw_history and no_memory reference lines, cap at -10 (default lambda=10, w=0.50)">
+      <img src="docs/assets/leaderboard-histogram-light.png" alt="MemROI Index histogram across 13 memory arms with 5-repeat min-max whiskers, raw_history and no_memory reference lines, cap at -10 (default λ = 10, measured price ratio k = 1)">
     </picture>
   </a>
 </p>
