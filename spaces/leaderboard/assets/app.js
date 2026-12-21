@@ -8,8 +8,9 @@ if (location.hash === "#method" || location.hash === "#data") {
 /* MemROI Leaderboard: renders data/leaderboard.json (snapshot metadata and arm
    list; derived Space snapshot of revision v9-season1 of dataset
    memroi/memroi-benchmark (provider-reported cost fields omitted)), data/field-outcomes.json (three field outcomes
-   correct / wrong / unknown) and data/cost-simulated.json (simulated
-   empty-cache prices, summary v4, per repeat; judge excluded).
+   correct / wrong / unknown), data/cost-simulated.json (simulated
+   empty-cache prices, summary v4, per repeat; judge excluded) and the optional
+   data/stale-split.json (stale means per arm; missing values degrade to "—").
    All calculations use the pure model in assets/model.js (window.MemROIModel):
    one MemROI Index (100 = ideal memory) for the 13 memory arms and its three
    axes (Q, agent cost against no_memory, build cost per turn), each axis
@@ -73,6 +74,7 @@ const state = {
   data: null,
   simulated: null,
   outcomes: null,
+  stale: null,
   index: null,
   lambdaErr: 10,
   k: 1,
@@ -295,6 +297,7 @@ const INDEX_SORT_KEYS = {
   lever: (r) => (r.lever ? r.lever.index : null),
   accuracy: (r) => r.accuracy,
   errors: (r) => r.errors,
+  stale: (r) => stalePctOf(r),
   unknown: (r) => r.unknown,
 };
 function indexSortedRows(rows) {
@@ -323,6 +326,21 @@ function updateIndexSortHeaders() {
     const arrow = th.querySelector(".sort-arrow");
     if (arrow) arrow.textContent = active ? (state.indexSortDir === 1 ? "▲" : "▼") : "";
   });
+}
+/* Optional stale split: stale_mean per 110 fields (superseded-value answers,
+   a subset of the wrong fields). Missing data or an unclassified arm yields
+   null, rendered as "—"; it never enters the index computation. */
+function staleEntryOf(arm) {
+  return state.stale && typeof state.stale.get === "function" ? state.stale.get(arm) || null : null;
+}
+function stalePctOf(r) {
+  const e = r ? staleEntryOf(r.arm) : null;
+  if (!e) return null;
+  const mean = Number(e.stale_mean);
+  if (!Number.isFinite(mean)) return null;
+  const F = Number(r.F) || 110;
+  if (!(F > 0)) return null;
+  return mean / F;
 }
 function niceIndexTop(v) {
   if (!(v > 0)) return 10;
@@ -483,6 +501,7 @@ function indexRowHtml(r) {
     '" aria-label="' + esc(leverTip(r).split("\n").join(" · ")) + '">' + esc(leverText(r)) + "</td>" +
     '<td class="index-num">' + esc(fmtPct1Signed(r.accuracy)) + "</td>" +
     '<td class="index-num">' + esc(fmtPct1Signed(r.errors)) + "</td>" +
+    '<td class="index-num">' + esc(fmtPct1Signed(stalePctOf(r))) + "</td>" +
     '<td class="index-num">' + esc(fmtPct1Signed(r.unknown)) + "</td></tr>";
 }
 function renderIndexTable() {
@@ -714,17 +733,26 @@ function accuracyRangeText(range) {
       " (not a confidence interval)"
     : "5-repeat accuracy min–max unavailable (not a confidence interval)";
 }
+function staleTipText(r) {
+  const e = r ? staleEntryOf(r.arm) : null;
+  if (!e) return "";
+  return "stale " + fmt1(e.stale_mean) + " per 110 · store-only-old " + fmt1(e.store_only_old_mean) +
+    " · both-present " + fmt1(e.both_present_mean) + " · neither " + fmt1(e.neither_mean) +
+    " · ambiguous " + fmt1(e.ambiguous_mean);
+}
 function accuracyTip(r, range) {
   const F = finiteOrNull(r.F) || 110;
+  const stale = staleTipText(r);
   return r.arm + " · accuracy " + fmtPct1Signed(r.accuracy) + " · P " + fmt1(r.P) + " / " + F +
     " · errors " + fmtPct1Signed(r.errors) + " · unknown " + fmtPct1Signed(r.unknown) +
-    "\n" + accuracyRangeText(range);
+    "\n" + accuracyRangeText(range) + (stale ? "\n" + stale : "");
 }
 function accuracyAria(r, range) {
   const F = finiteOrNull(r.F) || 110;
+  const stale = staleTipText(r);
   return r.arm + ": accuracy " + fmtPct1Signed(r.accuracy) + ", P " + fmt1(r.P) + " / " + F +
     ", errors " + fmtPct1Signed(r.errors) + ", unknown " + fmtPct1Signed(r.unknown) +
-    "; " + accuracyRangeText(range) + ".";
+    "; " + accuracyRangeText(range) + (stale ? "; " + stale : "") + ".";
 }
 function costValueOf(r, kind) {
   return finiteOrNull(kind === "build" ? r.C_build : r.C_agent);
@@ -771,13 +799,20 @@ function accuracyColHtml(r, range) {
   const pPct = Math.max(0, Math.min(100, (p / F) * 100));
   const wPct = Math.max(0, Math.min(100, (w / F) * 100));
   const uPct = Math.max(0, Math.min(100, (u / F) * 100));
+  const staleEntry = staleEntryOf(r.arm);
+  let staleMean = staleEntry ? Number(staleEntry.stale_mean) : 0;
+  if (!Number.isFinite(staleMean) || staleMean < 0) staleMean = 0;
+  if (staleMean > w) staleMean = w;
+  const stalePct = Math.max(0, Math.min(100, (staleMean / F) * 100));
+  const restPct = Math.max(0, Math.min(100, wPct - stalePct));
   const acc = finiteOrNull(r.accuracy);
   return '<div class="accuracy-col" role="listitem" tabindex="0" style="' + armStyle(r) + '" data-arm="' + esc(r.arm) +
     '" data-value="' + (acc == null ? "" : acc.toFixed(4)) +
     '" data-tip="' + esc(accuracyTip(r, range)) + '" aria-label="' + esc(accuracyAria(r, range)) + '">' +
     '<div class="accuracy-col-plot">' +
     '<span class="accuracy-seg accuracy-seg-p" aria-hidden="true" style="bottom:0.000%;height:' + pPct.toFixed(3) + '%"></span>' +
-    '<span class="accuracy-seg accuracy-seg-w" aria-hidden="true" style="bottom:' + pPct.toFixed(3) + '%;height:' + wPct.toFixed(3) + '%"></span>' +
+    (stalePct > 0 ? '<span class="accuracy-seg accuracy-seg-w-stale" aria-hidden="true" style="bottom:' + pPct.toFixed(3) + '%;height:' + stalePct.toFixed(3) + '%"></span>' : "") +
+    '<span class="accuracy-seg accuracy-seg-w" aria-hidden="true" style="bottom:' + (pPct + stalePct).toFixed(3) + '%;height:' + restPct.toFixed(3) + '%"></span>' +
     '<span class="accuracy-seg accuracy-seg-u" aria-hidden="true" style="bottom:' + (pPct + wPct).toFixed(3) + '%;height:' + uPct.toFixed(3) + '%"></span>' +
     "</div>" +
     '<div class="accuracy-col-label">' + markerHtml(r) +
@@ -1074,13 +1109,15 @@ function ensureDynamicEmptyOnError() {
     if (el) el.innerHTML = "";
   }
   state.index = null;
+  state.stale = null;
 }
 Promise.allSettled([
   fetchJson("data/leaderboard.json", "leaderboard"),
   fetchJson("data/field-outcomes.json", "outcomes"),
   fetchJson("data/cost-simulated.json", "simulated"),
+  fetchJson("data/stale-split.json", "stale"),
 ]).then((results) => {
-  const [lbRes, foRes, simRes] = results;
+  const [lbRes, foRes, simRes, staleRes] = results;
   if (lbRes.status !== "fulfilled") {
     ensureDynamicEmptyOnError();
     showLoadError();
@@ -1118,6 +1155,10 @@ Promise.allSettled([
   state.data = d;
   state.outcomes = outcomes;
   state.simulated = simRes.value;
+  state.stale = null;
+  if (staleRes && staleRes.status === "fulfilled" && MODEL && typeof MODEL.parseStaleSplit === "function") {
+    try { state.stale = MODEL.parseStaleSplit(staleRes.value); } catch (e) { state.stale = null; }
+  }
   try {
     refreshDerived();
   } catch (e) {

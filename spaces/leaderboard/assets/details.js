@@ -4,7 +4,8 @@
    (data/leaderboard.json) and the raw simulated-cost table from
    data/leaderboard.json, data/field-outcomes.json and data/cost-simulated.json
    using the pure model in assets/model.js (window.MemROIModel) at the saved
-   λ and k (defaults λ=10, k=1 from localStorage). Method and data links are
+   λ and k (defaults λ=10, k=1 from localStorage), plus the optional stale
+   split table from data/stale-split.json. Method and data links are
    static; the raw table and dynamic metadata need JavaScript. */
 
 const BENCHMARK_VERSION = "1.2.0";
@@ -196,6 +197,30 @@ function ensureRawHiddenOnError() {
   }
 }
 
+/* ---------- stale split table (optional snapshot) ---------- */
+function renderStaleSplit(staleRes) {
+  const bodyEl = document.getElementById("stale-split-body");
+  if (!bodyEl) return;
+  let parsed = null;
+  if (staleRes && staleRes.status === "fulfilled" && MODEL && typeof MODEL.parseStaleSplit === "function") {
+    try { parsed = MODEL.parseStaleSplit(staleRes.value); } catch (e) { parsed = null; }
+  }
+  if (!parsed || !Array.isArray(parsed.arms) || !parsed.arms.length) {
+    bodyEl.innerHTML = '<p class="index-raw-note">Stale split unavailable.</p>';
+    return;
+  }
+  const head = ["Arm", "Stale", "Store only old", "Both present", "Neither", "Ambiguous"];
+  const rows = parsed.arms.map((e) => "<tr><td>" + esc(e.arm) + "</td>" +
+    "<td>" + esc(fmt1(e.stale_mean)) + "</td>" +
+    "<td>" + esc(fmt1(e.store_only_old_mean)) + "</td>" +
+    "<td>" + esc(fmt1(e.both_present_mean)) + "</td>" +
+    "<td>" + esc(fmt1(e.neither_mean)) + "</td>" +
+    "<td>" + esc(fmt1(e.ambiguous_mean)) + "</td></tr>").join("");
+  bodyEl.innerHTML = '<table class="index-raw-table stale-split-table"><thead><tr>' +
+    head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" + rows + "</tbody></table>" +
+    '<p class="index-raw-note">Means per 110 fields, mean of 5 repeats · stale = store only old + both present + neither + ambiguous · stale is a subset of W (wrong).</p>';
+}
+
 /* ---------- notices / hash ---------- */
 function showNotice(id, shown) {
   const el = document.getElementById(id);
@@ -252,8 +277,10 @@ function initPage() {
     fetchJson("data/leaderboard.json", "leaderboard"),
     fetchJson("data/field-outcomes.json", "outcomes"),
     fetchJson("data/cost-simulated.json", "simulated"),
+    fetchJson("data/stale-split.json", "stale"),
   ]).then((results) => {
-    const [lbRes, foRes, simRes] = results;
+    const [lbRes, foRes, simRes, staleRes] = results;
+    try { renderStaleSplit(staleRes); } catch (e) { /* stale table keeps its static caption */ }
     if (lbRes.status !== "fulfilled") {
       ensureRawHiddenOnError();
       showLoadError();

@@ -344,12 +344,14 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
   --accuracy-plot-h: 250px;
   --accuracy-p: #5CC08A;
   --accuracy-w: #F06A4A;
+  --accuracy-w-stale: #B23A22;
   --accuracy-u: #8E98A8;
 }
 [data-theme="light"] {
   --index-whisker-in: rgba(255, 255, 255, .95);
   --accuracy-p: #2E7D4F;
   --accuracy-w: #D4472B;
+  --accuracy-w-stale: #8F2D16;
   --accuracy-u: #7A7468;
 }
 .index-panel { margin-top: 6px; min-width: 0; }
@@ -629,6 +631,13 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 .accuracy-swatch { display: inline-block; width: 14px; height: 11px; vertical-align: middle; border-radius: 1px; }
 .accuracy-swatch-p { background: var(--accuracy-p); }
 .accuracy-swatch-w { background: var(--accuracy-w); }
+.accuracy-swatch-w-stale {
+  background-color: var(--accuracy-w-stale);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Cpath d='M0 7 L7 0' stroke='rgba(255,255,255,0.38)' stroke-width='2'/%3E%3C/svg%3E");
+}
+[data-theme="light"] .accuracy-swatch-w-stale {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Cpath d='M0 7 L7 0' stroke='%23FAF7EF' stroke-opacity='0.55' stroke-width='2'/%3E%3C/svg%3E");
+}
 .accuracy-swatch-u { background: var(--accuracy-u); }
 .accuracy-chart-wrap { overflow-x: auto; max-width: 100%; margin: 4px 0 0; padding-top: 8px; }
 .accuracy-chart { min-width: 900px; }
@@ -658,7 +667,16 @@ body[data-page="details"] .limitations li { overflow-wrap: anywhere; }
 }
 .accuracy-seg-p { background: var(--accuracy-p); border-radius: 2px 2px 0 0; }
 .accuracy-seg-w { background: var(--accuracy-w); }
+.accuracy-seg-w-stale {
+  background-color: var(--accuracy-w-stale);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Cpath d='M0 7 L7 0' stroke='rgba(255,255,255,0.38)' stroke-width='2'/%3E%3C/svg%3E");
+}
+[data-theme="light"] .accuracy-seg-w-stale {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7'%3E%3Cpath d='M0 7 L7 0' stroke='%23FAF7EF' stroke-opacity='0.55' stroke-width='2'/%3E%3C/svg%3E");
+}
 .accuracy-seg-u { background: var(--accuracy-u); border-radius: 2px 2px 0 0; }
+.stale-split { margin-top: 22px; }
+.stale-split-body { margin-top: 8px; }
 .accuracy-col-label {
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 6px 0 2px; min-width: 0; text-align: center;

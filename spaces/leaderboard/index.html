@@ -87,6 +87,7 @@
           <a href="data/leaderboard.csv">leaderboard.csv</a> ·
           <a href="data/leaderboard.json">leaderboard.json</a> ·
           <a href="data/field-outcomes.json">field-outcomes.json</a> ·
+          <a href="data/stale-split.json">stale-split.json</a> ·
           <a href="data/cost-simulated.json">cost-simulated.json</a> ·
           <a href="details.html">method and data</a> ·
           canonical copies in the dataset:
@@ -143,13 +144,14 @@
         <table id="index-table" class="index-table">
           <colgroup>
             <col style="width:5%">
-            <col style="width:16%">
-            <col style="width:11%">
-            <col style="width:8%">
-            <col style="width:9%">
-            <col style="width:9%">
-            <col style="width:8%">
+            <col style="width:14%">
             <col style="width:10%">
+            <col style="width:8%">
+            <col style="width:8%">
+            <col style="width:8%">
+            <col style="width:7%">
+            <col style="width:8%">
+            <col style="width:8%">
             <col style="width:8%">
             <col style="width:8%">
             <col style="width:8%">
@@ -166,6 +168,7 @@
               <th scope="col" data-index-sort="lever"><button type="button" data-index-sortbtn="lever">Biggest lever <span class="sort-arrow" aria-hidden="true"></span></button></th>
               <th scope="col" data-index-sort="accuracy"><button type="button" data-index-sortbtn="accuracy">Accuracy % <span class="sort-arrow" aria-hidden="true"></span></button></th>
               <th scope="col" data-index-sort="errors"><button type="button" data-index-sortbtn="errors">Errors % <span class="sort-arrow" aria-hidden="true"></span></button></th>
+              <th scope="col" data-index-sort="stale"><button type="button" data-index-sortbtn="stale">Stale % <span class="sort-arrow" aria-hidden="true"></span></button></th>
               <th scope="col" data-index-sort="unknown"><button type="button" data-index-sortbtn="unknown">Unknown % <span class="sort-arrow" aria-hidden="true"></span></button></th>
             </tr>
           </thead>
@@ -222,6 +225,7 @@
       <div class="accuracy-legend shape-legend" id="accuracy-legend" aria-label="Accuracy stack legend">
         <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-p" aria-hidden="true"></span>P correct</span>
         <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-w" aria-hidden="true"></span>W errors</span>
+        <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-w-stale" aria-hidden="true"></span>W stale (subset of W)</span>
         <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-u" aria-hidden="true"></span>U unknown</span>
       </div>
       <div class="accuracy-chart-wrap">

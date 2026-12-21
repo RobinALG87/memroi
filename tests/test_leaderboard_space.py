@@ -547,7 +547,7 @@ def test_required_space_texts_and_structure():
         assert title in axes_html, title
     assert axes_html.count('class="panel plane-panel"') == 3
     assert "plane-grid" in axes_html
-    # Main table columns in exact order, 11 columns, sort keys
+    # Main table columns in exact order, 12 columns, sort keys
     table_start = index_html.index('<table id="index-table"')
     table_head = index_html[table_start : index_html.index("</thead>", table_start)]
     columns = [
@@ -561,15 +561,16 @@ def test_required_space_texts_and_structure():
         "Biggest lever",
         "Accuracy %",
         "Errors %",
+        "Stale %",
         "Unknown %",
     ]
     positions = [table_head.index(col) for col in columns]
     assert positions == sorted(positions), "index table column order"
-    assert table_head.count("data-index-sortbtn=") == 11
-    for key in ("rank", "arm", "index", "Q", "agentX", "buildX", "turnX", "lever", "accuracy", "errors", "unknown"):
+    assert table_head.count("data-index-sortbtn=") == 12
+    for key in ("rank", "arm", "index", "Q", "agentX", "buildX", "turnX", "lever", "accuracy", "errors", "stale", "unknown"):
         assert f'data-index-sortbtn="{key}"' in table_head, key
     table_full = index_html[table_start : index_html.index("</table>", table_start)]
-    assert table_full.count("<col ") == 11
+    assert table_full.count("<col ") == 12
     # Controls: λ presets 2/5/10/20 (no preset 1), custom input min=1; k input and presets
     for lam in ("2", "5", "10", "20"):
         assert f'data-lambda-preset="{lam}"' in index_html, lam
@@ -2601,6 +2602,56 @@ def test_accuracy_cost_data_contract():
             for arm in memory:
                 for field in invariant_keys:
                     assert rows_now[arm][field] == default[arm][field], (key, arm, field)
+
+
+def test_stale_split_snapshot_contract():
+    stale = _load("stale-split.json")
+    lb, fo, _sim = _validate_files()
+    assert stale["fields_total"] == 110
+    assert stale["repeats_per_arm"] == 5
+    assert stale["arms_total"] == 13
+    assert stale["dataset_revision"] == lb["dataset_revision"]
+    by = {a["arm"]: a for a in stale["arms"]}
+    memory = [a["arm"] for a in lb["arms"] if a["arm"] not in ("raw_history", "no_memory")]
+    assert set(by) == set(memory) and len(by) == 13
+    assert "raw_history" not in by and "no_memory" not in by
+    fo_by = {a["arm"]: a for a in fo["arms"]}
+    split_keys = ("store_only_old", "both_present", "neither", "ambiguous")
+    totals = {k: 0 for k in split_keys}
+    for arm in memory:
+        e = by[arm]
+        assert e["repeats"] == 5
+        for key in ("stale_mean",) + tuple(f"{k}_mean" for k in split_keys):
+            assert math.isfinite(e[key]) and 0 <= e[key] <= 110, (arm, key)
+        split = sum(e[f"{k}_mean"] for k in split_keys)
+        assert abs(split - e["stale_mean"]) < 0.02, arm
+        # stale is a subset of the wrong fields (P + W + U accounting unchanged)
+        assert e["stale_mean"] <= fo_by[arm]["incorrect_mean"] + 1e-9, arm
+        assert len(e["stale_per_run"]) == 5
+        assert abs(statistics.mean(e["stale_per_run"]) - e["stale_mean"]) < 0.02, arm
+        for k in split_keys:
+            assert len(e[f"{k}_per_run"]) == 5, (arm, k)
+            totals[k] += sum(e[f"{k}_per_run"])
+    assert totals == {
+        "store_only_old": 109,
+        "both_present": 105,
+        "neither": 18,
+        "ambiguous": 5,
+    }
+    assert by["supermemory"]["stale_mean"] == 19.4
+    assert by["cognee"]["stale_mean"] == 6.8
+    assert by["langmem"]["stale_mean"] == 0.0
+    assert by["ledgermind"]["stale_mean"] == 0.0
+    index_html = (SPACE / "index.html").read_text(encoding="utf-8")
+    details_html = (SPACE / "details.html").read_text(encoding="utf-8")
+    app = (ASSETS / "app.js").read_text(encoding="utf-8")
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    assert "Stale %" in index_html
+    assert "W stale (subset of W)" in index_html
+    assert "accuracy-seg-w-stale" in app and "accuracy-swatch-w-stale" in style
+    assert "accuracy-seg-w-stale" in style and "accuracy-swatch-w-stale" in index_html
+    assert "Stale split" in details_html and "subset of W (wrong)" in details_html
+    assert "data/stale-split.json" in app and "data/stale-split.json" in details_html
 
 
 def test_removing_cost_simulated_breaks_check():

@@ -64,7 +64,7 @@ name).
    chart is the sortable main table, default MemROI Index descending, with the
    columns `Rank`, `Arm`, `MemROI Index` (with its 5-repeat range), `Q %`,
    `Agent × no_memory`, `Build per turn ×`, `Turn ×`, `Biggest lever`,
-   `Accuracy %`, `Errors %` and `Unknown %`. `aria-sort` marks the active
+   `Accuracy %`, `Errors %`, `Stale %` and `Unknown %`. `aria-sort` marks the active
    column. `Biggest lever` shows the axis (`accuracy`, `build` or `agent`) and
    the what-if index with that axis made ideal, for example `build → 56.3`;
    its tooltip and aria read `if build cost were 0: 56.30`. Reference anchors
@@ -92,8 +92,11 @@ name).
    `raw_history` and `no_memory` are excluded). Accuracy is stacked `P / W / U`
    with `P + W + U = 110` fields, sorted by accuracy descending (best left; tie-break
    errors ascending, unknown ascending, then arm name), with `X / 110` and
-   percentage labels, a three-segment legend and an axis 0–110. Tooltips and
-   aria show accuracy, `P / 110`, errors, unknown and the 5-repeat accuracy
+   percentage labels, a legend with the stale sub-segment (`W stale (subset of W)`,
+   shown in a darker shade inside W) and an axis 0–110. Tooltips and
+   aria show accuracy, `P / 110`, errors, unknown, the stale detail for the arm
+   (stale mean per 110 and the store-only-old / both-present / neither /
+   ambiguous means) and the 5-repeat accuracy
    `min–max` from the per-repeat outcomes (not a confidence interval). The
    `Memory formation cost` table lists `Arm`, `Mean`, `5-repeat min–max` and
    `Build per turn ×`; `sqlite_fts5` shows `$0 · local build (no API charge)`.
@@ -213,9 +216,40 @@ built-in arms) have a local build (no API charge) priced at $0, and that $0
 enters the formulas as its `C_build`. `C_build` includes every memory-leg LLM
 call, including calls made while answering probes, and all of it is divided by R.
 
+## Stale split
+
+`Stale %` in §01 is `stale_mean / 110 × 100` for the arm: the share of fields
+where the answer used a superseded value. Stale is a subset of W (wrong), so
+it explains part of `Errors %` and never enters the index, Q or the
+`P + W + U = 110` accounting — those are unchanged. The four-way split
+(`store_only_old`, `both_present`, `neither`, `ambiguous`) is detail only: it
+appears in the §03 tooltip and in the Stale split table on `details.html`,
+not as extra §01 columns. `raw_history` and `no_memory` are not in
+`stale-split.json` and are not classified (the stale values are defined for
+the 13 ranked memory arms); no Stale cell is rendered for them.
+
+`data/stale-split.json` mirrors `field-outcomes.json` (means and per-run
+counts per arm over 5 repeats, `fields_total` 110) and is derived unchanged
+from the stale-split analysis summary (237 classified fields across 13 arms;
+Groq case kept under the mechanical presence-based convention). Provenance:
+an offline classification script over the published protocol-v9 bundles
+(`memroi/memroi-benchmark` at revision `v9-season1`); the script and its
+working files live in the git-ignored `.opencode/analysis/stale-split/`
+directory, so the provenance is described here in words rather than linked —
+the published bundles in the dataset are the reproducible input. The
+classification is presence-based: for each wrong field it records whether the
+old value, the current value, both or neither appeared in the memory shown
+to the agent; ambiguous fields are counted in the stale total, kept as a
+separate category listed for review, and excluded from the confident
+store/agent split. Loading is optional: if `stale-split.json` fails to load
+or validate, the Stale % cells show `—`, the §03 stale shading and tooltip
+detail are omitted, the details stale table shows a short unavailable note,
+and the rest of both pages work as before (no error notice).
+
 ## Error states
 
-Both pages load three JSON snapshots with `Promise.allSettled` and show a
+Both pages load three required JSON snapshots plus the optional
+`data/stale-split.json` with `Promise.allSettled` and show a
 page-specific notice if a file is missing, malformed or fails validation:
 `#load-error`, `#field-outcomes-error`, `#cost-simulated-error` on
 `index.html`; `#details-load-error`, `#details-outcomes-error`,
@@ -238,7 +272,8 @@ The leaderboard copies under `data/` on this Space are derived display snapshots
 of that revision with the unused provider-reported cost fields omitted, while the
 complete canonical files remain in the dataset; `data/field-outcomes.json` and
 `data/cost-simulated.json` are derived snapshots of the same revision (not
-canonical dataset files). The immutable JSON snapshots keep the historical field
+canonical dataset files), and `data/stale-split.json` is the optional derived
+stale classification snapshot of the same revision (see Stale split above). The immutable JSON snapshots keep the historical field
 `"dataset": "memroi/memroi-runs"`; the canonical dataset name is now
 `memroi/memroi-benchmark` (renamed from `memroi/memroi-runs` on 2026-12-16; old
 links redirect), and the page displays the canonical name and explains the

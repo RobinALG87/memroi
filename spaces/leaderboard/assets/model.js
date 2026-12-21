@@ -222,6 +222,62 @@ function validateSimulated(lb, sim) {
   return byArm;
 }
 
+/* Optional stale-split snapshot (data/stale-split.json): per-arm stale means
+   (superseded-value answers, a subset of the wrong fields) and the four-way
+   presence split. This is display-only data loading: it does not enter the
+   index, Q or the P + W + U validation above. Returns a Map keyed by arm
+   (entry -> normalized means), with .fields_total and .arms (file order). */
+function parseStaleSplit(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("stale-split: snapshot must be a JSON object");
+  }
+  if (!Array.isArray(raw.arms)) throw new Error("stale-split: missing arms");
+  const F = raw.fields_total == null ? FIELDS_DEFAULT : Number(raw.fields_total);
+  if (F !== FIELDS_DEFAULT) {
+    throw new Error("stale-split: fields_total must be " + FIELDS_DEFAULT);
+  }
+  const byArm = new Map();
+  const arms = [];
+  const meanKeys = ["stale_mean", "store_only_old_mean", "both_present_mean", "neither_mean", "ambiguous_mean"];
+  for (const entry of raw.arms) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || typeof entry.arm !== "string" || !entry.arm) {
+      throw new Error("stale-split: each arm entry must have an arm name");
+    }
+    const out = { arm: entry.arm };
+    for (const key of meanKeys) {
+      const v = Number(entry[key]);
+      if (!Number.isFinite(v) || v < 0 || v > F) {
+        throw new Error("stale-split: " + entry.arm + " " + key + " must be a finite number within 0.." + F);
+      }
+      out[key] = v;
+    }
+    const split = out.store_only_old_mean + out.both_present_mean + out.neither_mean + out.ambiguous_mean;
+    if (Math.abs(split - out.stale_mean) > 0.11) {
+      throw new Error("stale-split: " + entry.arm + " split means do not sum to stale_mean");
+    }
+    const perRun = entry.stale_per_run;
+    if (perRun != null) {
+      if (!Array.isArray(perRun)) {
+        throw new Error("stale-split: " + entry.arm + " stale_per_run must be an array");
+      }
+      out.stale_per_run = perRun.map((v, i) => {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0 || n > F) {
+          throw new Error("stale-split: " + entry.arm + " stale_per_run[" + i + "] must be within 0.." + F);
+        }
+        return n;
+      });
+    } else {
+      out.stale_per_run = [];
+    }
+    byArm.set(entry.arm, out);
+    arms.push(out);
+  }
+  byArm.fields_total = F;
+  byArm.arms = arms;
+  return byArm;
+}
+
 function meanOf(arr) {
   if (!arr || !arr.length) return 0;
   let s = 0;
@@ -539,7 +595,7 @@ const model = {
   CANONICAL_DATASET, HISTORICAL_DATASET, DATASET_ALIASES, FIELDS_DEFAULT,
   GENERATED_BY, SCHEMA_VERSION,
   canonicalDataset, roleOf, meanOf, minOf, maxOf,
-  validateOutcomes, validateSimulated,
+  validateOutcomes, validateSimulated, parseStaleSplit,
   INDEX_DEFAULTS, INDEX_LAMBDA_PRESETS, INDEX_K_PRESETS, ROUNDS_TOTAL,
   compareIndexRows, indexValue, indexRangeOf,
   memroiIndex, sortAxisRows,
