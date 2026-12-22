@@ -830,10 +830,10 @@ def test_resume_skips_complete_and_retries_only_digest_of_g7(
         Path(c["argv"][c["argv"].index("--config") + 1]).name
         for c in fake_process.runner_calls()
     ]
-    # Baselines and mem0 runners were NOT rerun; the other 12 steps ran.
+    # Baselines and mem0 runners were NOT rerun; the other 13 steps ran.
     assert "baselines.json" not in runner_configs
     assert "mem0.json" not in runner_configs
-    assert len(runner_configs) == 12
+    assert len(runner_configs) == 13
     publish_bundles = [c["argv"][-1] for c in fake_process.digest_calls("publish")]
     # Publish ids are runs-root-relative, never absolute.
     assert (
@@ -868,7 +868,7 @@ def test_resume_skips_owner_skipped_step_without_launching(
         for c in fake_process.runner_calls()
     ]
     assert "honcho.json" not in runner_configs
-    assert len(runner_configs) == 13
+    assert len(runner_configs) == 14
     out = capsys.readouterr().out
     assert "STEP honcho SKIP (skipped-by-owner" in out
     assert "1 skipped-by-owner" in out

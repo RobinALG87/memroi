@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-17",
+  "generated_at": "2026-12-22",
   "dataset": "memroi/memroi-runs",
   "dataset_revision": "v9-season1",
   "benchmark_version": "1.0.1",
@@ -8,26 +8,26 @@
   "rubric_version": 3,
   "corpus_version": "3-long-history-actions-memory-necessary-v5",
   "repeats_per_arm": 5,
-  "arms_total": 15,
-  "bundles_total": 75,
+  "arms_total": 16,
+  "bundles_total": 80,
   "fields_total": 110,
   "probes_total": 24,
   "headline_metric": "judged_fields_correct_mean (semantic judge upgrade-only over literal pre-filter)",
   "manual_audit": {
     "artifact": "analysis/manual_judge_audit_summary.json",
-    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values)",
-    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs)",
-    "scope": "all 75 bundles; 650 judged field rows (443 judge upgrades + 207 judge refusals), including raw_history parsed with strict=False",
+    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*)",
+    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore)",
+    "scope": "all 80 bundles; 694 judged field rows (480 judge upgrades + 214 judge refusals), including raw_history parsed with strict=False",
     "score": {
-      "labeled": 650,
-      "agreement": 0.9354,
-      "cohen_kappa": 0.8431,
-      "upgrade_precision": 0.9977,
+      "labeled": 694,
+      "agreement": 0.9366,
+      "cohen_kappa": 0.8437,
+      "upgrade_precision": 0.9938,
       "confusion": {
-        "human_correct__judge_correct": 442,
+        "human_correct__judge_correct": 477,
         "human_correct__judge_incorrect": 41,
-        "human_incorrect__judge_correct": 1,
-        "human_incorrect__judge_incorrect": 166
+        "human_incorrect__judge_correct": 3,
+        "human_incorrect__judge_incorrect": 173
       }
     }
   },
@@ -37,10 +37,11 @@
       "71fd85387aeca959dd6e524da8a637931920a544f745c43558a02dc34d147256": 56,
       "a239e17853930d7393b5943b51d28a36eaabe5f0f2e81ca130378ca9f5f4b0d4": 5,
       "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
-      "e53c5aa80560f67ad07a42becbf7a3bb992f6617ada5fba262ce15f88e0bf4c8": 5
+      "e53c5aa80560f67ad07a42becbf7a3bb992f6617ada5fba262ce15f88e0bf4c8": 5,
+      "886d0a86d634379834395da6290b62f98e8a444a9f5118bcf5c4e38df257f5f7": 5
     },
     "manifest_git_dirty_bundles": 54,
-    "manifest_git_clean_bundles": 21
+    "manifest_git_clean_bundles": 26
   },
   "arms": [
     {
@@ -93,6 +94,55 @@
       "rank": 1
     },
     {
+      "arm": "mnemocore",
+      "repeats": 5,
+      "fields_total": 110,
+      "probes_total": 24,
+      "judged_fields_correct_mean": 107.6,
+      "judged_field_accuracy": 0.9782,
+      "judged_fields_correct_min": 107,
+      "judged_fields_correct_max": 109,
+      "judged_fields_correct_per_repeat": [
+        107,
+        108,
+        107,
+        109,
+        107
+      ],
+      "judged_probes_passed_mean": 21.6,
+      "judged_probes_passed_per_repeat": [
+        21,
+        22,
+        21,
+        23,
+        21
+      ],
+      "manual_fields_correct_mean": 107.2,
+      "manual_field_accuracy": 0.9745,
+      "manual_fields_correct_per_repeat": [
+        106,
+        107,
+        107,
+        109,
+        107
+      ],
+      "manual_probes_passed_mean": 21.2,
+      "manual_probes_passed_per_repeat": [
+        20,
+        21,
+        21,
+        23,
+        21
+      ],
+      "manual_delta_fields_mean": -0.4,
+      "literal_fields_correct_mean": 100.2,
+      "judge_upgraded_mean": 7.4,
+      "memory_cost_status": [
+        "not_applicable"
+      ],
+      "rank": 2
+    },
+    {
       "arm": "claude_mem",
       "repeats": 5,
       "fields_total": 110,
@@ -139,7 +189,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 2
+      "rank": 3
     },
     {
       "arm": "ledgermind",
@@ -188,7 +238,7 @@
       "memory_cost_status": [
         "metered_gateway_decision_telemetry"
       ],
-      "rank": 3
+      "rank": 4
     },
     {
       "arm": "langmem",
@@ -237,7 +287,7 @@
       "memory_cost_status": [
         "metered_generation_gate"
       ],
-      "rank": 4
+      "rank": 5
     },
     {
       "arm": "honcho",
@@ -286,7 +336,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 5
+      "rank": 6
     },
     {
       "arm": "hindsight",
@@ -335,7 +385,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 6
+      "rank": 7
     },
     {
       "arm": "reme",
@@ -384,7 +434,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 7
+      "rank": 8
     },
     {
       "arm": "graphiti",
@@ -433,7 +483,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 8
+      "rank": 9
     },
     {
       "arm": "sqlite_fts5",
@@ -482,7 +532,7 @@
       "memory_cost_status": [
         "not_applicable"
       ],
-      "rank": 9
+      "rank": 10
     },
     {
       "arm": "mem0_oss",
@@ -531,7 +581,7 @@
       "memory_cost_status": [
         "metered_generation_gate"
       ],
-      "rank": 10
+      "rank": 11
     },
     {
       "arm": "cognee",
@@ -580,7 +630,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 11
+      "rank": 12
     },
     {
       "arm": "letta",
@@ -629,7 +679,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 12
+      "rank": 13
     },
     {
       "arm": "supermemory",
@@ -678,7 +728,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 13
+      "rank": 14
     },
     {
       "arm": "memobase",
@@ -727,7 +777,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 14
+      "rank": 15
     },
     {
       "arm": "no_memory",
@@ -776,7 +826,7 @@
       "memory_cost_status": [
         "not_applicable"
       ],
-      "rank": 15
+      "rank": 16
     }
   ]
 }

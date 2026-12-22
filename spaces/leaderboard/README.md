@@ -30,7 +30,7 @@ review. The Space has two static pages:
   independently of the main page.
 
 The leaderboard presents one dimensionless index, the **MemROI Index**, for
-the 13 memory arms. It is a distance to an ideal memory that scores exactly
+the 14 memory arms. It is a distance to an ideal memory that scores exactly
 100 (accuracy of `raw_history`, a local build at zero cost, and the agent
 cost of `no_memory`). Three axes show where each arm loses points: accuracy
 Q, agent cost against `no_memory` and build cost per agent turn. The page
@@ -40,11 +40,11 @@ Accuracy on this Space comes solely from the independent rubric review of
 recorded values (reviewer model: `opencode/deepseek-v4.1-flash`, 2026-12-15;
 honcho re-runs 2026-12-17), averaged over the 5 repeats. The judged rows were
 reviewed by a language model against the rubric's field definitions and
-accepted values (scope: all 75 bundles, 650 judged field rows — 443 judge
-upgrades and 207 judge refusals); this is not a human judge audit, and a
+accepted values (scope: all 80 bundles, 694 judged field rows — 480 judge
+upgrades and 214 judge refusals; mnemocore repeats reviewed 2026-12-22); this is not a human judge audit, and a
 separate human judge audit has not been conducted. Every field has three
 outcomes — correct, wrong or unknown — carried by the derived snapshot
-`data/field-outcomes.json` (means and per-repeat counts for all 15 arms ×
+`data/field-outcomes.json` (means and per-repeat counts for all 16 arms ×
 5 repeats × 110 fields, derived from the published judge-audit sidecars in
 the dataset; the JSON key `manual_fields_correct_mean` keeps its original
 name).
@@ -53,7 +53,7 @@ name).
 
 **Main page (`index.html`)**
 
-1. **01 MemROI Index** — one index for the 13 memory arms at the current λ
+1. **01 MemROI Index** — one index for the 14 memory arms at the current λ
    and k. A short intro and a compact legend state that the arms are sorted
    by the MemROI Index descending (best left), that 100 is the ideal memory,
    that whiskers are the 5-repeat `min–max` range (not a confidence interval)
@@ -73,7 +73,7 @@ name).
    their index, Q %, agent ×, build per turn × and turn ×; they are not ranked.
    The main page has no Method, Limitations, specification sheet or data grid;
    those live on `details.html`.
-2. **02 Where to improve — three axes** (`#axes`) — three charts, one per row at full container width on every screen size, for the same 13 memory arms, each sorted
+2. **02 Where to improve — three axes** (`#axes`) — three charts, one per row at full container width on every screen size, for the same 14 memory arms, each sorted
    independently by its own value (best left first), using the same whisker,
    cap and tooltip rules:
    - `Accuracy — Q %` (`#axis-accuracy-chart`), sorted by Q descending; the
@@ -88,7 +88,7 @@ name).
    and §03. A tooltip that mentions a rank means the §01 model rank, not an
    axis rank. λ and k update §01–§02 live.
 3. **03 Accuracy & cost** — a stacked accuracy histogram and two cost tables
-   for the 13 memory arms only (`role === "memory"`; reference anchors
+   for the 14 memory arms only (`role === "memory"`; reference anchors
    `raw_history` and `no_memory` are excluded). Accuracy is stacked `P / W / U`
    with `P + W + U = 110` fields, sorted by accuracy descending (best left; tie-break
    errors ascending, unknown ascending, then arm name), with `X / 110` and
@@ -185,7 +185,7 @@ computed from the mean fields and are not replaced by the mean of repeats.
 The **biggest lever** is the largest of three what-if indices with one axis
 made ideal: accuracy (`100 / √turn ×`), build (`C_build → 0`) and agent
 (`C_agent → C_no`); ties keep the order accuracy, build, agent. Ranks 1..13
-are over the 13 memory arms, ordered by index descending, then Q descending,
+are over the 14 memory arms, ordered by index descending, then Q descending,
 then turn × ascending, then arm name.
 
 The square root makes the index the geometric mean of accuracy (`100·Q`) and
@@ -231,7 +231,7 @@ the 13 ranked memory arms); no Stale cell is rendered for them.
 
 `data/stale-split.json` mirrors `field-outcomes.json` (means and per-run
 counts per arm over 5 repeats, `fields_total` 110) and is derived unchanged
-from the stale-split analysis summary (237 classified fields across 13 arms;
+from the stale-split analysis summary (242 classified fields across 14 arms;
 Groq case kept under the mechanical presence-based convention). Provenance:
 an offline classification script over the published protocol-v9 bundles
 (`memroi/memroi-benchmark` at revision `v9-season1`); the script and its

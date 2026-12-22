@@ -1,11 +1,55 @@
 {
-  "arms_total": 13,
+  "arms_total": 14,
   "repeats_per_arm": 5,
   "fields_total": 110,
   "dataset": "memroi/memroi-benchmark",
   "dataset_revision": "v9-season1",
   "derived_from": "stale-split offline classification of published protocol-v9 bundles (presence-based)",
   "arms": [
+    {
+      "arm": "mnemocore",
+      "repeats": 5,
+      "stale_mean": 1.0,
+      "store_only_old_mean": 1.0,
+      "both_present_mean": 0.0,
+      "neither_mean": 0.0,
+      "ambiguous_mean": 0.0,
+      "stale_per_run": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "store_only_old_per_run": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "both_present_per_run": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "neither_per_run": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ambiguous_per_run": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
     {
       "arm": "claude_mem",
       "repeats": 5,

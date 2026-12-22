@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history.",
+  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history. 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-22) were added 2026-12-22 as a simple addition to revision v9-season1 (no new revision).",
   "bundles": [
     {
       "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/no_memory",
@@ -1309,6 +1309,66 @@
         "calls.jsonl": "6272457789ff04e299bf6822600e0cc81871ae29051d937ff8e91e601ea68524"
       },
       "digest": "bd0be4e65da331723582ada26ab63c8a83052bde4c30bee2c999fed8924953e5"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r1-2026-12-22/all-live-mnemocore/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "00edac50f3843133a53d10f8190bd5b9d6e858cefc6a8009f642e5fd636be41f",
+        "metrics.json": "ad0311b7d58522ec38f22722161d5986744d0261bb60f19233862cd56c37a4fd",
+        "probes.jsonl": "8f998f698b131b6154f2fde85ab424a85af707b4f505bf131e4a1ff37134fb83",
+        "calls.jsonl": "dc24777fdd435d02fc29583f72cc1980f9cc2250af5c47fcae322ea6bfc8144e"
+      },
+      "digest": "58aab351d6a96b9b259d5140abba2e448a88c65415f14ae70a8d5b319091ba16"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r2-2026-12-22/all-live-mnemocore/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "fd0ad0ee81e9aef8a8c889a981c82522c75914da93d3dc2655ba78e9783e2c6b",
+        "metrics.json": "1d4505c266f199349a6ca7e002fd3b9a1c1b7473704e6370736607d07c0fa0db",
+        "probes.jsonl": "f40b4373aa3eacf33680d86b88dcdc58601588e49edfabb681a1fd5d66c0af69",
+        "calls.jsonl": "4458addad7c71747ee992aef786ad8f1d214b537ca6275a82d846a199984dce8"
+      },
+      "digest": "fd793525ba549d9819dea8cb93289832fe3d3837887f466b05ed05b3b764e68b"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r3-2026-12-22/all-live-mnemocore/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "7484487ad353ee7cb1b27c1e287303d687f3411b020a97a12ed0e861a74a4e0f",
+        "metrics.json": "fcf13f03ef8fed3741608bcbc8b37cafc4955a59e65aa6664b6f46374d631f16",
+        "probes.jsonl": "a63982f6a110555e7075475a70181599696f0c60815be9f87b5f7bf3d732bb34",
+        "calls.jsonl": "e0db945d149801c4c6b405fdd06d4b292ddeaadb160d82c2b4202a38e09fce8c"
+      },
+      "digest": "ecc00697aae549c197d6c41e783f5018cafc5a1186197021f38575d4d391411b"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r4-2026-12-22/all-live-mnemocore/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "1aed0ddb763fdfa557163eac7c8a20d30272b9e11a6c5240d54eea71a09cb22a",
+        "metrics.json": "5684f3b5ff598e78bb594b96ae31a3a4c4660d1e53c3c1af2c71a96fcc63afdc",
+        "probes.jsonl": "f53387f77893d49b41301f4805300098c0282081c713c43433b53f8b2831d3fc",
+        "calls.jsonl": "21c898c2732f7a1ab9c53490daf7c2c8a33ceaceaaf0ab860bf056a31f140c49"
+      },
+      "digest": "83a7241f8a63b087eda1227806fef11658b51524fdeb630b86d82f3042351e41"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r5-2026-12-22/all-live-mnemocore/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "6e17d872a9663ce0c1f42d171808747266ca081c07416410ee0f9768aad4dfe8",
+        "metrics.json": "f3a851dd8ffb2c4bb00b6c18ae0af13f56502a827135528a40b5b410d1068532",
+        "probes.jsonl": "15a66e0f9d57230d1dda7532ea460d493b3b1008cc82b7ffc7fd82ade81c30d0",
+        "calls.jsonl": "7cf98808ae6b8390602374eedaa0009c09c5774462096713647a94b9dc7d8eb6"
+      },
+      "digest": "783fc5bb698e22a013510c240dfef36af07b893bd0887381f8ad020447b09e9a"
     }
   ]
 }

@@ -12,7 +12,7 @@ if (location.hash === "#method" || location.hash === "#data") {
    empty-cache prices, summary v4, per repeat; judge excluded) and the optional
    data/stale-split.json (stale means per arm; missing values degrade to "—").
    All calculations use the pure model in assets/model.js (window.MemROIModel):
-   one MemROI Index (100 = ideal memory) for the 13 memory arms and its three
+   one MemROI Index (100 = ideal memory) for the 14 memory arms and its three
    axes (Q, agent cost against no_memory, build cost per turn), each axis
    sorted by its own value (best left first).
    Accuracy comes solely from the independent rubric review of recorded
@@ -46,6 +46,7 @@ const ARM_META = {
   supermemory:  { group: "external", kindLabel: "local server/plugin",   blurb: "Local server/plugin",                                hue: 66,  lightL: 27, hasConfig: true, doc: "SUPERMEMORY" },
   graphiti:     { group: "external", kindLabel: "local service",         blurb: "pip install '.[graphiti]'",                          hue: 306, lightL: 50, hasConfig: true, doc: "GRAPHITI" },
   langmem:      { group: "external", kindLabel: "in-process",            blurb: "pip install '.[langmem]'",                           hue: 354, lightL: 55, hasConfig: true, doc: "LANGMEM" },
+  mnemocore:    { group: "external", kindLabel: "in-process",            blurb: "read-only MCP tools",                              hue: 212, lightL: 42, hasConfig: true },
 };
 for (const arm of Object.keys(ARM_META)) {
   const m = ARM_META[arm];

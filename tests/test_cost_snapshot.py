@@ -322,7 +322,7 @@ def test_committed_snapshot_matches_leaderboard_and_plan_facts():
     assert "summary v4" in snapshot["derived_from"]
     assert "transcribed" not in json.dumps(snapshot).lower()
     arms = {a["arm"]: a for a in snapshot["arms"]}
-    assert len(arms) == 15
+    assert len(arms) == 16
     assert [a["arm"] for a in snapshot["arms"]] == [
         a["arm"] for a in leaderboard["arms"]
     ]
