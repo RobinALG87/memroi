@@ -2,6 +2,13 @@
 
 ## 1.2.0 — 2026-12-18
 
+- **Added `mnemocore` arm registration (protocol unchanged; published
+  `v9-season1` dataset not recomputed):** in-process local SQLite engine
+  (`mnemocore==7.5.0`, MIT, zero runtime dependencies) paired with its
+  shipped read-only `V3StdioMCPServer` probe tools (`configs/mnemocore.json`,
+  `configs/scenarios/all-mnemocore.json`, `docs/MNEMOCORE.md`). Zero LLM or
+  embedding calls (`memory_cost_status="not_applicable"`).
+
 - **New MemROI Index (minor: methodology change):** the derived
   leaderboard index is replaced by one index, measured as a distance to
   an ideal point that scores 100: `raw_history` accuracy (Q = 1), a

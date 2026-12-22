@@ -25,6 +25,7 @@ shown here.
 | `graphiti-core[falkordb]==0.32.0` | `graphiti` | Apache-2.0 | `getzep/graphiti` LICENSE at tag `mcp-v1.1.5` (that tag's lockfile pins core 0.32.0) |
 | `pydantic-settings>=2` | `graphiti` | MIT | installed dist-info (2.14.1); MemROI pins only a lower bound |
 | `pyyaml>=6` | `graphiti` | MIT | installed dist-info (6.0.4); MemROI pins only a lower bound |
+| `mnemocore==7.5.0` | `mnemocore` | MIT | `RobinALG87/MnemoCore-Persistent-Cognitive-Ai-Memory` LICENSE at tag `v7.5.0` (`3135ce0`); zero runtime dependencies |
 
 `pytest` is not part of any extra. Transitive dependencies of the
 extras (for example `trustcall`, used by LangMem) are not listed here;
@@ -64,6 +65,7 @@ Pin source: `configs/<arm>.json` (`image`, `plugin`, `server`,
 | `loom-extractor` image | `ghcr.io/clickhouse/loom-extractor:1.4.2@sha256:c89d1899…` | Apache-2.0 (same label at tag `v1.4.2`) |
 | `loom` database | `clickhouse/clickhouse-server:26.9.18.11@sha256:e5bc0bf2…` | see upstream; not verified in this revision |
 | `loom` plugin | `integrations/codex-plugin` 1.2.158 (per-file sha256 in config) | Apache-2.0 (`plugin.json` license at tag `v1.4.2`) |
+| `mnemocore` | `mnemocore==7.5.0` (tag `v7.5.0`, commit `3135ce0`) | MIT (`LICENSE` at tag `v7.5.0`; zero runtime dependencies) |
 
 ## Notes
 

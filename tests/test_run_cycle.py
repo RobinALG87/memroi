@@ -37,7 +37,7 @@ def env_root(tmp_path) -> Path:
     root = tmp_path / "memroi-env"
     root.mkdir(parents=True)
     (root / "env.sh").write_text("# dummy env.sh (tests only)\n", encoding="utf-8")
-    for name in ("memobase", "graphiti", "langmem"):
+    for name in ("memobase", "graphiti", "langmem", "mnemocore"):
         python = root / "venvs" / name / "bin" / "python"
         python.parent.mkdir(parents=True)
         python.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -173,8 +173,8 @@ def _argv_main(tmp_path, env_root, *extra):
 
 def test_step_table_matches_valid_arms_and_precedent_pythons(tmp_path, env_root):
     plans = _plans(tmp_path, env_root)
-    assert len(plans) == 14
-    assert sum(p.expected_bundles for p in plans) == 16
+    assert len(plans) == 15
+    assert sum(p.expected_bundles for p in plans) == 17
     flat_arms: list[str] = []
     for plan in plans:
         scenario = json.loads(plan.scenario_path.read_text(encoding="utf-8"))
@@ -189,6 +189,7 @@ def test_step_table_matches_valid_arms_and_precedent_pythons(tmp_path, env_root)
     assert by_id["memobase"].python_path.endswith("venvs/memobase/bin/python")
     assert by_id["graphiti"].python_path.endswith("venvs/graphiti/bin/python")
     assert by_id["langmem"].python_path.endswith("venvs/langmem/bin/python")
+    assert by_id["mnemocore"].python_path.endswith("venvs/mnemocore/bin/python")
     # env.sh wrappers exactly where the recorded cycle2-v8 commands used them.
     for step_id in ("claude_mem", "honcho", "letta", "supermemory", "graphiti", "loom"):
         assert by_id[step_id].needs_env, step_id
@@ -202,6 +203,7 @@ def test_step_table_matches_valid_arms_and_precedent_pythons(tmp_path, env_root)
         "cognee",
         "memobase",
         "langmem",
+        "mnemocore",
     ):
         assert not by_id[step_id].needs_env, step_id
     # Claude Mem's out token is hyphenated, as in the recorded dirs.
@@ -730,7 +732,7 @@ def test_dry_run_creates_nothing(tmp_path, env_root, monkeypatch, capsys):
     rc = cycle.main(_argv_main(tmp_path, env_root, "--dry-run"))
     assert rc == 0
     out = capsys.readouterr().out
-    assert "14 invocations / 16 arms" in out
+    assert "15 invocations / 17 arms" in out
     assert str(ROOT / "configs" / "scenarios" / "all-baselines.json") in out
     assert not runs.exists()
 
@@ -773,10 +775,10 @@ def test_fresh_chain_completes_and_publishes(tmp_path, env_root, fake_process, c
     state_path = tmp_path / "runs" / "_cycle-test-cycle-state" / "state.json"
     state = cycle.load_state(state_path)
     assert {s["status"] for s in state["steps"]} == {"complete"}
-    assert len(fake_process.runner_calls()) == 14
-    # 16 bundles published + verified exactly once each.
-    assert len(fake_process.digest_calls("publish")) == 16
-    assert len(fake_process.digest_calls("verify")) == 16
+    assert len(fake_process.runner_calls()) == 15
+    # 17 bundles published + verified exactly once each.
+    assert len(fake_process.digest_calls("publish")) == 17
+    assert len(fake_process.digest_calls("verify")) == 17
     for step in state["steps"]:
         assert step["rc"] == 0 and step["stage_failed"] is None
         for entry in step["bundles"]:
@@ -897,8 +899,8 @@ def test_resume_follows_state_step_order(tmp_path, env_root, fake_process):
         for c in fake_process.runner_calls()
     ]
     assert runner_configs[-1] == "honcho.json"
-    assert runner_configs[-2] == "loom.json"
-    assert len(runner_configs) == 14
+    assert runner_configs[-2] == "mnemocore.json"
+    assert len(runner_configs) == 15
 
 
 @pytest.mark.parametrize(

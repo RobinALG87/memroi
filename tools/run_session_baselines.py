@@ -208,6 +208,14 @@ from harness.supermemory_backend import (  # noqa: E402
     supermemory_container_tag,
     validate_supermemory_config,
 )
+from harness.mnemocore_backend import (  # noqa: E402
+    MNEMOCORE_COMMIT,
+    MNEMOCORE_PIN,
+    MNEMOCORE_RENDER_DEVIATION,
+    MNEMOCORE_TAG,
+    MnemoCoreBackend,
+    validate_mnemocore_config,
+)
 from harness.codex_transcript import render_codex_rollout  # noqa: E402
 from harness.reme_server import RemeShardServer  # noqa: E402
 from harness.session_action_providers import (  # noqa: E402
@@ -243,6 +251,7 @@ VALID_ARMS = (
     "graphiti",
     "langmem",
     "loom",
+    "mnemocore",
 )
 LEGACY_ARMS = ("no_memory", "raw_history", "sqlite_fts5")
 
@@ -397,6 +406,12 @@ DEFAULTS: dict[str, Any] = {
     "loom_clickhouse_image_digest": "",
     "loom": {},
     "_loom_config": None,
+    "mnemocore_file": None,
+    "mnemocore_file_sha256": "",
+    "mnemocore_config_digest": "",
+    "mnemocore_version": "",
+    "mnemocore": {},
+    "_mnemocore_config": None,
 }
 
 
@@ -1027,6 +1042,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
         }
 
     _load_graphiti_overlay(config, overlay, path)
+    _load_mnemocore_overlay(config, overlay, path)
     # The Supermemory template is measured run configuration, read only
     # from the scenario overlay (same pattern as hindsight_file). Only
     # Supermemory Local is used: the local server prints its own API key
@@ -1688,6 +1704,20 @@ def validate_config(config: Mapping[str, Any]) -> None:
                 "graphiti arm requires live mode (FalkorDB, graphiti-core and "
                 "inference services); offline is allowed only with a test "
                 "_graphiti_client_factory seam"
+            )
+    if "mnemocore" in config["arms"]:
+        if not config.get("_mnemocore_config"):
+            raise SessionActionError(
+                "mnemocore arm requires mnemocore_file with a resolvable "
+                "mnemocore config"
+            )
+        if config["mode"] == "offline" and not (
+            config.get("_mnemocore_store_factory")
+            and config.get("_mnemocore_mcp_factory")
+        ):
+            raise SessionActionError(
+                "mnemocore arm requires live mode or test "
+                "_mnemocore_store_factory and _mnemocore_mcp_factory seams"
             )
     if "supermemory" in config["arms"]:
         if not config.get("_supermemory_config"):
@@ -4916,6 +4946,8 @@ def _aggregate_memory_stats(
         return _aggregate_letta_stats(config, arm_memory_stats)
     if arm == "graphiti":
         return _aggregate_graphiti_stats(config, arm_memory_stats)
+    if arm == "mnemocore":
+        return _aggregate_mnemocore_stats(config, arm_memory_stats)
     if arm == "supermemory":
         return _aggregate_supermemory_stats(config, arm_memory_stats)
     if arm == "langmem":
@@ -5601,6 +5633,17 @@ def run_arm(
             proxy_limiter=proxy_limiter,
             gateway=gateway,
         )
+    if arm == "mnemocore":
+        return _run_mnemocore_family_parallel(
+            config,
+            arm,
+            jobs,
+            hashes,
+            derived,
+            guard,
+            generation_gate,
+            quota_limiter=quota_limiter,
+        )
     if arm == "supermemory":
         return _run_supermemory_family_parallel(
             config,
@@ -5962,6 +6005,17 @@ def _run_arm_parallel(
             quota_limiter=quota_limiter,
             proxy_limiter=proxy_limiter,
             gateway=gateway,
+        )
+    if arm == "mnemocore":
+        return _run_mnemocore_family_parallel(
+            config,
+            arm,
+            jobs,
+            hashes,
+            derived,
+            guard,
+            generation_gate,
+            quota_limiter=quota_limiter,
         )
     if arm == "supermemory":
         return _run_supermemory_family_parallel(
@@ -8324,6 +8378,341 @@ def _run_graphiti_family_parallel(
         unattributed_end = unattributed_edge_warnings()
         for stat, count in unattributed_end.items():
             continuous[f"{stat}_unattributed"] = count - unattributed_start[stat]
+    return _assemble_and_write_arm_bundle(
+        config,
+        arm,
+        jobs,
+        hashes,
+        derived,
+        guard,
+        generation_gate,
+        results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# mnemocore arm (RobinALG87/MnemoCore-Persistent-Cognitive-Ai-Memory, MIT,
+# zero-dependency local SQLite + shipped read-only MCP server; see
+# harness/mnemocore_backend.py)
+# ---------------------------------------------------------------------------
+
+
+def _load_mnemocore_overlay(
+    config: dict[str, Any], overlay: Mapping[str, Any], path: Path
+) -> None:
+    """Resolve ``mnemocore_file`` from the scenario overlay (sidecar pattern)."""
+    config["mnemocore_file"] = overlay.get("mnemocore_file")
+    config["mnemocore_file_sha256"] = ""
+    config["mnemocore_config_digest"] = ""
+    config["mnemocore_version"] = ""
+    config["mnemocore"] = {}
+    config.pop("_mnemocore_config", None)
+    ref = config["mnemocore_file"]
+    if ref is None:
+        return
+    if not isinstance(ref, str) or not ref.strip():
+        raise SessionActionError("mnemocore_file must be a non-empty string")
+    mnemocore_path = _resolve_sidecar_file(ref, path, "mnemocore_file")
+    resolved = validate_mnemocore_config(load_json(mnemocore_path))
+    config["_mnemocore_config"] = resolved
+    config["mnemocore_file_sha256"] = digest_file(mnemocore_path)
+    config["mnemocore_config_digest"] = digest_json(resolved.redacted_dict())
+    config["mnemocore_version"] = MNEMOCORE_PIN
+    config["mnemocore"] = {
+        "pin": MNEMOCORE_PIN,
+        "tag": MNEMOCORE_TAG,
+        "commit": MNEMOCORE_COMMIT,
+        "tool_mode": "read_only_mcp",
+        "embedder": None,
+        "decay": "kind_aware",
+        "admission_mode": resolved.admission_mode,
+        "language": resolved.language,
+        "timestamp_source": (
+            "recorded message timestamp as ISO-8601 UTC observed_at/valid_from; "
+            "omitted on logical-clock families"
+        ),
+        "deviations": [MNEMOCORE_RENDER_DEVIATION],
+    }
+
+
+def _aggregate_mnemocore_stats(
+    config: Mapping[str, Any],
+    arm_memory_stats: list[dict[str, Any]],
+) -> dict[str, Any]:
+    resolved = config["_mnemocore_config"]
+
+    def total(key: str) -> int:
+        return sum(int(row.get(key) or 0) for row in arm_memory_stats)
+
+    family_errors = [
+        {
+            "scenario_id": str(row.get("scenario_id") or row.get("probe_id") or ""),
+            "error": str(row["error"]),
+        }
+        for row in arm_memory_stats
+        if row.get("error")
+    ]
+    return {
+        "rounds": total("rounds"),
+        "messages": total("messages"),
+        "dialogue_turns": total("dialogue_turns"),
+        "tool_events": total("tool_events"),
+        "empty_records": total("empty_records"),
+        "records_written": total("records_written"),
+        "rendered_benchmark_tokens": total("rendered_benchmark_tokens"),
+        "real_timestamps": total("real_timestamps"),
+        "logical_reference_times": total("logical_reference_times"),
+        "tool_calls": total("tool_calls"),
+        "tool_errors": total("tool_errors"),
+        "tool_result_tokens": total("tool_result_tokens"),
+        "ingest_duration_ms": round(
+            sum(float(row.get("ingest_duration_ms") or 0.0) for row in arm_memory_stats),
+            3,
+        ),
+        "extraction_cost_usd": 0.0,
+        "pin": MNEMOCORE_PIN,
+        "admission_mode": resolved.admission_mode,
+        "language": resolved.language,
+        "family_errors": family_errors,
+    }
+
+
+def _run_mnemocore_family_parallel(
+    config: Mapping[str, Any],
+    arm: str,
+    jobs: list[dict[str, Any]],
+    hashes: Mapping[str, str],
+    derived: bool,
+    guard: BudgetGuard,
+    generation_gate: GenerationGate | None = None,
+    quota_limiter: Any | None = None,
+) -> dict[str, Any]:
+    """Continuous-family local MnemoCore execution (one SQLite DB per scenario)."""
+    resolved = config["_mnemocore_config"]
+    workers = _workers_of(config)
+    families = _scenario_families(jobs, part2_full_round=False)
+    run_counter: dict[str, int] = {"rounds": 0, "records": 0}
+    run_lock = threading.Lock()
+    tool_definitions_by_probe: dict[str, Any] = {}
+    run_token = uuid.uuid4().hex[:8]
+    limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
+    store_factory = config.get("_mnemocore_store_factory")
+    mcp_factory = config.get("_mnemocore_mcp_factory")
+
+    thread_state = threading.local()
+    created_providers: list[Any] = []
+    providers_lock = threading.Lock()
+    mock_reject = set(config["mock_reject_probe_ids"])
+
+    def thread_provider() -> Any:
+        provider = getattr(thread_state, "provider", None)
+        if provider is None:
+            provider = create_chat_provider(
+                dict(config),
+                guard=guard,
+                mock_reject_probe_ids=mock_reject,
+                quota_limiter=limiter,
+                generation_semaphore=(
+                    generation_gate.semaphore if generation_gate is not None else None
+                ),
+            )
+            thread_state.provider = provider
+            with providers_lock:
+                created_providers.append(provider)
+        return provider
+
+    hooks_registry = config.get("_hooks_registry")
+    judge_client = _make_judge_client(
+        config, guard, generation_gate, quota_limiter=limiter
+    )
+
+    def stage_row(
+        backend: MnemoCoreBackend, before: dict[str, Any], job: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        row = backend.stats_delta(before)
+        row["probe_id"] = str(job["probe_id"])
+        row["scenario_id"] = str(job.get("scenario_id") or "")
+        return row
+
+    def process_family(
+        family: dict[str, Any],
+        backend: MnemoCoreBackend,
+        start_before: dict[str, Any],
+    ) -> dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]]:
+        out: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
+        scenario_id = str(family["scenario_id"])
+        poison_exc: BaseException | None = None
+        pending_before: dict[str, Any] | None = start_before
+        try:
+            for entry in family["entries"]:
+                job = entry["job"]
+                index = entry["job_index"]
+                query = retrieval_query(job["task"])
+                dispatcher = None
+                if hooks_registry is not None and hooks_registry.entries:
+                    dispatcher = HookDispatcher(
+                        hooks_registry,
+                        probe_id=str(job["probe_id"]),
+                        task_id=str(job["task"].get("id") or job["probe_id"]),
+                        arm=arm,
+                        scenario_id=scenario_id,
+                    )
+                if poison_exc is not None:
+                    if isinstance(poison_exc, ContextOverflow):
+                        trace = _empty_overflow_trace(job, arm, poison_exc)
+                    else:
+                        assert isinstance(poison_exc, MemoryBackendError)
+                        trace = _memory_error_trace(job, arm, poison_exc)
+                    out[index] = (_attach_hook_events(trace, dispatcher), [], None)
+                    continue
+                before = (
+                    pending_before if pending_before is not None else backend.stats()
+                )
+                pending_before = None
+                try:
+                    backend.ingest_rounds(entry["segments"])
+                except (MemoryBackendError, ContextOverflow) as exc:
+                    trace = (
+                        _empty_overflow_trace(job, arm, exc)
+                        if isinstance(exc, ContextOverflow)
+                        else _memory_error_trace(job, arm, exc)
+                    )
+                    out[index] = (
+                        _attach_hook_events(trace, dispatcher),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    poison_exc = exc
+                    continue
+                try:
+                    memory = backend.recall(query)
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        run_lock,
+                    )
+                except (MemoryBackendError, ContextOverflow) as exc:
+                    trace = (
+                        _empty_overflow_trace(job, arm, exc)
+                        if isinstance(exc, ContextOverflow)
+                        else _memory_error_trace(job, arm, exc)
+                    )
+                    out[index] = (
+                        _attach_hook_events(trace, dispatcher),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                if dispatcher is not None:
+                    dispatcher.emit(
+                        "memory_recalled",
+                        step=None,
+                        fields={
+                            "backend": str(memory.diagnostics.get("backend") or arm),
+                            "tokens": memory.tokens,
+                            "item_count": memory.item_count,
+                            "omitted_count": memory.omitted_count,
+                            "diagnostics_digest": digest_json(memory.diagnostics),
+                            "memory_text_digest": digest_text(memory.text),
+                            "query_digest": digest_text(query),
+                        },
+                    )
+                provider = thread_provider()
+                calls_start = len(provider.records)
+                try:
+                    result = run_action_probe(
+                        task=job["task"],
+                        rubric=job["rubric"],
+                        memory=memory,
+                        provider=provider,
+                        arm=arm,
+                        language=config["language"],
+                        max_actions=config["max_actions"],
+                        hooks=dispatcher,
+                        judge_client=judge_client,
+                        forbidden_by_field=job.get("forbidden"),
+                        judge_config=judge_config_from_config(config)
+                        if judge_client is not None
+                        else None,
+                        live_capture=None,
+                        memory_tools=probe_tools,
+                    )
+                except ProviderError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _provider_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                except MemoryBackendError as exc:
+                    out[index] = (
+                        _attach_hook_events(
+                            _memory_error_trace(job, arm, exc), dispatcher
+                        ),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                out[index] = (
+                    result["trace"],
+                    list(result["calls"]),
+                    stage_row(backend, before, job),
+                )
+        finally:
+            backend.close()
+        return out
+
+    results: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
+    prepared: dict[str, MnemoCoreBackend] = {}
+    start_stats: dict[str, dict[str, Any]] = {}
+    try:
+        for family in families:
+            scenario_id = str(family["scenario_id"])
+            backend = MnemoCoreBackend(
+                resolved,
+                scenario_id=scenario_id,
+                budget_tokens=MEMORY_ARM_INJECTION_BUDGET,
+                top_k=int(config["top_k"]),
+                run_token=run_token,
+                run_counter=run_counter,
+                run_lock=run_lock,
+                store_factory=store_factory,
+                mcp_factory=mcp_factory,
+            )
+            start_stats[scenario_id] = backend.stats()
+            backend.prepare()
+            prepared[scenario_id] = backend
+        pool_workers = max(1, min(workers, len(families) or 1))
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futures = [
+                pool.submit(
+                    process_family,
+                    family,
+                    prepared.pop(str(family["scenario_id"])),
+                    start_stats.pop(str(family["scenario_id"])),
+                )
+                for family in families
+            ]
+            for future in as_completed(futures):
+                results.update(future.result())
+    finally:
+        for backend in prepared.values():
+            try:
+                backend.close()
+            except Exception:
+                pass
+        prepared.clear()
+        for provider in created_providers:
+            close = getattr(provider, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
     return _assemble_and_write_arm_bundle(
         config,
         arm,
@@ -12143,6 +12532,12 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
         # Graphiti reserves one guard call per planned episode plus MCP search turns.
         if "graphiti" in config["arms"] and config.get("_graphiti_config") is not None:
             derived_calls += _graphiti_planned_episodes(jobs)
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
+        # MnemoCore is zero-LLM locally: reserve only read-only MCP probe turns.
+        if (
+            "mnemocore" in config["arms"]
+            and config.get("_mnemocore_config") is not None
+        ):
             derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
         # Loom captures reserve one guard call per planned segment plus
         # readonly MCP search turns; the /loom/ gateway route is
