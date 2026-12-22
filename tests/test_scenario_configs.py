@@ -1,6 +1,6 @@
 """Canonical scenario-config inventory.
 
-The benchmark launches from exactly sixteen shipped scenario configs, all
+The benchmark launches from exactly seventeen shipped scenario configs, all
 of them live on the current corpus; live configs must declare their
 parallelism/budget explicitly in the scenario file and must enable the
 semantic judge ``judge_enabled=true`` there (the loader rejects silent
@@ -15,6 +15,7 @@ memobase twin; ``all-letta.json`` is the letta twin;
 ``all-graphiti.json`` is the graphiti twin;
 ``all-loom.json`` is the loom twin;
 ``all-langmem.json`` is the langmem twin;
+``all-mnemocore.json`` is the mnemocore twin;
 ``mini.json`` keeps the synthetic mini fixture by design.
 """
 
@@ -51,6 +52,7 @@ CANONICAL = {
     "all-supermemory.json",
     "all-graphiti.json",
     "all-loom.json",
+    "all-mnemocore.json",
 }
 LIVE_FILES = (
     "mini.json",
@@ -69,6 +71,7 @@ LIVE_FILES = (
     "all-supermemory.json",
     "all-graphiti.json",
     "all-loom.json",
+    "all-mnemocore.json",
 )
 LIVE_BUDGETS = {
     "mini.json": 3.0,
@@ -90,6 +93,7 @@ LIVE_BUDGETS = {
     "all-supermemory.json": 3.0,
     "all-graphiti.json": 3.0,
     "all-loom.json": 3.0,
+    "all-mnemocore.json": 3.0,
 }
 ALL_SIX_ARMS = [
     "no_memory",
@@ -116,6 +120,7 @@ LIVE_ARMS_BY_FILE = {
     "all-supermemory.json": ["supermemory"],
     "all-graphiti.json": ["graphiti"],
     "all-loom.json": ["loom"],
+    "all-mnemocore.json": ["mnemocore"],
 }
 MEM0_FILES = {"mini.json", "all.json", "all-mem0.json"}
 LEDGERMIND_FILES = {"mini.json", "all.json", "all-ledgermind.json"}
@@ -130,13 +135,24 @@ LANGMEM_FILES = {"all-langmem.json"}
 SUPERMEMORY_FILES = {"all-supermemory.json"}
 GRAPHITI_FILES = {"all-graphiti.json"}
 LOOM_FILES = {"all-loom.json"}
+MNEMOCORE_FILES = {"all-mnemocore.json"}
 
 
 def _raw(name: str) -> dict:
     return json.loads((SCENARIOS_DIR / name).read_text(encoding="utf-8"))
 
 
-def test_scenario_inventory_is_exactly_the_canonical_sixteen() -> None:
+def test_all_mnemocore_config_loads_with_corpus_paths() -> None:
+    config = runner.load_config(SCENARIOS_DIR / "all-mnemocore.json")
+    assert config["arms"] == ["mnemocore"]
+    assert config["mnemocore_version"] == "7.5.0"
+    assert config["mnemocore_file_sha256"]
+    assert config["mnemocore"]["tool_mode"] == "read_only_mcp"
+    assert config["mnemocore"]["embedder"] is None
+    assert config["mnemocore"]["deviations"]
+
+
+def test_scenario_inventory_is_exactly_the_canonical_seventeen() -> None:
     assert {path.name for path in SCENARIOS_DIR.glob("*.json")} == CANONICAL
 
 
@@ -231,6 +247,11 @@ def test_live_scenario_configs_declare_explicit_gates(name: str) -> None:
         assert (SCENARIOS_DIR / raw["loom_file"]).is_file()
     else:
         assert "loom_file" not in raw
+    if name in MNEMOCORE_FILES:
+        assert raw["mnemocore_file"]
+        assert (SCENARIOS_DIR / raw["mnemocore_file"]).is_file()
+    else:
+        assert "mnemocore_file" not in raw
 
 
 @pytest.mark.parametrize("missing_key", ["workers", "budget_cap_usd"])
@@ -272,6 +293,7 @@ def _write_tmp_scenario(tmp_path: Path, raw: dict) -> Path:
         "supermemory_file",
         "graphiti_file",
         "loom_file",
+        "mnemocore_file",
     ):
         if ref_key in raw:
             raw[ref_key] = str(ROOT / "configs" / Path(raw[ref_key]).name)

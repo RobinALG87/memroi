@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "work_dir": "${MEMROI_MNEMOCORE_WORKDIR:-../memroi-runs/mnemocore-stores}",
+  "tenant_id": "local",
+  "user_id": "default",
+  "agent_id": "default",
+  "language": "default",
+  "admission_mode": "off",
+  "max_record_chars": 100000,
+  "limits": {
+    "max_rounds_per_family": 500,
+    "max_rounds_per_run": 10000,
+    "max_records_per_family": 10000,
+    "max_records_per_run": 200000
+  }
+}

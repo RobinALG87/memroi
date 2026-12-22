@@ -75,7 +75,14 @@ def test_manifest_records_no_cap_for_memory_arm_bundles():
     # Only sqlite_fts5 packs under memory_injection_budget_tokens; a
     # memory bundle (and the raw_history/no_memory baselines) must not
     # claim that cap in its manifest.
-    for arm in ("mem0_oss", "claude_mem", "graphiti", "raw_history", "no_memory"):
+    for arm in (
+        "mem0_oss",
+        "claude_mem",
+        "graphiti",
+        "mnemocore",
+        "raw_history",
+        "no_memory",
+    ):
         manifest = _manifest(arm=arm, arms=[arm], memory_injection_budget_tokens=4096)
         assert manifest["memory_injection_token_budget_tokens"] is None
         assert manifest["memory_injection_token_budget_tokens_by_arm"] == {arm: None}

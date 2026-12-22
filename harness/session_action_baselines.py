@@ -2677,6 +2677,16 @@ def build_manifest(
         )
         loom_block = config.get("loom")
         manifest["loom"] = dict(loom_block) if isinstance(loom_block, Mapping) else {}
+    if config.get("mnemocore_file_sha256"):
+        manifest["mnemocore_file_sha256"] = str(config["mnemocore_file_sha256"])
+        manifest["mnemocore_config_digest"] = str(
+            config.get("mnemocore_config_digest") or ""
+        )
+        manifest["mnemocore_version"] = str(config.get("mnemocore_version") or "")
+        mnemocore_block = config.get("mnemocore")
+        manifest["mnemocore"] = (
+            dict(mnemocore_block) if isinstance(mnemocore_block, Mapping) else {}
+        )
     if config.get("judge_enabled"):
         from .session_action_judge import judge_manifest_block
 
@@ -2877,7 +2887,13 @@ def aggregate_metrics(
         metrics["provider_calls"] = len(call_rows)
     if memory_stats is not None:
         metrics["memory_extraction"] = dict(memory_stats)
-        metrics["costs"]["memory_cost_status"] = "unmetered_calls_capped"
+        if arm == "mnemocore":
+            # MnemoCore runs purely locally with zero LLM or paid embedding
+            # calls; keep memory_cost_status="not_applicable" and omit
+            # memory_cost_usd so run_summary treats the run as cost-complete.
+            metrics["costs"]["memory_cost_status"] = "not_applicable"
+        else:
+            metrics["costs"]["memory_cost_status"] = "unmetered_calls_capped"
     if (
         arm
         in (
@@ -3373,6 +3389,28 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         loom_block = manifest.get("loom")
         if loom_block is not None and not isinstance(loom_block, Mapping):
             errors.append("manifest loom is not an object")
+    # Additive mnemocore checks: only branch on mnemocore keys, so bundles
+    # without the mnemocore arm verify exactly as before.
+    if "mnemocore_file_sha256" in manifest:
+        digest_value = manifest.get("mnemocore_file_sha256")
+        if not (isinstance(digest_value, str) and hex_digest.match(digest_value)):
+            errors.append("manifest mnemocore_file_sha256 is not a 64-hex digest")
+        config_digest = manifest.get("mnemocore_config_digest")
+        if config_digest is not None:
+            core = (
+                config_digest[len("sha256:") :]
+                if isinstance(config_digest, str)
+                and config_digest.startswith("sha256:")
+                else config_digest
+            )
+            if not (isinstance(core, str) and hex_digest.match(core)):
+                errors.append("manifest mnemocore_config_digest is not a sha256 digest")
+        version = manifest.get("mnemocore_version")
+        if version is not None and not isinstance(version, str):
+            errors.append("manifest mnemocore_version is not a string")
+        mnemocore_block = manifest.get("mnemocore")
+        if mnemocore_block is not None and not isinstance(mnemocore_block, Mapping):
+            errors.append("manifest mnemocore is not an object")
     # Additive semantic-judge checks (judge does not change the protocol
     # version; rubric v3 scoring unchanged):
     # only branch on the manifest judge block / per-probe judge keys, so
