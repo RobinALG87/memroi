@@ -4,7 +4,7 @@
    (data/leaderboard.json) and the raw simulated-cost table from
    data/leaderboard.json, data/field-outcomes.json and data/cost-simulated.json
    using the pure model in assets/model.js (window.MemROIModel) at the saved
-   λ and k (defaults λ=10, k=1 from localStorage), plus the optional stale
+   λ and k (defaults λ=10, k=10 from localStorage), plus the optional stale
    split table from data/stale-split.json. Method and data links are
    static; the raw table and dynamic metadata need JavaScript. */
 
@@ -53,7 +53,7 @@ function clampK(raw) {
   return n;
 }
 function storedK() {
-  try { const k = clampK(localStorage.getItem(K_STORAGE_KEY)); return k == null ? 1 : k; } catch (e) { return 1; }
+  try { const k = clampK(localStorage.getItem(K_STORAGE_KEY)); return k == null ? 10 : k; } catch (e) { return 10; }
 }
 
 /* ---------- formatting ---------- */

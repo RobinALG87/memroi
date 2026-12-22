@@ -540,7 +540,7 @@ def test_required_space_texts_and_structure():
         'id="axis-build-chart" class="plane-chart" role="list" data-sort-key="buildX" data-sort-dir="asc"',
         '<span class="caption" id="axis-accuracy-meta">sorted by Q descending (best left)</span>',
         '<span class="caption" id="axis-agent-meta">sorted by agent × ascending (best left)</span>',
-        "at k = 1 · sorted by build per turn × ascending (best left)",
+        "at k = 10 · sorted by build per turn × ascending (best left)",
     ):
         assert token in index_html, token
     for title in ("Accuracy — Q %", "Agent cost — agent × no_memory", "Build cost — build per turn ×"):
@@ -700,6 +700,8 @@ def test_required_space_texts_and_structure():
     assert "function syncIndexSpans(lam, k)" in app
     for token in [".js-index-lambda", ".js-index-k", ".js-index-t"]:
         assert token in app, token
+    # Static default in details.html matches the page default scenario (k = 10)
+    assert '<span class="js-index-k">10</span>' in details_html
     sync_init_pos = app.index("syncIndexSpans(state.lambdaErr, state.k);")
     assert sync_init_pos < app.index("Promise.allSettled([")
     refresh_seg = app[

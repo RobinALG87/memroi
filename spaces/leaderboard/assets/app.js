@@ -237,7 +237,7 @@ function clampK(raw) {
   return n;
 }
 function storedK() {
-  try { const k = clampK(localStorage.getItem(K_STORAGE_KEY)); return k == null ? 1 : k; } catch (e) { return 1; }
+  try { const k = clampK(localStorage.getItem(K_STORAGE_KEY)); return k == null ? 10 : k; } catch (e) { return 10; }
 }
 function updateLambdaReadout() {
   const el = document.getElementById("lambda-readout");

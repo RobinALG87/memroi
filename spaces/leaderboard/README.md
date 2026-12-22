@@ -26,7 +26,7 @@ review. The Space has two static pages:
 - **`details.html` — Method & calculations** (details page): §04 Method,
   §05 Data & links, the snapshot specification, the raw simulated-cost table
   and the data cards. The details page reads the saved λ and k from
-  `localStorage` (defaults λ=10, k=1) only to render its current-settings line and its raw table; it works
+  `localStorage` (defaults λ=10, k=10) only to render its current-settings line and its raw table; it works
   independently of the main page.
 
 The leaderboard presents one dimensionless index, the **MemROI Index**, for
@@ -149,7 +149,7 @@ to `details.html#method` and `details.html#data`.
 - **05 Data & links** — canonical dataset files, derived Space snapshots, the
   historical dataset field note, the snapshot specification sheet, the
   collapsed **Raw data (simulated costs, 5 repeats)** table computed with
-  `assets/model.js` at the saved λ and k (defaults λ=10, k=1) and 14 data
+  `assets/model.js` at the saved λ and k (defaults λ=10, k=10) and 14 data
   cards. The raw table is closed by default and contains simulated dollar
   amounts (`$`). On data errors the matching notice is shown, the raw block is
   cleared and hidden, and the static Method and Data sections stay visible.
@@ -174,7 +174,8 @@ and `C_agent = agent_usd_mean`:
 
 `k = agent-model price / memory-model price`. The measured runs use one model
 for both slots, so `k = 1` is the measured setting; `10` and `40` are
-scenario presets that reprice the build term only. The index has no medians
+scenario presets that reprice the build term only. The page default scenario
+is `k = 10`. The index has no medians
 and no weights: an arm's values depend only on its own outcomes and costs and
 on `C_no`, so re-running or adding an arm never moves another arm. The
 per-repeat whiskers use the same `C_no`, `R` and `k`, and the 5-repeat min–max
