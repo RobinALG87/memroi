@@ -1,6 +1,6 @@
 """Canonical scenario-config inventory.
 
-The benchmark launches from exactly seventeen shipped scenario configs, all
+The benchmark launches from exactly eighteen shipped scenario configs, all
 of them live on the current corpus; live configs must declare their
 parallelism/budget explicitly in the scenario file and must enable the
 semantic judge ``judge_enabled=true`` there (the loader rejects silent
@@ -16,6 +16,7 @@ memobase twin; ``all-letta.json`` is the letta twin;
 ``all-loom.json`` is the loom twin;
 ``all-langmem.json`` is the langmem twin;
 ``all-mnemocore.json`` is the mnemocore twin;
+``all-kyb-journal.json`` is the kyb_journal twin;
 ``mini.json`` keeps the synthetic mini fixture by design.
 """
 
@@ -53,6 +54,7 @@ CANONICAL = {
     "all-graphiti.json",
     "all-loom.json",
     "all-mnemocore.json",
+    "all-kyb-journal.json",
 }
 LIVE_FILES = (
     "mini.json",
@@ -72,6 +74,7 @@ LIVE_FILES = (
     "all-graphiti.json",
     "all-loom.json",
     "all-mnemocore.json",
+    "all-kyb-journal.json",
 )
 LIVE_BUDGETS = {
     "mini.json": 3.0,
@@ -94,6 +97,7 @@ LIVE_BUDGETS = {
     "all-graphiti.json": 3.0,
     "all-loom.json": 3.0,
     "all-mnemocore.json": 3.0,
+    "all-kyb-journal.json": 3.0,
 }
 ALL_SIX_ARMS = [
     "no_memory",
@@ -121,6 +125,7 @@ LIVE_ARMS_BY_FILE = {
     "all-graphiti.json": ["graphiti"],
     "all-loom.json": ["loom"],
     "all-mnemocore.json": ["mnemocore"],
+    "all-kyb-journal.json": ["kyb_journal"],
 }
 MEM0_FILES = {"mini.json", "all.json", "all-mem0.json"}
 LEDGERMIND_FILES = {"mini.json", "all.json", "all-ledgermind.json"}
@@ -136,6 +141,7 @@ SUPERMEMORY_FILES = {"all-supermemory.json"}
 GRAPHITI_FILES = {"all-graphiti.json"}
 LOOM_FILES = {"all-loom.json"}
 MNEMOCORE_FILES = {"all-mnemocore.json"}
+KYB_JOURNAL_FILES = {"all-kyb-journal.json"}
 
 
 def _raw(name: str) -> dict:
@@ -152,7 +158,16 @@ def test_all_mnemocore_config_loads_with_corpus_paths() -> None:
     assert config["mnemocore"]["deviations"]
 
 
-def test_scenario_inventory_is_exactly_the_canonical_seventeen() -> None:
+def test_all_kyb_journal_config_loads_with_corpus_paths() -> None:
+    config = runner.load_config(SCENARIOS_DIR / "all-kyb-journal.json")
+    assert config["arms"] == ["kyb_journal"]
+    assert config["kyb_journal_version"] == "0.10.9"
+    assert config["kyb_journal_file_sha256"]
+    assert config["kyb_journal"]["tool_mode"] == "read_only_mcp"
+    assert config["kyb_journal"]["deviations"]
+
+
+def test_scenario_inventory_is_exactly_the_canonical_eighteen() -> None:
     assert {path.name for path in SCENARIOS_DIR.glob("*.json")} == CANONICAL
 
 
@@ -252,6 +267,11 @@ def test_live_scenario_configs_declare_explicit_gates(name: str) -> None:
         assert (SCENARIOS_DIR / raw["mnemocore_file"]).is_file()
     else:
         assert "mnemocore_file" not in raw
+    if name in KYB_JOURNAL_FILES:
+        assert raw["kyb_journal_file"]
+        assert (SCENARIOS_DIR / raw["kyb_journal_file"]).is_file()
+    else:
+        assert "kyb_journal_file" not in raw
 
 
 @pytest.mark.parametrize("missing_key", ["workers", "budget_cap_usd"])
@@ -294,6 +314,7 @@ def _write_tmp_scenario(tmp_path: Path, raw: dict) -> Path:
         "graphiti_file",
         "loom_file",
         "mnemocore_file",
+        "kyb_journal_file",
     ):
         if ref_key in raw:
             raw[ref_key] = str(ROOT / "configs" / Path(raw[ref_key]).name)

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source": {
+    "repository": "https://github.com/alex09x/kyb",
+    "tag": "v0.10.9",
+    "commit": "1d9f0f5a1e30553a9f10663d722dd47b3899c739",
+    "version": "0.10.9",
+    "license": "MIT",
+    "root": "${KYB_SOURCE_DIR:-~/.cache/memroi/kyb-0.10.9/source}"
+  },
+  "model": {
+    "name": "onnx-community/granite-embedding-97m-multilingual-r2-ONNX",
+    "file_sha256": {
+      "model.onnx": "704c1ebca5fbb7cd83ced41827658ac4c9990c64f7f2874d22b78044e5022e22",
+      "tokenizer.json": "8708349ea328efc08c7e69e646115ea5f3e2e04bbd45441d2a3649bb894d39f8"
+    },
+    "root": "${KYB_JOURNAL_MODEL_DIR:-~/.cache/memroi/kyb-0.10.9/granite}"
+  },
+  "work_dir": "${MEMROI_KYB_JOURNAL_WORKDIR:-../memroi-runs/kyb-journal-stores}",
+  "limits": {
+    "max_hook_events_per_family": 600,
+    "max_hook_events_per_run": 3000
+  }
+}

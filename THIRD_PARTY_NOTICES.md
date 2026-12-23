@@ -66,6 +66,8 @@ Pin source: `configs/<arm>.json` (`image`, `plugin`, `server`,
 | `loom` database | `clickhouse/clickhouse-server:26.9.18.11@sha256:e5bc0bf2…` | see upstream; not verified in this revision |
 | `loom` plugin | `integrations/codex-plugin` 1.2.158 (per-file sha256 in config) | Apache-2.0 (`plugin.json` license at tag `v1.4.2`) |
 | `mnemocore` | `mnemocore==7.5.0` (tag `v7.5.0`, commit `3135ce0`) | MIT (`LICENSE` at tag `v7.5.0`; zero runtime dependencies) |
+| `kyb_journal` | `alex09x/kyb` tag `v0.10.9`, commit `1d9f0f5a…`, built from source | MIT (`LICENSE` at tag `v0.10.9`) |
+| `kyb_journal` embedding model | `onnx-community/granite-embedding-97m-multilingual-r2-ONNX` at `536a9f24…` (per-file sha256 in config) | Apache-2.0 (model card at that revision) |
 
 ## Notes
 

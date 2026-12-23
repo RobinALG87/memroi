@@ -2,6 +2,16 @@
 
 ## 1.2.0 — 2026-12-18
 
+- **Added `kyb_journal` arm registration (protocol unchanged; published
+  `v9-season1` dataset not recomputed):** the local Session Journal of
+  KYB (`alex09x/kyb` `v0.10.9`, MIT, built from source), filled through
+  its shipped Codex hooks with recorded times and read through its five
+  read-only stdio MCP tools. `journal wait` must confirm the event count
+  and a vector for every chunk before each probe (`configs/kyb_journal.json`,
+  `configs/scenarios/all-kyb-journal.json`, `docs/KYB_JOURNAL.md`). Zero
+  LLM calls; embeddings from the pinned local Granite model
+  (`memory_cost_status="not_applicable"`).
+
 - **Added `mnemocore` arm registration (protocol unchanged; published
   `v9-season1` dataset not recomputed):** in-process local SQLite engine
   (`mnemocore==7.5.0`, MIT, zero runtime dependencies) paired with its

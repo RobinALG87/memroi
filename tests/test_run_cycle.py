@@ -173,8 +173,8 @@ def _argv_main(tmp_path, env_root, *extra):
 
 def test_step_table_matches_valid_arms_and_precedent_pythons(tmp_path, env_root):
     plans = _plans(tmp_path, env_root)
-    assert len(plans) == 15
-    assert sum(p.expected_bundles for p in plans) == 17
+    assert len(plans) == 16
+    assert sum(p.expected_bundles for p in plans) == 18
     flat_arms: list[str] = []
     for plan in plans:
         scenario = json.loads(plan.scenario_path.read_text(encoding="utf-8"))
@@ -191,7 +191,15 @@ def test_step_table_matches_valid_arms_and_precedent_pythons(tmp_path, env_root)
     assert by_id["langmem"].python_path.endswith("venvs/langmem/bin/python")
     assert by_id["mnemocore"].python_path.endswith("venvs/mnemocore/bin/python")
     # env.sh wrappers exactly where the recorded cycle2-v8 commands used them.
-    for step_id in ("claude_mem", "honcho", "letta", "supermemory", "graphiti", "loom"):
+    for step_id in (
+        "claude_mem",
+        "honcho",
+        "letta",
+        "supermemory",
+        "graphiti",
+        "loom",
+        "kyb_journal",
+    ):
         assert by_id[step_id].needs_env, step_id
         assert by_id[step_id].env_sh == env_root.resolve() / "env.sh"
     for step_id in (
@@ -732,7 +740,7 @@ def test_dry_run_creates_nothing(tmp_path, env_root, monkeypatch, capsys):
     rc = cycle.main(_argv_main(tmp_path, env_root, "--dry-run"))
     assert rc == 0
     out = capsys.readouterr().out
-    assert "15 invocations / 17 arms" in out
+    assert "16 invocations / 18 arms" in out
     assert str(ROOT / "configs" / "scenarios" / "all-baselines.json") in out
     assert not runs.exists()
 
@@ -775,10 +783,10 @@ def test_fresh_chain_completes_and_publishes(tmp_path, env_root, fake_process, c
     state_path = tmp_path / "runs" / "_cycle-test-cycle-state" / "state.json"
     state = cycle.load_state(state_path)
     assert {s["status"] for s in state["steps"]} == {"complete"}
-    assert len(fake_process.runner_calls()) == 15
-    # 17 bundles published + verified exactly once each.
-    assert len(fake_process.digest_calls("publish")) == 17
-    assert len(fake_process.digest_calls("verify")) == 17
+    assert len(fake_process.runner_calls()) == 16
+    # 18 bundles published + verified exactly once each.
+    assert len(fake_process.digest_calls("publish")) == 18
+    assert len(fake_process.digest_calls("verify")) == 18
     for step in state["steps"]:
         assert step["rc"] == 0 and step["stage_failed"] is None
         for entry in step["bundles"]:
@@ -830,10 +838,10 @@ def test_resume_skips_complete_and_retries_only_digest_of_g7(
         Path(c["argv"][c["argv"].index("--config") + 1]).name
         for c in fake_process.runner_calls()
     ]
-    # Baselines and mem0 runners were NOT rerun; the other 13 steps ran.
+    # Baselines and mem0 runners were NOT rerun; the other 14 steps ran.
     assert "baselines.json" not in runner_configs
     assert "mem0.json" not in runner_configs
-    assert len(runner_configs) == 13
+    assert len(runner_configs) == 14
     publish_bundles = [c["argv"][-1] for c in fake_process.digest_calls("publish")]
     # Publish ids are runs-root-relative, never absolute.
     assert (
@@ -868,7 +876,7 @@ def test_resume_skips_owner_skipped_step_without_launching(
         for c in fake_process.runner_calls()
     ]
     assert "honcho.json" not in runner_configs
-    assert len(runner_configs) == 14
+    assert len(runner_configs) == 15
     out = capsys.readouterr().out
     assert "STEP honcho SKIP (skipped-by-owner" in out
     assert "1 skipped-by-owner" in out
@@ -899,8 +907,8 @@ def test_resume_follows_state_step_order(tmp_path, env_root, fake_process):
         for c in fake_process.runner_calls()
     ]
     assert runner_configs[-1] == "honcho.json"
-    assert runner_configs[-2] == "mnemocore.json"
-    assert len(runner_configs) == 15
+    assert runner_configs[-2] == "kyb_journal.json"
+    assert len(runner_configs) == 16
 
 
 @pytest.mark.parametrize(

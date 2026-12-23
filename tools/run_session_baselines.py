@@ -216,6 +216,13 @@ from harness.mnemocore_backend import (  # noqa: E402
     MnemoCoreBackend,
     validate_mnemocore_config,
 )
+from harness.kyb_journal_backend import (  # noqa: E402
+    KYB_JOURNAL_DEVIATIONS,
+    KYB_VERSION,
+    KybJournalBackend,
+    validate_kyb_journal_config,
+    verify_install as verify_kyb_journal_install,
+)
 from harness.codex_transcript import render_codex_rollout  # noqa: E402
 from harness.reme_server import RemeShardServer  # noqa: E402
 from harness.session_action_providers import (  # noqa: E402
@@ -252,6 +259,7 @@ VALID_ARMS = (
     "langmem",
     "loom",
     "mnemocore",
+    "kyb_journal",
 )
 LEGACY_ARMS = ("no_memory", "raw_history", "sqlite_fts5")
 
@@ -412,6 +420,12 @@ DEFAULTS: dict[str, Any] = {
     "mnemocore_version": "",
     "mnemocore": {},
     "_mnemocore_config": None,
+    "kyb_journal_file": None,
+    "kyb_journal_file_sha256": "",
+    "kyb_journal_config_digest": "",
+    "kyb_journal_version": "",
+    "kyb_journal": {},
+    "_kyb_journal_config": None,
 }
 
 
@@ -1043,6 +1057,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
     _load_graphiti_overlay(config, overlay, path)
     _load_mnemocore_overlay(config, overlay, path)
+    _load_kyb_journal_overlay(config, overlay, path)
     # The Supermemory template is measured run configuration, read only
     # from the scenario overlay (same pattern as hindsight_file). Only
     # Supermemory Local is used: the local server prints its own API key
@@ -1718,6 +1733,18 @@ def validate_config(config: Mapping[str, Any]) -> None:
             raise SessionActionError(
                 "mnemocore arm requires live mode or test "
                 "_mnemocore_store_factory and _mnemocore_mcp_factory seams"
+            )
+    if "kyb_journal" in config["arms"]:
+        if not config.get("_kyb_journal_config"):
+            raise SessionActionError(
+                "kyb_journal arm requires kyb_journal_file with a resolvable "
+                "kyb_journal config"
+            )
+        if config["mode"] == "offline" and not config.get("_kyb_journal_install"):
+            raise SessionActionError(
+                "kyb_journal arm requires live mode (the pinned KYB source "
+                "install); offline is allowed only with a test "
+                "_kyb_journal_install seam"
             )
     if "supermemory" in config["arms"]:
         if not config.get("_supermemory_config"):
@@ -4948,6 +4975,8 @@ def _aggregate_memory_stats(
         return _aggregate_graphiti_stats(config, arm_memory_stats)
     if arm == "mnemocore":
         return _aggregate_mnemocore_stats(config, arm_memory_stats)
+    if arm == "kyb_journal":
+        return _aggregate_kyb_journal_stats(arm_memory_stats)
     if arm == "supermemory":
         return _aggregate_supermemory_stats(config, arm_memory_stats)
     if arm == "langmem":
@@ -5644,6 +5673,17 @@ def run_arm(
             generation_gate,
             quota_limiter=quota_limiter,
         )
+    if arm == "kyb_journal":
+        return _run_kyb_journal_family_parallel(
+            config,
+            arm,
+            jobs,
+            hashes,
+            derived,
+            guard,
+            generation_gate,
+            quota_limiter=quota_limiter,
+        )
     if arm == "supermemory":
         return _run_supermemory_family_parallel(
             config,
@@ -6008,6 +6048,17 @@ def _run_arm_parallel(
         )
     if arm == "mnemocore":
         return _run_mnemocore_family_parallel(
+            config,
+            arm,
+            jobs,
+            hashes,
+            derived,
+            guard,
+            generation_gate,
+            quota_limiter=quota_limiter,
+        )
+    if arm == "kyb_journal":
+        return _run_kyb_journal_family_parallel(
             config,
             arm,
             jobs,
@@ -8715,6 +8766,314 @@ def _run_mnemocore_family_parallel(
                     pass
     return _assemble_and_write_arm_bundle(
         config,
+        arm,
+        jobs,
+        hashes,
+        derived,
+        guard,
+        generation_gate,
+        results,
+        tool_definitions_by_probe=tool_definitions_by_probe or None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# kyb_journal arm (alex09x/kyb, MIT, its own Codex hooks, local Session
+# Journal and read-only MCP server; see harness/kyb_journal_backend.py)
+# ---------------------------------------------------------------------------
+
+
+def _load_kyb_journal_overlay(
+    config: dict[str, Any], overlay: Mapping[str, Any], path: Path
+) -> None:
+    """Resolve ``kyb_journal_file`` from the scenario overlay (sidecar pattern)."""
+    config["kyb_journal_file"] = overlay.get("kyb_journal_file")
+    config["kyb_journal_file_sha256"] = ""
+    config["kyb_journal_config_digest"] = ""
+    config["kyb_journal_version"] = ""
+    config["kyb_journal"] = {}
+    config.pop("_kyb_journal_config", None)
+    ref = config["kyb_journal_file"]
+    if ref is None:
+        return
+    if not isinstance(ref, str) or not ref.strip():
+        raise SessionActionError("kyb_journal_file must be a non-empty string")
+    kyb_journal_path = _resolve_sidecar_file(ref, path, "kyb_journal_file")
+    resolved = validate_kyb_journal_config(load_json(kyb_journal_path))
+    config["_kyb_journal_config"] = resolved
+    config["kyb_journal_file_sha256"] = digest_file(kyb_journal_path)
+    config["kyb_journal_config_digest"] = digest_json(resolved.redacted_dict())
+    config["kyb_journal_version"] = KYB_VERSION
+    config["kyb_journal"] = {
+        **resolved.redacted_dict(),
+        "tool_mode": "read_only_mcp",
+        "timestamp_source": (
+            "recorded message timestamp passed to the shipped hooks as "
+            "--at UNIX_SECONDS; omitted on logical-clock families"
+        ),
+        "deviations": list(KYB_JOURNAL_DEVIATIONS),
+    }
+
+
+def _aggregate_kyb_journal_stats(
+    arm_memory_stats: list[dict[str, Any]],
+) -> dict[str, Any]:
+    def total(key: str) -> int:
+        return sum(int(row.get(key) or 0) for row in arm_memory_stats)
+
+    def total_ms(key: str) -> float:
+        return round(sum(float(row.get(key) or 0.0) for row in arm_memory_stats), 3)
+
+    return {
+        "stages": total("stages"),
+        "rounds": total("rounds"),
+        "messages": total("messages"),
+        "user_prompts": total("user_prompts"),
+        "tool_uses": total("tool_uses"),
+        "stops": total("stops"),
+        "orphan_tool_results": total("orphan_tool_results"),
+        "unanswered_tool_calls": total("unanswered_tool_calls"),
+        "skipped_messages": total("skipped_messages"),
+        "hook_calls": total("hook_calls"),
+        "hook_failures": total("hook_failures"),
+        "recorded_times": total("recorded_times"),
+        "run_clock_times": total("run_clock_times"),
+        "waits": total("waits"),
+        "events": total("events"),
+        "eligible_chunks": total("eligible_chunks"),
+        "vectors": total("vectors"),
+        "tool_calls": total("tool_calls"),
+        "tool_errors": total("tool_errors"),
+        "tool_limit_hits": total("tool_limit_hits"),
+        "tool_result_tokens": total("tool_result_tokens"),
+        "hook_duration_ms": total_ms("hook_duration_ms"),
+        "wait_duration_ms": total_ms("wait_duration_ms"),
+        "wait_duration_ms_max": max(
+            (float(row.get("wait_duration_ms_max") or 0.0) for row in arm_memory_stats),
+            default=0.0,
+        ),
+        "extraction_cost_usd": 0.0,
+        "pin": KYB_VERSION,
+        "family_errors": [
+            {
+                "scenario_id": str(row.get("scenario_id") or row.get("probe_id") or ""),
+                "error": str(row["error"]),
+            }
+            for row in arm_memory_stats
+            if row.get("error")
+        ],
+    }
+
+
+def _run_kyb_journal_family_parallel(
+    config: Mapping[str, Any],
+    arm: str,
+    jobs: list[dict[str, Any]],
+    hashes: Mapping[str, str],
+    derived: bool,
+    guard: BudgetGuard,
+    generation_gate: GenerationGate | None = None,
+    quota_limiter: Any | None = None,
+) -> dict[str, Any]:
+    """Continuous-family KYB Session Journal execution (one Git repo per scenario)."""
+    resolved = config["_kyb_journal_config"]
+    # Fail on a wrong checkout, binary or model before any provider call.
+    install = config.get("_kyb_journal_install") or verify_kyb_journal_install(resolved)
+    families = _scenario_families(jobs, part2_full_round=False)
+    run_counter: dict[str, int] = {"events": 0}
+    ingest_lock = threading.Lock()
+    run_lock = threading.Lock()
+    tool_definitions_by_probe: dict[str, Any] = {}
+    run_token = uuid.uuid4().hex[:8]
+    limiter = _resolve_run_limiter(config, generation_gate, quota_limiter)
+
+    thread_state = threading.local()
+    created_providers: list[Any] = []
+    providers_lock = threading.Lock()
+    mock_reject = set(config["mock_reject_probe_ids"])
+
+    def thread_provider() -> Any:
+        provider = getattr(thread_state, "provider", None)
+        if provider is None:
+            provider = create_chat_provider(
+                dict(config),
+                guard=guard,
+                mock_reject_probe_ids=mock_reject,
+                quota_limiter=limiter,
+                generation_semaphore=(
+                    generation_gate.semaphore if generation_gate is not None else None
+                ),
+            )
+            thread_state.provider = provider
+            with providers_lock:
+                created_providers.append(provider)
+        return provider
+
+    hooks_registry = config.get("_hooks_registry")
+    judge_client = _make_judge_client(
+        config, guard, generation_gate, quota_limiter=limiter
+    )
+
+    def stage_row(
+        backend: KybJournalBackend, before: dict[str, Any], job: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        row = backend.stats_delta(before)
+        row["probe_id"] = str(job["probe_id"])
+        row["scenario_id"] = str(job.get("scenario_id") or "")
+        return row
+
+    def process_family(
+        family: dict[str, Any], backend: KybJournalBackend
+    ) -> dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]]:
+        out: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
+        poison_exc: MemoryBackendError | None = None
+        try:
+            for entry in family["entries"]:
+                job = entry["job"]
+                index = entry["job_index"]
+                query = retrieval_query(job["task"])
+                dispatcher = None
+                if hooks_registry is not None and hooks_registry.entries:
+                    dispatcher = HookDispatcher(
+                        hooks_registry,
+                        probe_id=str(job["probe_id"]),
+                        task_id=str(job["task"].get("id") or job["probe_id"]),
+                        arm=arm,
+                        scenario_id=str(family["scenario_id"]),
+                    )
+                if poison_exc is not None:
+                    trace = _memory_error_trace(job, arm, poison_exc)
+                    out[index] = (_attach_hook_events(trace, dispatcher), [], None)
+                    continue
+                before = backend.stats()
+                try:
+                    backend.ingest_rounds(entry["segments"])
+                except MemoryBackendError as exc:
+                    # An incomplete journal cannot be repaired by later stages:
+                    # the rest of the family fails with the same error.
+                    poison_exc = exc
+                    trace = _memory_error_trace(job, arm, exc)
+                    out[index] = (
+                        _attach_hook_events(trace, dispatcher),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                try:
+                    memory = backend.recall(query)
+                    probe_tools = _backend_probe_tools(
+                        backend,
+                        str(job["probe_id"]),
+                        tool_definitions_by_probe,
+                        run_lock,
+                    )
+                except MemoryBackendError as exc:
+                    trace = _memory_error_trace(job, arm, exc)
+                    out[index] = (
+                        _attach_hook_events(trace, dispatcher),
+                        [],
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                if dispatcher is not None:
+                    dispatcher.emit(
+                        "memory_recalled",
+                        step=None,
+                        fields={
+                            "backend": str(memory.diagnostics.get("backend") or arm),
+                            "tokens": memory.tokens,
+                            "item_count": memory.item_count,
+                            "omitted_count": memory.omitted_count,
+                            "diagnostics_digest": digest_json(memory.diagnostics),
+                            "memory_text_digest": digest_text(memory.text),
+                            "query_digest": digest_text(query),
+                        },
+                    )
+                provider = thread_provider()
+                calls_start = len(provider.records)
+                try:
+                    result = run_action_probe(
+                        task=job["task"],
+                        rubric=job["rubric"],
+                        memory=memory,
+                        provider=provider,
+                        arm=arm,
+                        language=config["language"],
+                        max_actions=config["max_actions"],
+                        hooks=dispatcher,
+                        judge_client=judge_client,
+                        forbidden_by_field=job.get("forbidden"),
+                        judge_config=judge_config_from_config(config)
+                        if judge_client is not None
+                        else None,
+                        live_capture=None,
+                        memory_tools=probe_tools,
+                    )
+                except (ProviderError, MemoryBackendError) as exc:
+                    trace = (
+                        _provider_error_trace(job, arm, exc)
+                        if isinstance(exc, ProviderError)
+                        else _memory_error_trace(job, arm, exc)
+                    )
+                    out[index] = (
+                        _attach_hook_events(trace, dispatcher),
+                        list(provider.records[calls_start:]),
+                        stage_row(backend, before, job),
+                    )
+                    continue
+                out[index] = (
+                    result["trace"],
+                    list(result["calls"]),
+                    stage_row(backend, before, job),
+                )
+        finally:
+            backend.close()
+        return out
+
+    results: dict[int, tuple[dict[str, Any], list[dict[str, Any]], Any]] = {}
+    backends: dict[str, KybJournalBackend] = {}
+    try:
+        for family in families:
+            scenario_id = str(family["scenario_id"])
+            backends[scenario_id] = KybJournalBackend(
+                resolved,
+                install,
+                scenario_id=scenario_id,
+                run_token=run_token,
+                run_counter=run_counter,
+                ingest_lock=ingest_lock,
+            )
+            backends[scenario_id].prepare()
+        pool_workers = max(1, min(_workers_of(config), len(families) or 1))
+        with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+            futures = [
+                pool.submit(
+                    process_family, family, backends[str(family["scenario_id"])]
+                )
+                for family in families
+            ]
+            for future in as_completed(futures):
+                results.update(future.result())
+    finally:
+        for backend in backends.values():
+            backend.close()
+        for provider in created_providers:
+            close = getattr(provider, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+    return _assemble_and_write_arm_bundle(
+        # The binary is built on the benchmark machine, so its digest is part of
+        # the run's evidence and not a pin.
+        {
+            **config,
+            "kyb_journal": {
+                **config["kyb_journal"],
+                "binary_sha256": install.binary_sha256,
+            },
+        },
         arm,
         jobs,
         hashes,
@@ -12537,6 +12896,12 @@ def run(config: Mapping[str, Any]) -> dict[str, Any]:
         if (
             "mnemocore" in config["arms"]
             and config.get("_mnemocore_config") is not None
+        ):
+            derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
+        # KYB's journal is zero-LLM as well: only the MCP probe turns.
+        if (
+            "kyb_journal" in config["arms"]
+            and config.get("_kyb_journal_config") is not None
         ):
             derived_calls += len(jobs) * DEFAULT_MEMORY_TOOL_MAX_CALLS
         # Loom captures reserve one guard call per planned segment plus
