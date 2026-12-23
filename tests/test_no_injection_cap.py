@@ -80,6 +80,7 @@ def test_manifest_records_no_cap_for_memory_arm_bundles():
         "claude_mem",
         "graphiti",
         "mnemocore",
+        "kyb_journal",
         "raw_history",
         "no_memory",
     ):

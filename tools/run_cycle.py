@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Production driver for one full live benchmark cycle (15 invocations / 17 arms).
+"""Production driver for one full live benchmark cycle (16 invocations / 18 arms).
 
 This replaces the throwaway ``/tmp`` drivers used for earlier cycles.  It
 runs the shipped scenario configs, in ``VALID_ARMS`` order, strictly
@@ -173,10 +173,11 @@ class StepSpec:
     expected_bundles: int
 
 
-# 15 invocations / 17 arms, flattened in VALID_ARMS order:
+# 16 invocations / 18 arms, flattened in VALID_ARMS order:
 # no_memory, raw_history, sqlite_fts5, mem0_oss, ledgermind, reme,
 # hindsight, cognee, claude_mem, memobase, honcho, letta, supermemory,
-# graphiti, langmem, loom, mnemocore.  The baselines suite is one invocation with 3 arms.
+# graphiti, langmem, loom, mnemocore, kyb_journal.  The baselines suite is one
+# invocation with 3 arms.
 STEP_SPECS: tuple[StepSpec, ...] = (
     StepSpec("baselines", "all-baselines", "baselines", "system", None, False, 3),
     StepSpec("mem0", "all-mem0", "mem0", "root-venv", None, False, 1),
@@ -193,6 +194,7 @@ STEP_SPECS: tuple[StepSpec, ...] = (
     StepSpec("langmem", "all-langmem", "langmem", "env-venv", "langmem", False, 1),
     StepSpec("loom", "all-loom", "loom", "system", None, True, 1),
     StepSpec("mnemocore", "all-mnemocore", "mnemocore", "env-venv", "mnemocore", False, 1),
+    StepSpec("kyb_journal", "all-kyb-journal", "kyb-journal", "system", None, True, 1),
 )
 
 
@@ -237,7 +239,7 @@ def driver_python() -> str:
 
 
 def build_plans(label: str, runs_root: Path, env_root: Path) -> list[StepPlan]:
-    """Resolve all 15 plans.  Pure: touches no files."""
+    """Resolve all 16 plans.  Pure: touches no files."""
 
     runs_root = Path(runs_root).resolve()
     env_root = Path(env_root).resolve()
@@ -1382,8 +1384,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="run_cycle.py",
         description=(
-            "Run one full live benchmark cycle: 15 sequential invocations "
-            "(17 arms) in VALID_ARMS order with a $3.0 budget cap per "
+            "Run one full live benchmark cycle: 16 sequential invocations "
+            "(18 arms) in VALID_ARMS order with a $3.0 budget cap per "
             "invocation, strict gates G1-G7 after each invocation, and "
             "stop-on-first-failure.  FalkorDB (graphiti) and the local "
             "reranker/embedding services must already be running; this "
@@ -1446,7 +1448,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="print the 15-step plan and exit 0, creating nothing",
+        help="print the 16-step plan and exit 0, creating nothing",
     )
     parser.add_argument(
         "--preflight-only",

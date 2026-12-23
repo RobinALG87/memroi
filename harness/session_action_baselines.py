@@ -2687,6 +2687,16 @@ def build_manifest(
         manifest["mnemocore"] = (
             dict(mnemocore_block) if isinstance(mnemocore_block, Mapping) else {}
         )
+    if config.get("kyb_journal_file_sha256"):
+        manifest["kyb_journal_file_sha256"] = str(config["kyb_journal_file_sha256"])
+        manifest["kyb_journal_config_digest"] = str(
+            config.get("kyb_journal_config_digest") or ""
+        )
+        manifest["kyb_journal_version"] = str(config.get("kyb_journal_version") or "")
+        kyb_journal_block = config.get("kyb_journal")
+        manifest["kyb_journal"] = (
+            dict(kyb_journal_block) if isinstance(kyb_journal_block, Mapping) else {}
+        )
     if config.get("judge_enabled"):
         from .session_action_judge import judge_manifest_block
 
@@ -2887,8 +2897,8 @@ def aggregate_metrics(
         metrics["provider_calls"] = len(call_rows)
     if memory_stats is not None:
         metrics["memory_extraction"] = dict(memory_stats)
-        if arm == "mnemocore":
-            # MnemoCore runs purely locally with zero LLM or paid embedding
+        if arm in ("mnemocore", "kyb_journal"):
+            # These arms run purely locally with zero LLM or paid embedding
             # calls; keep memory_cost_status="not_applicable" and omit
             # memory_cost_usd so run_summary treats the run as cost-complete.
             metrics["costs"]["memory_cost_status"] = "not_applicable"
@@ -3411,6 +3421,30 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
         mnemocore_block = manifest.get("mnemocore")
         if mnemocore_block is not None and not isinstance(mnemocore_block, Mapping):
             errors.append("manifest mnemocore is not an object")
+    # Additive kyb_journal checks: only branch on kyb_journal keys, so bundles
+    # without the kyb_journal arm verify exactly as before.
+    if "kyb_journal_file_sha256" in manifest:
+        digest_value = manifest.get("kyb_journal_file_sha256")
+        if not (isinstance(digest_value, str) and hex_digest.match(digest_value)):
+            errors.append("manifest kyb_journal_file_sha256 is not a 64-hex digest")
+        config_digest = manifest.get("kyb_journal_config_digest")
+        if config_digest is not None:
+            core = (
+                config_digest[len("sha256:") :]
+                if isinstance(config_digest, str)
+                and config_digest.startswith("sha256:")
+                else config_digest
+            )
+            if not (isinstance(core, str) and hex_digest.match(core)):
+                errors.append(
+                    "manifest kyb_journal_config_digest is not a sha256 digest"
+                )
+        version = manifest.get("kyb_journal_version")
+        if version is not None and not isinstance(version, str):
+            errors.append("manifest kyb_journal_version is not a string")
+        kyb_journal_block = manifest.get("kyb_journal")
+        if kyb_journal_block is not None and not isinstance(kyb_journal_block, Mapping):
+            errors.append("manifest kyb_journal is not an object")
     # Additive semantic-judge checks (judge does not change the protocol
     # version; rubric v3 scoring unchanged):
     # only branch on the manifest judge block / per-probe judge keys, so
