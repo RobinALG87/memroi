@@ -50,6 +50,48 @@
       ]
     },
     {
+      "arm": "kyb_journal",
+      "repeats": 5,
+      "memory_usd_mean": 0.0,
+      "agent_usd_mean": 0.0469992,
+      "total_usd_mean": 0.0469992,
+      "memory_usd_per_repeat": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "agent_usd_per_repeat": [
+        0.05011515,
+        0.0487003,
+        0.04740387,
+        0.04541682,
+        0.04335978
+      ],
+      "total_usd_per_repeat": [
+        0.05011515,
+        0.0487003,
+        0.04740387,
+        0.04541682,
+        0.04335978
+      ],
+      "source_runs": [
+        "kyb/session-actions-all-kyb-journal-r1-2026-12-23/all-live-kyb-journal/summary.json",
+        "kyb/session-actions-all-kyb-journal-r2-2026-12-23/all-live-kyb-journal/summary.json",
+        "kyb/session-actions-all-kyb-journal-r3-2026-12-23/all-live-kyb-journal/summary.json",
+        "kyb/session-actions-all-kyb-journal-r4-2026-12-23/all-live-kyb-journal/summary.json",
+        "kyb/session-actions-all-kyb-journal-r5-2026-12-23/all-live-kyb-journal/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
       "arm": "mnemocore",
       "repeats": 5,
       "memory_usd_mean": 0.0,

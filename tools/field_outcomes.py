@@ -31,7 +31,7 @@ DEFAULT_OUTPUT = ROOT / "spaces" / "leaderboard" / "data" / "field-outcomes.json
 STATUSES = ("correct", "incorrect", "unknown")
 FIELDS_TOTAL = 110
 REPEATS_PER_ARM = 5
-ARMS_TOTAL = 16
+ARMS_TOTAL = 17
 MEAN_TOLERANCE = 1e-6
 SIDECAR_NAME = "manual_judge_audit.json"
 

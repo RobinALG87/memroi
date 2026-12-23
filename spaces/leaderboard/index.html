@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MemROI Leaderboard — index, three axes, accuracy and cost</title>
-<meta name="description" content="MemROI Leaderboard: one MemROI Index (100 = ideal memory) for 14 memory arms, with three axes (Q, agent cost against no_memory and build cost per turn), accuracy and simulated empty-cache costs, 5-repeat min–max whiskers, a sortable index table and a stacked accuracy chart. Cold-start prefix-cache simulation, judge excluded. Method, formulas, provenance, limitations and raw data are on details.html.">
+<meta name="description" content="MemROI Leaderboard: one MemROI Index (100 = ideal memory) for 15 memory arms, with three axes (Q, agent cost against no_memory and build cost per turn), accuracy and simulated empty-cache costs, 5-repeat min–max whiskers, a sortable index table and a stacked accuracy chart. Cold-start prefix-cache simulation, judge excluded. Method, formulas, provenance, limitations and raw data are on details.html.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23FAF7EF'/%3E%3Crect x='5' y='19' width='5' height='8' fill='hsl(210 80% 38%%)'/%3E%3Crect x='13' y='12' width='5' height='15' fill='hsl(18 85% 50%%)'/%3E%3Crect x='21' y='5' width='5' height='22' fill='hsl(354 80% 42%%)'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -51,14 +51,14 @@
     <div class="hero-main">
       <p class="eyebrow" id="hero-badge">Benchmark 1.2.0 · V9-Season1</p>
       <h1 id="page-title">MemROI <em>Leaderboard</em></h1>
-      <p class="subtitle">One MemROI Index for 14 memory arms (100 = ideal memory) plus its three axes, with accuracy and simulated empty-cache costs; 5 repeats, judge excluded.</p>
+      <p class="subtitle">One MemROI Index for 15 memory arms (100 = ideal memory) plus its three axes, with accuracy and simulated empty-cache costs; 5 repeats, judge excluded.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#memroi-index">View ranking</a>
         <a class="btn" href="#accuracy-cost">Accuracy &amp; cost</a>
         <a class="btn" href="details.html">Method &amp; data</a>
         <a class="btn btn-text" href="data/leaderboard.csv" download>Download snapshot CSV</a>
       </div>
-      <p class="snapshot-line" id="hero-snapshot-line">14 memory arms · 694 judged rows · 5 repeats · simulated empty-cache prices</p>
+      <p class="snapshot-line" id="hero-snapshot-line">15 memory arms · 753 judged rows · 5 repeats · simulated empty-cache prices</p>
       <div class="notice" id="load-error" role="alert" hidden>
         <strong>Could not load <code>data/leaderboard.json</code>.</strong>
         The canonical file is in the dataset:
@@ -215,7 +215,7 @@
 
   <section id="accuracy-cost" aria-labelledby="accuracy-cost-title">
     <h2 id="accuracy-cost-title"><span class="sec-no">03</span>Accuracy &amp; cost</h2>
-    <p class="section-intro" id="accuracy-cost-intro">14 memory arms sorted by accuracy descending (best left): 110 fields, mean of 5 repeats, stacked P / W / U = 110.</p>
+    <p class="section-intro" id="accuracy-cost-intro">15 memory arms sorted by accuracy descending (best left): 110 fields, mean of 5 repeats, stacked P / W / U = 110.</p>
     <p class="caption" id="accuracy-cost-caption">5-repeat min–max accuracy, not a confidence interval · simulated empty-cache prices · cold-start prefix-cache simulation · judge excluded · local build (no API charge) · independent of λ; the build per turn column follows k.</p>
     <div class="panel accuracy-panel">
       <div class="panel-head">
@@ -229,7 +229,7 @@
         <span class="legend-item"><span class="accuracy-swatch accuracy-swatch-u" aria-hidden="true"></span>U unknown</span>
       </div>
       <div class="accuracy-chart-wrap">
-        <div id="accuracy-chart" class="accuracy-chart" role="list" aria-label="Accuracy stack P/W/U per 110 fields for 14 memory arms, sorted by accuracy descending (best left)"></div>
+        <div id="accuracy-chart" class="accuracy-chart" role="list" aria-label="Accuracy stack P/W/U per 110 fields for 15 memory arms, sorted by accuracy descending (best left)"></div>
       </div>
     </div>
     <div class="cost-grid">

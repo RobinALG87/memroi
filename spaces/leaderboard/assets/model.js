@@ -9,7 +9,7 @@
    judge is excluded.
 
    Accuracy comes solely from the independent rubric review of recorded
-   values (reviewer: opencode/deepseek-v4.1-flash, 2026-12-15; honcho re-runs 2026-12-17; mnemocore repeats 2026-12-22), not from a
+   values (reviewer: opencode/deepseek-v4.1-flash, 2026-12-15; honcho re-runs 2026-12-17; mnemocore repeats 2026-12-22; kyb_journal repeats 2026-12-23), not from a
    human audit. */
 
 const CANONICAL_DATASET = "memroi/memroi-benchmark";

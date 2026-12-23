@@ -56,6 +56,7 @@ ARM_META = {
     "graphiti": (306, 50, "external"),
     "langmem": (354, 55, "external"),
     "mnemocore": (212, 42, "external"),
+    "kyb_journal": (150, 45, "external"),
 }
 
 THEMES = {

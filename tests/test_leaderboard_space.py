@@ -21,10 +21,10 @@ DATA = SPACE / "data"
 ASSETS = SPACE / "assets"
 
 EXPECTED_SHA256 = {
-    "leaderboard.json": "d098cbad213fce7e9cda4bde0026cc684daf2e7741a96f9d6270fb3bb5ceea8f",
-    "leaderboard.csv": "954a8b082267a717f65b3204ac4548980872a7323afb08ce58524ca6c971cecf",
-    "field-outcomes.json": "ba1b7320a268b3d6f90d8b7d80067efba5c1d5fa273503d89cc0f13ab2458ae7",
-    "cost-simulated.json": "0ea166e65c5c6f66f412d81b31961cd7ba152258f5e5cbc387820f2e7ea41359",
+    "leaderboard.json": "df584cb0f38b92f8ddc499be35bfc6015e68769b319cc7782384a3b8a418ad2b",
+    "leaderboard.csv": "a90e288f311b52739753abd26c945d3a2af023b9d9ebb72f75fd25cf76d7a0a2",
+    "field-outcomes.json": "b1d8a8a514cd2d8a81299d17df9ec8cf3e662a934288ce0b66d48461788822b5",
+    "cost-simulated.json": "aeb9b3d067545377064af0b018654120d417cf2f4d359873f46422fe6298f446",
 }
 F = 110
 
@@ -69,7 +69,7 @@ def test_space_leaderboard_has_no_unused_provider_cost_fields():
         "memory_cost_usd_per_repeat",
         "cost_per_correct_field_usd",
     )
-    assert len(lb["arms"]) == 16
+    assert len(lb["arms"]) == 17
     for arm in lb["arms"]:
         for key in json_keys:
             assert key not in arm, key
@@ -92,7 +92,7 @@ def test_space_leaderboard_has_no_unused_provider_cost_fields():
     for key in csv_keys:
         assert key not in reader.fieldnames, key
     assert "memory_cost_status" in reader.fieldnames
-    assert len(rows) == 16
+    assert len(rows) == 17
     assert [row["arm"] for row in rows] == [arm["arm"] for arm in lb["arms"]]
 
 
@@ -199,9 +199,9 @@ def test_required_space_texts_and_structure():
         "local build",
         "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
-        "694 judged field rows",
-        "480 judge upgrades",
-        "214 judge refusals",
+        "753 judged field rows",
+        "534 judge upgrades",
+        "219 judge refusals",
         "language model",
         "not a human judge audit",
         "tools/cost_snapshot.py",
@@ -474,7 +474,7 @@ def test_required_space_texts_and_structure():
     for token in (
         "One MemROI Index",
         "100 = ideal memory",
-        "14 memory arms",
+        "15 memory arms",
         "simulated empty-cache costs",
         "5 repeats",
         "judge excluded",
@@ -491,7 +491,7 @@ def test_required_space_texts_and_structure():
     assert "View the ranking" not in index_html
     assert "Method &amp; calculations</a>" not in hero_html
     assert (
-        "14 memory arms · 694 judged rows · 5 repeats · simulated empty-cache prices"
+        "15 memory arms · 753 judged rows · 5 repeats · simulated empty-cache prices"
         in hero_html
     )
     assert (
@@ -1062,7 +1062,7 @@ def test_required_space_texts_and_structure():
         "cold-start prefix-cache simulation",
         "judge excluded",
         "not a human judge audit",
-        "694 judged field rows",
+        "753 judged field rows",
         "memroi/memroi-benchmark",
         "Apache-2.0",
         "CC BY 4.0",
@@ -1250,9 +1250,9 @@ def test_details_page_content_and_spec():
     for token in [
         "Raw data (simulated costs, 5 repeats)",
         "summary v4",
-        "694 judged field rows",
-        "480 judge upgrades",
-        "214 judge refusals",
+        "753 judged field rows",
+        "534 judge upgrades",
+        "219 judge refusals",
         "opencode/deepseek-v4.1-flash",
         "2026-12-15",
         "not a human judge audit",
@@ -2231,7 +2231,7 @@ def test_axis_sort_matches_independent_python():
     assert axis_sort["accuracy-desc"][-1] == "supermemory"
     assert axis_sort["agent-asc"][0] == "hindsight"
     assert axis_sort["agent-asc"][-1] == "mnemocore"
-    assert axis_sort["build-asc"][0] == "mnemocore"
+    assert axis_sort["build-asc"][0] == "kyb_journal"
     assert axis_sort["build-asc"][-1] == "supermemory"
     assert axis_sort["accuracy-desc"] != [r["arm"] for r in rows], (
         "accuracy order differs from the index order"
@@ -2254,6 +2254,7 @@ EXPECTED_INDEX = {
         "hindsight": 32.722170,
         "honcho": 24.698394,
         "mnemocore": 23.562667,
+        "kyb_journal": 39.950994,
         "reme": 10.868426,
         "graphiti": 10.177212,
         "mem0_oss": 9.675995,
@@ -2272,6 +2273,7 @@ EXPECTED_INDEX = {
         "hindsight": 46.552852,
         "honcho": 31.257735,
         "mnemocore": 23.562667,
+        "kyb_journal": 39.950994,
         "reme": 14.558590,
         "graphiti": 13.938243,
         "letta": 10.724190,
@@ -2290,6 +2292,7 @@ EXPECTED_INDEX = {
         "hindsight": 48.675976,
         "honcho": 32.072133,
         "mnemocore": 23.562667,
+        "kyb_journal": 39.950994,
         "reme": 15.065768,
         "graphiti": 14.476444,
         "letta": 11.170414,
@@ -2309,6 +2312,7 @@ EXPECTED_INDEX = {
         "honcho": 32.817243,
         "mem0_oss": 30.118239,
         "mnemocore": 27.585562,
+        "kyb_journal": 43.351078,
         "sqlite_fts5": 26.002975,
         "reme": 25.481437,
         "graphiti": 19.523632,
@@ -2329,6 +2333,7 @@ EXPECTED_INDEX = {
         "honcho": 37.688553,
         "reme": 34.249243,
         "mnemocore": 29.999299,
+        "kyb_journal": 45.391129,
         "graphiti": 25.131483,
         "letta": 20.900980,
         "cognee": 19.955186,
@@ -2344,6 +2349,7 @@ EXPECTED_INDEX = {
         "hindsight": 15.668270,
         "honcho": 8.460695,
         "mnemocore": 15.516879,
+        "kyb_journal": 33.150825,
         "memobase": -36.997955,
         "letta": -47.120256,
         "mem0_oss": -55.548559,
@@ -2423,7 +2429,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_k():
     _close(default["turnsPerProbe"], 323 / 24, 1e-12, "R = 323/24")
     _close(default["noMemoryAgentUsd"], 0.01027248, 1e-12, "C_no")
     _close(default["t"], 0.9, 1e-12, "t at λ=10")
-    assert [by[arm]["rank"] for arm in default["ranked"]] == list(range(1, 15))
+    assert [by[arm]["rank"] for arm in default["ranked"]] == list(range(1, 16))
     assert by["raw_history"]["rank"] is None and by["no_memory"]["rank"] is None
     # per-repeat ranges (4 dp) and biggest levers (3 dp) at λ=10, k=1
     ranges = {
@@ -2433,6 +2439,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_k():
         "hindsight": (27.6679, 39.8395, "accuracy", 58.623),
         "honcho": (20.3153, 28.2579, "accuracy", 47.004),
         "mnemocore": (20.4697, 28.6874, "agent", 74.545),
+        "kyb_journal": (37.0427, 43.2351, "agent", 85.455),
         "reme": (-5.4925, 25.8553, "accuracy", 50.232),
         "graphiti": (0.6882, 18.1364, "accuracy", 38.078),
         "mem0_oss": (9.0773, 10.5502, "accuracy", 74.955),
@@ -2509,7 +2516,7 @@ def test_accuracy_cost_data_contract():
     lb_by = {a["arm"]: a for a in lb["arms"]}
     anchors = {"raw_history", "no_memory"}
     memory = [a["arm"] for a in lb["arms"] if a["arm"] not in anchors]
-    assert len(memory) == 14
+    assert len(memory) == 15
     rows = {}
     for arm in memory:
         o = fo_by[arm]
@@ -2550,6 +2557,7 @@ def test_accuracy_cost_data_contract():
     build_order = sorted(memory, key=lambda arm: (rows[arm]["C_build"], arm))
     agent_order = sorted(memory, key=lambda arm: (rows[arm]["C_agent"], arm))
     assert acc_order == [
+        "kyb_journal",
         "claude_mem",
         "mnemocore",
         "ledgermind",
@@ -2566,6 +2574,7 @@ def test_accuracy_cost_data_contract():
         "memobase",
     ]
     assert build_order == [
+        "kyb_journal",
         "mnemocore",
         "sqlite_fts5",
         "mem0_oss",
@@ -2594,6 +2603,7 @@ def test_accuracy_cost_data_contract():
         "honcho",
         "claude_mem",
         "graphiti",
+        "kyb_journal",
         "supermemory",
         "mnemocore",
     ]
@@ -2604,7 +2614,7 @@ def test_accuracy_cost_data_contract():
     assert all(
         not rows[arm]["local"]
         for arm in memory
-        if arm not in ("sqlite_fts5", "mnemocore")
+        if arm not in ("sqlite_fts5", "mnemocore", "kyb_journal")
     )
     assert rows["claude_mem"]["acc_min"] == 107 / F
     assert rows["claude_mem"]["acc_max"] == 108 / F
@@ -2627,11 +2637,11 @@ def test_stale_split_snapshot_contract():
     lb, fo, _sim = _validate_files()
     assert stale["fields_total"] == 110
     assert stale["repeats_per_arm"] == 5
-    assert stale["arms_total"] == 14
+    assert stale["arms_total"] == 15
     assert stale["dataset_revision"] == lb["dataset_revision"]
     by = {a["arm"]: a for a in stale["arms"]}
     memory = [a["arm"] for a in lb["arms"] if a["arm"] not in ("raw_history", "no_memory")]
-    assert set(by) == set(memory) and len(by) == 14
+    assert set(by) == set(memory) and len(by) == 15
     assert "raw_history" not in by and "no_memory" not in by
     fo_by = {a["arm"]: a for a in fo["arms"]}
     split_keys = ("store_only_old", "both_present", "neither", "ambiguous")

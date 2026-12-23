@@ -5,7 +5,7 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/leaderboard-histogram-dark.png">
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/leaderboard-histogram-light.png">
-      <img src="docs/assets/leaderboard-histogram-light.png" alt="MemROI Index histogram across 14 memory arms with 5-repeat min-max whiskers, raw_history and no_memory reference lines, cap at -10 (default λ = 10, k = 10)">
+      <img src="docs/assets/leaderboard-histogram-light.png" alt="MemROI Index histogram across 15 memory arms with 5-repeat min-max whiskers, raw_history and no_memory reference lines, cap at -10 (default λ = 10, k = 10)">
     </picture>
   </a>
 </p>
@@ -17,7 +17,7 @@ of work, and does it cost less than putting the raw history into
 context?
 
 Status: **benchmark 1.2.0 (minor: new MemROI index methodology)**, protocol v9, rubric v3,
-corpus v5, 16 arms. Published runs (80 protocol v9 bundles: 16 arms ×
+corpus v5, 17 arms. Published runs (85 protocol v9 bundles: 17 arms ×
 5 repeats), full traces, a leaderboard snapshot, and the manual judge
 audit are in the public dataset
 [`memroi/memroi-benchmark`](https://huggingface.co/datasets/memroi/memroi-benchmark)
@@ -260,13 +260,13 @@ are not provenance — see the registry discussion in
 
 Published layout in `memroi/memroi-benchmark` (revision `v9-season1`):
 `runs/protocol-v9/<out_dir>/<run>/<arm>/` — the 80 arm bundles
-(16 arms × 5 repeats; each holds `manifest.json`, `metrics.json`,
+(17 arms × 5 repeats; each holds `manifest.json`, `metrics.json`,
 `probes.jsonl`, `calls.jsonl`); `traces/protocol-v9/<out_dir>.tar.zst`
 — full run/work-directory archives with their SHA-256 checksums in
 `SHA256SUMS`; `leaderboard/` — the leaderboard snapshot
 (`leaderboard.csv`, `leaderboard.json`, `manual_judge_audit_summary.json`);
 and `analysis/` — the manual judge audit sidecars. The digest
-registry in `docs/bundle-digests.json` (114 entries, append-only) is
+registry in `docs/bundle-digests.json` (119 entries, append-only) is
 the anchor tying published bundles to this repository.
 
 Boundary: the interactive display of the snapshot is a static Space,

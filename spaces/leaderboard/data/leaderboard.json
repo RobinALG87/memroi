@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-22",
+  "generated_at": "2026-12-23",
   "dataset": "memroi/memroi-runs",
   "dataset_revision": "v9-season1",
   "benchmark_version": "1.0.1",
@@ -8,26 +8,26 @@
   "rubric_version": 3,
   "corpus_version": "3-long-history-actions-memory-necessary-v5",
   "repeats_per_arm": 5,
-  "arms_total": 16,
-  "bundles_total": 80,
+  "arms_total": 17,
+  "bundles_total": 85,
   "fields_total": 110,
   "probes_total": 24,
   "headline_metric": "judged_fields_correct_mean (semantic judge upgrade-only over literal pre-filter)",
   "manual_audit": {
     "artifact": "analysis/manual_judge_audit_summary.json",
-    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*)",
-    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore)",
-    "scope": "all 80 bundles; 694 judged field rows (480 judge upgrades + 214 judge refusals), including raw_history parsed with strict=False",
+    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles)",
+    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal)",
+    "scope": "all 85 bundles; 753 judged field rows (534 judge upgrades + 219 judge refusals), including raw_history parsed with strict=False",
     "score": {
-      "labeled": 694,
-      "agreement": 0.9366,
-      "cohen_kappa": 0.8437,
-      "upgrade_precision": 0.9938,
+      "labeled": 753,
+      "agreement": 0.9376,
+      "cohen_kappa": 0.8412,
+      "upgrade_precision": 0.9888,
       "confusion": {
-        "human_correct__judge_correct": 477,
+        "human_correct__judge_correct": 528,
         "human_correct__judge_incorrect": 41,
-        "human_incorrect__judge_correct": 3,
-        "human_incorrect__judge_incorrect": 173
+        "human_incorrect__judge_correct": 6,
+        "human_incorrect__judge_incorrect": 178
       }
     }
   },
@@ -38,10 +38,11 @@
       "a239e17853930d7393b5943b51d28a36eaabe5f0f2e81ca130378ca9f5f4b0d4": 5,
       "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
       "e53c5aa80560f67ad07a42becbf7a3bb992f6617ada5fba262ce15f88e0bf4c8": 5,
-      "886d0a86d634379834395da6290b62f98e8a444a9f5118bcf5c4e38df257f5f7": 5
+      "886d0a86d634379834395da6290b62f98e8a444a9f5118bcf5c4e38df257f5f7": 5,
+      "e074c11c00b819ae8a062f5afb7d9ac76b603945efd1921fa2fc670e74480dcb": 5
     },
     "manifest_git_dirty_bundles": 54,
-    "manifest_git_clean_bundles": 26
+    "manifest_git_clean_bundles": 31
   },
   "arms": [
     {
@@ -94,6 +95,55 @@
       "rank": 1
     },
     {
+      "arm": "kyb_journal",
+      "repeats": 5,
+      "fields_total": 110,
+      "probes_total": 24,
+      "judged_fields_correct_mean": 109.0,
+      "judged_field_accuracy": 0.9909,
+      "judged_fields_correct_min": 108,
+      "judged_fields_correct_max": 110,
+      "judged_fields_correct_per_repeat": [
+        110,
+        108,
+        109,
+        109,
+        109
+      ],
+      "judged_probes_passed_mean": 23.0,
+      "judged_probes_passed_per_repeat": [
+        24,
+        22,
+        23,
+        23,
+        23
+      ],
+      "manual_fields_correct_mean": 108.4,
+      "manual_field_accuracy": 0.9855,
+      "manual_fields_correct_per_repeat": [
+        108,
+        108,
+        109,
+        109,
+        108
+      ],
+      "manual_probes_passed_mean": 22.4,
+      "manual_probes_passed_per_repeat": [
+        22,
+        22,
+        23,
+        23,
+        22
+      ],
+      "manual_delta_fields_mean": -0.6,
+      "literal_fields_correct_mean": 98.2,
+      "judge_upgraded_mean": 10.8,
+      "memory_cost_status": [
+        "not_applicable"
+      ],
+      "rank": 2
+    },
+    {
       "arm": "mnemocore",
       "repeats": 5,
       "fields_total": 110,
@@ -140,7 +190,7 @@
       "memory_cost_status": [
         "not_applicable"
       ],
-      "rank": 2
+      "rank": 3
     },
     {
       "arm": "claude_mem",
@@ -189,7 +239,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 3
+      "rank": 4
     },
     {
       "arm": "ledgermind",
@@ -238,7 +288,7 @@
       "memory_cost_status": [
         "metered_gateway_decision_telemetry"
       ],
-      "rank": 4
+      "rank": 5
     },
     {
       "arm": "langmem",
@@ -287,7 +337,7 @@
       "memory_cost_status": [
         "metered_generation_gate"
       ],
-      "rank": 5
+      "rank": 6
     },
     {
       "arm": "honcho",
@@ -336,7 +386,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 6
+      "rank": 7
     },
     {
       "arm": "hindsight",
@@ -385,7 +435,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 7
+      "rank": 8
     },
     {
       "arm": "reme",
@@ -434,7 +484,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 8
+      "rank": 9
     },
     {
       "arm": "graphiti",
@@ -483,7 +533,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 9
+      "rank": 10
     },
     {
       "arm": "sqlite_fts5",
@@ -532,7 +582,7 @@
       "memory_cost_status": [
         "not_applicable"
       ],
-      "rank": 10
+      "rank": 11
     },
     {
       "arm": "mem0_oss",
@@ -581,7 +631,7 @@
       "memory_cost_status": [
         "metered_generation_gate"
       ],
-      "rank": 11
+      "rank": 12
     },
     {
       "arm": "cognee",
@@ -630,7 +680,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 12
+      "rank": 13
     },
     {
       "arm": "letta",
@@ -679,7 +729,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 13
+      "rank": 14
     },
     {
       "arm": "supermemory",
@@ -728,7 +778,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 14
+      "rank": 15
     },
     {
       "arm": "memobase",
@@ -777,7 +827,7 @@
       "memory_cost_status": [
         "metered_proxy"
       ],
-      "rank": 15
+      "rank": 16
     },
     {
       "arm": "no_memory",
@@ -826,7 +876,7 @@
       "memory_cost_status": [
         "not_applicable"
       ],
-      "rank": 16
+      "rank": 17
     }
   ]
 }

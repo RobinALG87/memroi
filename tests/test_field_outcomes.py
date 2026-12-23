@@ -63,10 +63,10 @@ def _synthetic_leaderboard(arms_spec):
 
 
 def _full_synthetic(tmp_path):
-    """16 arms x 5 repeats; correct varies per arm and repeat."""
+    """17 arms x 5 repeats; correct varies per arm and repeat."""
     per_arm = {}
     spec = []
-    for i in range(16):
+    for i in range(17):
         arm = f"arm{i:02d}"
         repeats = [
             (
@@ -112,7 +112,7 @@ def test_count_bundle_rejects_wrong_total():
 def test_build_snapshot_means_and_order(tmp_path):
     per_arm, leaderboard = _full_synthetic(tmp_path)
     snapshot = build_snapshot(tmp_path, leaderboard)
-    assert snapshot["arms_total"] == 16
+    assert snapshot["arms_total"] == 17
     assert snapshot["fields_total"] == FIELDS_TOTAL
     assert [a["arm"] for a in snapshot["arms"]] == [
         a["arm"] for a in leaderboard["arms"]
@@ -149,7 +149,7 @@ def test_committed_snapshot_matches_leaderboard():
     )
     check_snapshot(snapshot, leaderboard)
     arms = {a["arm"]: a for a in snapshot["arms"]}
-    assert len(arms) == 16
+    assert len(arms) == 17
     assert (
         arms["raw_history"]["correct_mean"],
         arms["raw_history"]["incorrect_mean"],

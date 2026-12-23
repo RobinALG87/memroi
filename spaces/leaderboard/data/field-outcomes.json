@@ -1,5 +1,5 @@
 {
-  "arms_total": 16,
+  "arms_total": 17,
   "repeats_per_arm": 5,
   "fields_total": 110,
   "dataset": "memroi/memroi-runs",
@@ -25,6 +25,34 @@
         0,
         0,
         0
+      ],
+      "unknown_per_repeat": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "arm": "kyb_journal",
+      "repeats": 5,
+      "correct_mean": 108.4,
+      "incorrect_mean": 1.6,
+      "unknown_mean": 0.0,
+      "correct_per_repeat": [
+        108,
+        108,
+        109,
+        109,
+        108
+      ],
+      "incorrect_per_repeat": [
+        2,
+        2,
+        1,
+        1,
+        2
       ],
       "unknown_per_repeat": [
         0,
