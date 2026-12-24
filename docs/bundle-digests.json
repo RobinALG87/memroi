@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history. 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-22) were added 2026-12-22 as a simple addition to revision v9-season1 (no new revision). 5 entries for the kyb_journal arm (session-actions-all-kyb-journal-r1..r5-2026-12-23) were added 2026-12-23 as a simple addition to revision v9-season1 (no new revision).",
+  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history. 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-22) were added 2026-12-22 as a simple addition to revision v9-season1 (no new revision). 5 entries for the kyb_journal arm (session-actions-all-kyb-journal-r1..r5-2026-12-23) were added 2026-12-23 as a simple addition to revision v9-season1 (no new revision). 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-24, mnemocore v8.0.0) were added 2026-12-24, replacing the 7.5.0 entries of 2026-12-22 in revision v9-season1 (no new revision; the earlier entries remain as append-only history).",
   "bundles": [
     {
       "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/no_memory",
@@ -1429,6 +1429,66 @@
         "calls.jsonl": "0d7292fa158d997f870b770e1c1d59b9ff70a450cc13636656fc66ac0f31857d"
       },
       "digest": "52393ac22b08ecabd43b1f53402e5c8470323bbbb1cece9ce9baf1a7ffd72e20"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r1-2026-12-24/all-live-mnemocore8-r1/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "10eede7ae299a05387bd13594175a30e4c3f4768de9b7d1026da33976b4c050a",
+        "metrics.json": "a95c85c14f9472c489a8debefdfe0f7ec4381d341c770491274691ca4d1c6900",
+        "probes.jsonl": "935c689d2824b4c5935db6069005d3a50e3c4083ebf730a1fa43aa2210689009",
+        "calls.jsonl": "780cd31ff8e77c60f6e93b837120935412c54ca57a4bcad51059e932cd7361f3"
+      },
+      "digest": "1d7da0d4d10592fec66eac4420038758743337cc3e73270fbf510b5e0e4a1c84"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r2-2026-12-24/all-live-mnemocore8-r2/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "8b095bef6b43456b09970202fad57a4c2f7e190f30a910b581488d0e4a5f9e86",
+        "metrics.json": "6daa8e8c95b281b08cc71cf5a07cd2b5bcf43161794f73530a6d8d63a697015f",
+        "probes.jsonl": "61bcfe2f386ddfbaf3575902b34611cc40aab4fe2ef038a35c9d6e6f0bc27d2b",
+        "calls.jsonl": "d606f7e7e641a2a94a547296a7187fe45120eb78b8787a4862d0e424e3ed175e"
+      },
+      "digest": "29da241ecaabf5f68cf62aa1a7272b6e6de3ececd90af8e5217394bb8451b5b8"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r3-2026-12-24/all-live-mnemocore8-r3/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "f61219b5533eb8d49709e7b8549cd0c3d9b06ea33ce9dd50d876ec65473ad683",
+        "metrics.json": "ef7f9465677f77e02b9ec555c8f2fb32bd8ab35ec630aeb725b426ba07ccb81a",
+        "probes.jsonl": "6cb049ee2a1635df095bdb3a8c846532a4806de6a55e3b4ee6b9c50359f7323f",
+        "calls.jsonl": "294fa7f504bcaf60a8bb54f01400bcb964c29c5a3623e7f1c9cf965e0744fa09"
+      },
+      "digest": "a5450d8bac918062f50b13dae690a11661dfe088672ea48c967f33a95feae5ec"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r4-2026-12-24/all-live-mnemocore8-r4/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "4bd6edaef54797c9c8f3b9f1eb822486587c0788a9f89f35aca0d2e8567ee789",
+        "metrics.json": "9283e4a888013c4c4db86a9c6df8dade5156fea4c416837bc2c5b8991c550fb7",
+        "probes.jsonl": "5b0baa75f0730e86395ca5ea4b71eebc6a275aa12394faccea572c5c94c33aee",
+        "calls.jsonl": "de9d313831c6efdecb1b87595d379b8a07acfa4ab7f501f3ecb572fd7a8eafd9"
+      },
+      "digest": "607fc9ef9cdd11114d2b0d54dfab761c4d789addc5cb6a4c9e01532f5c8ef729"
+    },
+    {
+      "bundle": "session-actions-all-mnemocore-r5-2026-12-24/all-live-mnemocore8-r5/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "abd18391769969adb4abc717bfb3cc21c954f9c149648029c59869a4dc82f99f",
+        "metrics.json": "d8ae480859b1462680b560a7f1ee65cf585d78e82fc1e8a6d6c3625ce024ab0b",
+        "probes.jsonl": "9f3948bd6b807bba59035c011ba88de81c947411e143dbd51f48f1f14d10617f",
+        "calls.jsonl": "3b735c54fcd7797d3ef15e4dfa8526a2e93f44ab2dce56e55cd77088e1b991c8"
+      },
+      "digest": "fb6581f285755f60f55fb281690efea0da65dd980f21906ea68f2200932f08b5"
     }
   ]
 }

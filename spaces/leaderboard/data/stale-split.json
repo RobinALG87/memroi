@@ -53,23 +53,23 @@
     {
       "arm": "mnemocore",
       "repeats": 5,
-      "stale_mean": 1.0,
-      "store_only_old_mean": 1.0,
+      "stale_mean": 0.2,
+      "store_only_old_mean": 0.2,
       "both_present_mean": 0.0,
       "neither_mean": 0.0,
       "ambiguous_mean": 0.0,
       "stale_per_run": [
-        1,
-        1,
-        1,
-        1,
+        0,
+        0,
+        0,
+        0,
         1
       ],
       "store_only_old_per_run": [
-        1,
-        1,
-        1,
-        1,
+        0,
+        0,
+        0,
+        0,
         1
       ],
       "both_present_per_run": [

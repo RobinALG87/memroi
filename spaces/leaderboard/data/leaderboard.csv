@@ -1,7 +1,7 @@
 rank,arm,repeats,judged_fields_correct_mean,judged_field_accuracy,judged_fields_correct_min,judged_fields_correct_max,judged_probes_passed_mean,manual_fields_correct_mean,manual_field_accuracy,manual_probes_passed_mean,manual_delta_fields_mean,literal_fields_correct_mean,judge_upgraded_mean,memory_cost_status
 1,raw_history,5,109.2,0.9927,109,110,23.2,110.0,1.0,24.0,0.8,102.6,6.6,not_applicable
 2,kyb_journal,5,109.0,0.9909,108,110,23.0,108.4,0.9855,22.4,-0.6,98.2,10.8,not_applicable
-3,mnemocore,5,107.6,0.9782,107,109,21.6,107.2,0.9745,21.2,-0.4,100.2,7.4,not_applicable
+3,mnemocore,5,108.8,0.9891,108,109,22.8,107.6,0.9782,21.6,-1.2,100.8,8.0,not_applicable
 4,claude_mem,5,107.0,0.9727,105,108,21.0,107.8,0.98,21.8,0.8,95.4,11.6,metered_proxy
 5,ledgermind,5,105.4,0.9582,102,107,19.8,106.4,0.9673,20.6,1.0,98.2,7.2,metered_gateway_decision_telemetry
 6,langmem,5,103.2,0.9382,102,105,18.0,105.2,0.9564,19.6,2.0,92.4,10.8,metered_generation_gate

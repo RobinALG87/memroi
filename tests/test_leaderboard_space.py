@@ -21,10 +21,10 @@ DATA = SPACE / "data"
 ASSETS = SPACE / "assets"
 
 EXPECTED_SHA256 = {
-    "leaderboard.json": "df584cb0f38b92f8ddc499be35bfc6015e68769b319cc7782384a3b8a418ad2b",
-    "leaderboard.csv": "a90e288f311b52739753abd26c945d3a2af023b9d9ebb72f75fd25cf76d7a0a2",
-    "field-outcomes.json": "b1d8a8a514cd2d8a81299d17df9ec8cf3e662a934288ce0b66d48461788822b5",
-    "cost-simulated.json": "aeb9b3d067545377064af0b018654120d417cf2f4d359873f46422fe6298f446",
+    "leaderboard.json": "110090469a7d26d0f7b6507bc550acf7ee8344ab766de49cc432a36a87033214",
+    "leaderboard.csv": "7f40738ab1f4f3d6f5ccaa81f709c3c11bf82c62253fba9c9d94e3e5863c3bab",
+    "field-outcomes.json": "e5d89924e0e7fa636b315ff86c0fe87da702eb97023f1b01816802d7894bb5c5",
+    "cost-simulated.json": "d6261cbcaa46ec5b3546ffb2e71d186f344a4f7164bd6e466ddbd67ed770e1cf",
 }
 F = 110
 
@@ -199,9 +199,9 @@ def test_required_space_texts_and_structure():
         "local build",
         "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
-        "753 judged field rows",
-        "534 judge upgrades",
-        "219 judge refusals",
+        "754 judged field rows",
+        "537 judge upgrades",
+        "217 judge refusals",
         "language model",
         "not a human judge audit",
         "tools/cost_snapshot.py",
@@ -491,7 +491,7 @@ def test_required_space_texts_and_structure():
     assert "View the ranking" not in index_html
     assert "Method &amp; calculations</a>" not in hero_html
     assert (
-        "15 memory arms · 753 judged rows · 5 repeats · simulated empty-cache prices"
+        "15 memory arms · 754 judged rows · 5 repeats · simulated empty-cache prices"
         in hero_html
     )
     assert (
@@ -1062,7 +1062,7 @@ def test_required_space_texts_and_structure():
         "cold-start prefix-cache simulation",
         "judge excluded",
         "not a human judge audit",
-        "753 judged field rows",
+        "754 judged field rows",
         "memroi/memroi-benchmark",
         "Apache-2.0",
         "CC BY 4.0",
@@ -1250,9 +1250,9 @@ def test_details_page_content_and_spec():
     for token in [
         "Raw data (simulated costs, 5 repeats)",
         "summary v4",
-        "753 judged field rows",
-        "534 judge upgrades",
-        "219 judge refusals",
+        "754 judged field rows",
+        "537 judge upgrades",
+        "217 judge refusals",
         "opencode/deepseek-v4.1-flash",
         "2026-12-15",
         "not a human judge audit",
@@ -2230,7 +2230,7 @@ def test_axis_sort_matches_independent_python():
     assert axis_sort["accuracy-desc"][0] == "claude_mem"
     assert axis_sort["accuracy-desc"][-1] == "supermemory"
     assert axis_sort["agent-asc"][0] == "hindsight"
-    assert axis_sort["agent-asc"][-1] == "mnemocore"
+    assert axis_sort["agent-asc"][-1] == "supermemory"
     assert axis_sort["build-asc"][0] == "kyb_journal"
     assert axis_sort["build-asc"][-1] == "supermemory"
     assert axis_sort["accuracy-desc"] != [r["arm"] for r in rows], (
@@ -2253,8 +2253,8 @@ EXPECTED_INDEX = {
         "claude_mem": 38.696874,
         "hindsight": 32.722170,
         "honcho": 24.698394,
-        "mnemocore": 23.562667,
-        "kyb_journal": 39.950994,
+        "mnemocore": 40.269699,
+        "kyb_journal": 39.951002,
         "reme": 10.868426,
         "graphiti": 10.177212,
         "mem0_oss": 9.675995,
@@ -2272,8 +2272,8 @@ EXPECTED_INDEX = {
         "claude_mem": 52.957014,
         "hindsight": 46.552852,
         "honcho": 31.257735,
-        "mnemocore": 23.562667,
-        "kyb_journal": 39.950994,
+        "mnemocore": 40.269699,
+        "kyb_journal": 39.951002,
         "reme": 14.558590,
         "graphiti": 13.938243,
         "letta": 10.724190,
@@ -2291,8 +2291,8 @@ EXPECTED_INDEX = {
         "claude_mem": 54.994782,
         "hindsight": 48.675976,
         "honcho": 32.072133,
-        "mnemocore": 23.562667,
-        "kyb_journal": 39.950994,
+        "mnemocore": 40.269699,
+        "kyb_journal": 39.951002,
         "reme": 15.065768,
         "graphiti": 14.476444,
         "letta": 11.170414,
@@ -2311,8 +2311,8 @@ EXPECTED_INDEX = {
         "claude_mem": 39.830571,
         "honcho": 32.817243,
         "mem0_oss": 30.118239,
-        "mnemocore": 27.585562,
-        "kyb_journal": 43.351078,
+        "mnemocore": 45.888726,
+        "kyb_journal": 43.351088,
         "sqlite_fts5": 26.002975,
         "reme": 25.481437,
         "graphiti": 19.523632,
@@ -2332,8 +2332,8 @@ EXPECTED_INDEX = {
         "claude_mem": 40.510790,
         "honcho": 37.688553,
         "reme": 34.249243,
-        "mnemocore": 29.999299,
-        "kyb_journal": 45.391129,
+        "mnemocore": 49.260143,
+        "kyb_journal": 45.391139,
         "graphiti": 25.131483,
         "letta": 20.900980,
         "cognee": 19.955186,
@@ -2348,8 +2348,8 @@ EXPECTED_INDEX = {
         "ledgermind": 30.927789,
         "hindsight": 15.668270,
         "honcho": 8.460695,
-        "mnemocore": 15.516879,
-        "kyb_journal": 33.150825,
+        "mnemocore": 29.031643,
+        "kyb_journal": 33.150832,
         "memobase": -36.997955,
         "letta": -47.120256,
         "mem0_oss": -55.548559,
@@ -2438,7 +2438,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_k():
         "claude_mem": (36.4017, 41.2982, "build", 55.728),
         "hindsight": (27.6679, 39.8395, "accuracy", 58.623),
         "honcho": (20.3153, 28.2579, "accuracy", 47.004),
-        "mnemocore": (20.4697, 28.6874, "agent", 74.545),
+        "mnemocore": (36.8293, 42.9354, "agent", 78.182),
         "kyb_journal": (37.0427, 43.2351, "agent", 85.455),
         "reme": (-5.4925, 25.8553, "accuracy", 50.232),
         "graphiti": (0.6882, 18.1364, "accuracy", 38.078),
@@ -2603,9 +2603,9 @@ def test_accuracy_cost_data_contract():
         "honcho",
         "claude_mem",
         "graphiti",
+        "mnemocore",
         "kyb_journal",
         "supermemory",
-        "mnemocore",
     ]
     assert rows["sqlite_fts5"]["local"] is True
     assert rows["sqlite_fts5"]["C_build"] == 0.0
@@ -2661,7 +2661,7 @@ def test_stale_split_snapshot_contract():
             assert len(e[f"{k}_per_run"]) == 5, (arm, k)
             totals[k] += sum(e[f"{k}_per_run"])
     assert totals == {
-        "store_only_old": 114,
+        "store_only_old": 110,
         "both_present": 105,
         "neither": 18,
         "ambiguous": 5,
