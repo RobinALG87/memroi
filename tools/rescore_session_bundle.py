@@ -217,7 +217,7 @@ def rescore_bundle(
     if temperature is None:
         temperature = getattr(judge_client, "temperature", 0.0)
     return {
-        "rescore_scope": "semantic_judge_v1_sensitivity",
+        "rescore_scope": "semantic_judge_v2_sensitivity",
         "headline": False,
         "bundle": str(bundle),
         "rubric": str(rubric_path),

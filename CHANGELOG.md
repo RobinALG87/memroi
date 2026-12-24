@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Semantic judge `semantic-judge-v2` (unified manual-check standard):** the
+  judge prompt now applies the shared standard (alias-substring and
+  discriminating-token rules; field boundaries such as visibility ≠ static,
+  handler ≠ immediacy, the `demo` token, activation aliases). Guards, payload
+  keys and literal fallback are unchanged; protocol/rubric unchanged and the
+  published `v9-season1` dataset is not recomputed.
+
 - **Updated `mnemocore` arm pin `7.5.0` → `8.0.0` (protocol unchanged; published
   `v9-season1` dataset not recomputed):** bumps the optional extra and pin to
   `mnemocore==8.0.0` (tag `v8.0.0`, commit `c69b1b7`), picking up shipped

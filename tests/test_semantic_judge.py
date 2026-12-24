@@ -592,6 +592,41 @@ def test_prompt_is_pinned_and_messages_carry_meaning_context():
     assert "forbidden" not in messages[1]["content"]
 
 
+def test_judge_v2_applies_unified_manual_standard():
+    # v2: pinned version constants and the unified manual-check standard
+    # (judge-standard.md §3/§4) baked into the system prompt.
+    assert judge.JUDGE_VERSION == "semantic-judge-v2"
+    assert judge.JUDGE_PROMPT_VERSION == "semantic-judge-v2"
+    prompt = judge.JUDGE_SYSTEM_PROMPT
+    for rule in ("R1.", "R2.", "R3.", "R4.", "R5.", "R6.", "R7.", "R8."):
+        assert rule in prompt
+    # visibility != staticness (center_title_behavior)
+    assert "center_title_behavior" in prompt
+    assert "visibility is not staticness" in prompt
+    assert "'always visible' alone -> incorrect" in prompt
+    # handler name != immediacy (active_hover_leave_mechanism)
+    assert "active_hover_leave_mechanism" in prompt
+    assert "a handler name is not immediacy" in prompt
+    # demo token required; generic CTA hypernym rejected (magnetic_target, R7)
+    assert "magnetic_target" in prompt
+    assert "the token 'demo'" in prompt
+    assert "bare 'CTA button' without 'demo' -> incorrect" in prompt
+    # activation alias substring; /reset is a different command
+    assert "activation_trigger" in prompt
+    assert "'/reset' is a different command" in prompt
+    assert "'next session'" in prompt
+    # unknown stays unknown at prompt level (code-level guard: never sent)
+    assert "'unknown' recorded -> unknown, never correct" in prompt
+    # JSON contract and prior prohibitions preserved verbatim in meaning
+    assert (
+        '{"verdicts": [{"field": "<name>", "verdict": "correct"|"incorrect",' in prompt
+    )
+    assert "Include exactly one verdict per listed field" in prompt
+    assert "partial identifiers are incorrect" in prompt
+    assert "different model variant" in prompt
+    assert "flips or drops a negation" in prompt
+
+
 # ---------------------------------------------------------------------------
 # Provider complete_json (step 2): no tools, shared guard, no agent records
 # ---------------------------------------------------------------------------
@@ -863,7 +898,7 @@ def test_manifest_judge_block_only_when_enabled():
         derived=False,
     )
     enabled = sab.build_manifest(config=_manifest_config(), **base)
-    assert enabled["judge"]["version"] == "semantic-judge-v1"
+    assert enabled["judge"]["version"] == "semantic-judge-v2"
     assert enabled["judge"]["prompt_digest"] == judge.JUDGE_PROMPT_DIGEST
     assert enabled["judge"]["model"] == "muse-ember-1.1"
     assert enabled["judge"]["reasoning_effort"] == "minimal"
@@ -938,6 +973,136 @@ def test_verifier_accepts_semantic_bundle_and_rejects_unknown_judge_field(tmp_pa
     verdict = sab.verify_action_bundle(bad_bundle)
     assert verdict["ok"] is False
     assert any("unknown" in error for error in verdict["errors"])
+
+
+def _judge_bundle(tmp_path, name, manifest, evaluation):
+    return sab.write_bundle(
+        tmp_path / name,
+        manifest=manifest,
+        metrics={"probes_total": 1, "termination_reasons": ["model_finish"]},
+        probes=[
+            {
+                "probe_id": "E2-P2",
+                "conversation": [],
+                "termination_reason": "model_finish",
+                "evaluation": evaluation,
+            }
+        ],
+        calls=[],
+    )
+
+
+def _semantic_evaluation(judge_block):
+    return {
+        "success": True,
+        "field_statuses": {"test_status": "correct"},
+        "scoring_scope": judge.SEMANTIC_SCORING_SCOPE,
+        "judge": judge_block,
+    }
+
+
+def _judge_probe_block(version, prompt_digest):
+    block = {
+        "version": version,
+        "fields": {
+            "test_status": {
+                "verdict": "correct",
+                "reason": "synonym",
+                "literal_status": "incorrect",
+            }
+        },
+        "errors": {},
+        "calls": 1,
+    }
+    if prompt_digest is not None:
+        block["prompt_digest"] = prompt_digest
+    return block
+
+
+def _manifest_with_judge(version, prompt_digest):
+    manifest = sab.build_manifest(
+        config=_manifest_config(),
+        tasks={},
+        rubrics={},
+        prompts={},
+        catalogs={},
+        source_hashes={},
+        derived=False,
+    )
+    manifest = copy.deepcopy(manifest)
+    manifest["judge"]["version"] = version
+    manifest["judge"]["prompt_version"] = version
+    manifest["judge"]["prompt_digest"] = prompt_digest
+    return manifest
+
+
+def test_judge_prompts_by_version_maps_both_versions_and_keeps_v2_runtime():
+    assert set(judge.JUDGE_PROMPTS_BY_VERSION) == {
+        "semantic-judge-v1",
+        "semantic-judge-v2",
+    }
+    # Runtime judging still uses only the current v2 prompt.
+    assert judge.JUDGE_VERSION == "semantic-judge-v2"
+    assert judge.JUDGE_PROMPTS_BY_VERSION["semantic-judge-v2"] is (
+        judge.JUDGE_SYSTEM_PROMPT
+    )
+    assert judge.JUDGE_PROMPT_DIGEST == sab.digest_text(judge.JUDGE_SYSTEM_PROMPT)
+    # The preserved v1 prompt is byte-identical to the historical one: its
+    # digest is the one stamped into every published v1 bundle.
+    assert judge.JUDGE_PROMPTS_BY_VERSION["semantic-judge-v1"] is (
+        judge.JUDGE_SYSTEM_PROMPT_V1
+    )
+    assert judge.JUDGE_PROMPT_DIGEST_V1 == sab.digest_text(judge.JUDGE_SYSTEM_PROMPT_V1)
+    assert judge.JUDGE_PROMPT_DIGEST_V1 == (
+        "sha256:08a7f06e6820cfd12b941f2678b39ffbca0ce809cbc7a05a103bd26eee204f5e"
+    )
+
+
+def test_verifier_accepts_historical_judge_v1_bundle(tmp_path):
+    manifest = _manifest_with_judge("semantic-judge-v1", judge.JUDGE_PROMPT_DIGEST_V1)
+    evaluation = _semantic_evaluation(
+        _judge_probe_block("semantic-judge-v1", judge.JUDGE_PROMPT_DIGEST_V1)
+    )
+    bundle = _judge_bundle(tmp_path, "v1-good", manifest, evaluation)
+    assert sab.verify_action_bundle(bundle)["ok"] is True
+
+
+def test_verifier_rejects_unknown_judge_version(tmp_path):
+    manifest = _manifest_with_judge("semantic-judge-v99", judge.JUDGE_PROMPT_DIGEST)
+    evaluation = _semantic_evaluation(
+        _judge_probe_block("semantic-judge-v99", judge.JUDGE_PROMPT_DIGEST)
+    )
+    bundle = _judge_bundle(tmp_path, "unknown-version", manifest, evaluation)
+    verdict = sab.verify_action_bundle(bundle)
+    assert verdict["ok"] is False
+    assert any(
+        "manifest judge version disagrees" in error for error in verdict["errors"]
+    )
+    assert any(
+        "evaluation judge version disagrees" in error for error in verdict["errors"]
+    )
+
+
+def test_verifier_rejects_forged_judge_prompt_digest(tmp_path):
+    # Manifest declares v2 but carries the v1 prompt digest.
+    manifest = _manifest_with_judge("semantic-judge-v2", judge.JUDGE_PROMPT_DIGEST_V1)
+    evaluation = _semantic_evaluation(
+        _judge_probe_block("semantic-judge-v2", judge.JUDGE_PROMPT_DIGEST)
+    )
+    bundle = _judge_bundle(tmp_path, "forged-manifest", manifest, evaluation)
+    verdict = sab.verify_action_bundle(bundle)
+    assert verdict["ok"] is False
+    assert any("manifest judge prompt_digest" in error for error in verdict["errors"])
+
+    # Per-probe block declares v1 but carries the v2 prompt digest.
+    manifest = _manifest_with_judge("semantic-judge-v2", judge.JUDGE_PROMPT_DIGEST)
+    evaluation = _semantic_evaluation(
+        _judge_probe_block("semantic-judge-v1", judge.JUDGE_PROMPT_DIGEST)
+    )
+    bundle = _judge_bundle(tmp_path, "forged-probe", manifest, evaluation)
+    verdict = sab.verify_action_bundle(bundle)
+    assert verdict["ok"] is False
+    assert any("evaluation judge prompt_digest" in error for error in verdict["errors"])
 
 
 # ---------------------------------------------------------------------------
@@ -1054,7 +1219,7 @@ def test_max_calls_derivation_adds_one_batch_slot_per_job(tmp_path):
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     # 3 jobs * 12 max_actions (agent) + 3 judge batch slots (no explicit max_calls).
     assert metrics["budget_guard"]["max_calls"] == 39
-    assert manifest["judge"]["version"] == "semantic-judge-v1"
+    assert manifest["judge"]["version"] == "semantic-judge-v2"
     # no_memory records unknown -> judge made zero calls but is declared.
     assert metrics["judge"]["calls"] == 0
     probes = [
@@ -1158,8 +1323,8 @@ def test_rescore_semantic_delta_headline_and_source_untouched(tmp_path):
         judge_config=JUDGE_CONFIG,
     )
     assert result["headline"] is False
-    assert result["rescore_scope"] == "semantic_judge_v1_sensitivity"
-    assert result["judge"]["version"] == "semantic-judge-v1"
+    assert result["rescore_scope"] == "semantic_judge_v2_sensitivity"
+    assert result["judge"]["version"] == "semantic-judge-v2"
     assert result["judge"]["model"] == "fake-judge"
     assert result["judge"]["calls"] == 1
     assert result["judge"]["cost_usd"] == pytest.approx(0.001)

@@ -40,11 +40,15 @@ of files). Scoring happens in three layers, and each layer is recorded.
    `250 milliseconds` = `250ms`, `3 secs` = `3s`). The value itself is
    never relaxed: `10px` for an expected `50px` is incorrect, and so is
    `about 50px`. `quantity` and `csv_set` fields are decided here only.
-2. **Semantic judge (`semantic-judge-v1`).** Only `closed_literal` fields
+2. **Semantic judge (`semantic-judge-v2`).** Only `closed_literal` fields
    that are still incorrect after step 1, with a real recorded value
    (not `unknown`, not forbidden), are sent to the judge. The judge can
    only upgrade a field to `correct`; it never downgrades one, and any
-   judge failure keeps the literal status.
+   judge failure keeps the literal status. The v2 prompt applies the
+   unified manual-check standard: credit requires an accepted alias or
+   the expected token to be explicitly present, with field boundaries
+   (visibility is not staticness, a handler name is not immediacy) kept
+   as `incorrect`.
 3. **Field accuracy is the headline metric.** Literal matching in step 1 is a
    deterministic pre-filter before the semantic judge (to avoid judging exact
    matches and non-literal types), not a standalone headline score. Summaries

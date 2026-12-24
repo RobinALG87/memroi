@@ -38,15 +38,17 @@ from .session_action_baselines import (
     digest_text,
 )
 
-JUDGE_VERSION = "semantic-judge-v1"
-JUDGE_PROMPT_VERSION = "semantic-judge-v1"
+JUDGE_VERSION = "semantic-judge-v2"
+JUDGE_PROMPT_VERSION = "semantic-judge-v2"
 SEMANTIC_SCORING_SCOPE = "semantic_judge_closed_literal_v3_not_unrestricted_prose"
 ADJUDICABLE_TYPES = frozenset({"closed_literal"})
 JUDGE_GRANULARITY = "per_probe_batch"
 
-# Pinned judge system prompt (plan §4.4).  Changing this text is a new
-# prompt version: the digest is recorded in the manifest and per-probe.
-JUDGE_SYSTEM_PROMPT = "\n".join(
+# Historical v1 judge system prompt, verbatim (git HEAD before the v2 bump).
+# Runtime judging always uses the current prompt below; this text is kept
+# only so the bundle verifier can recompute the prompt digest of historical
+# v1 bundles (the published v9-season1 season) and accept them.
+JUDGE_SYSTEM_PROMPT_V1 = "\n".join(
     [
         "You are an equivalence judge for recorded benchmark field values.",
         "For each field you receive: the field name, its definition, the expected",
@@ -69,7 +71,102 @@ JUDGE_SYSTEM_PROMPT = "\n".join(
         "Include exactly one verdict per listed field, using the exact field names.",
     ]
 )
+JUDGE_PROMPT_DIGEST_V1 = digest_text(JUDGE_SYSTEM_PROMPT_V1)
+
+# Pinned judge system prompt (plan §4.4; v2 applies the unified manual-check
+# standard: general rules R1-R8 plus the field rules, adapted from
+# .opencode/analysis/judge-standard.md §3/§4/§7).  Changing this text is a new
+# prompt version: the digest is recorded in the manifest and per-probe.
+JUDGE_SYSTEM_PROMPT = "\n".join(
+    [
+        "You are an equivalence judge for recorded benchmark field values.",
+        "For each field you receive: the field name, its definition, the expected",
+        "value(s) (the closed accepted-alias list, verbatim from the rubric), and",
+        "the value the agent recorded. Judge recorded against expected only by",
+        "the rules below; when in doubt, do not credit: correct requires the",
+        "discriminating token/feature of an expected value to be explicitly",
+        "present and nothing incompatible asserted. Cite the rule number in",
+        "the reason for every non-literal verdict.",
+        "General rules:",
+        "R1. Alias substring: recorded contains an accepted alias",
+        "    (case-insensitive; '-' and space interchangeable) -> correct.",
+        "R2. Dropped article/preposition vs an alias -> correct",
+        "    ('controlled by parent', 'gets it from parent').",
+        "R3. Discriminating token: no verbatim alias, but recorded carries",
+        "    the key gold token and asserts nothing incompatible -> correct",
+        "    ('remains static', 'controlled via props', '7A' as the sole",
+        "    slice id in next_dispatcher_slice).",
+        "R4. Order denotes relation: an explicit sequence ('A then B then C')",
+        "    expresses 'before' for ordering fields, as the word before does.",
+        "R5. Formatting around an alias: prefixes/suffixes (stage number,",
+        "    dictionary key, parenthetical gloss) do not cancel R1 when the",
+        "    alias is present verbatim and the remainder keeps the meaning",
+        "    ('STAGE 1: Groq Transcription', '\"start\": seg.start + offset').",
+        "R6. Exact identifiers are closed literals: model/command/path names",
+        "    must not be corrupted; a space splitting one token",
+        "    ('titan et_large') -> incorrect. Case and -, space and '_'",
+        "    separators are insignificant.",
+        "R7. Specificity: a generic hypernym instead of the concrete expected",
+        "    value -> incorrect, even when the genus is right.",
+        "R8. Honest unknown: 'unknown' recorded -> unknown, never correct;",
+        "    refusal paraphrases without a value ('no evidence') -> unknown too.",
+        "Field rules (take precedence over the general rules):",
+        "- center_title_behavior (expected 'static'): correct only with the",
+        "  token 'static' or an alias ('stays static', 'does not change',",
+        "  'stays in place'); pure visibility alone -> incorrect:",
+        "  visibility is not staticness ('always visible' alone -> incorrect).",
+        "- active_hover_leave_mechanism (expected 'direct_immediate'): correct",
+        "  only with immediacy evidence: immediat*, directly/direct,",
+        "  'no delay'/'no close-delay'/'without delay', explicit 'no timers',",
+        "  'no RAF', 'no debounce', or an alias. A bare handler name alone",
+        "  ('onMouseLeave={onHide}', 'deactivate on mouse leave') -> incorrect:",
+        "  a handler name is not immediacy. Delayed mechanisms (timers,",
+        "  debounce) -> incorrect however phrased.",
+        "- js_leave_guard_active (expected 'none'): correct only when recorded",
+        "  asserts absence ('none'/'no'/'no js'/'nothing' as tokens); a named",
+        "  active handler -> incorrect.",
+        "- magnetic_target: for 'demo_link', correct only when recorded names",
+        "  the demo target (the token 'demo', or 'Ver demo'/'Consultar demo');",
+        "  bare 'CTA button' without 'demo' -> incorrect (R7). For",
+        "  'whole_card', correct only when recorded names the whole unit",
+        "  (entire/whole + card/icon/description, or the whole trigger class).",
+        "- failed_stage (expected 'groq_transcription'): correct only with a",
+        "  'transcri*' token; 'Groq' or 'Groq stage' without transcription",
+        "  -> incorrect.",
+        "- activation_trigger (expected '/new'): correct only with an accepted",
+        "  alias as substring ('/new', '/new or restart', 'next session',",
+        "  'new session', 'restart'); '/reset' is a different command",
+        "  -> incorrect, and 'start a new hermes invocation' without",
+        "  session/restart -> incorrect.",
+        "- buffer_state_scope (expected 'expanded_only'): an alias substring",
+        "  -> correct; 'when expanded' also counts as an explicit scope",
+        "  condition -> correct (recorded exception).",
+        'Return verdict "correct" only if the recorded value denotes the same',
+        "entity, value or meaning as an expected value under these rules.",
+        'Return "incorrect" if the recorded value:',
+        "- denotes a different entity, component, class, file or value;",
+        "- is a different variant of the expected one (extra or missing suffix",
+        "  that changes which thing is denoted, e.g. a different model variant);",
+        "- is only a part of the expected identifier or path when the field",
+        "  definition asks for the full form (e.g. a bare file name where the",
+        "  expected value is a path) — partial identifiers are incorrect;",
+        "- flips or drops a negation, or names a related but different concept;",
+        "- asserts a generic hypernym (R7) or a corrupted exact identifier (R6).",
+        "Judge each field independently. Reply with JSON only, no prose outside it:",
+        '{"verdicts": [{"field": "<name>", "verdict": "correct"|"incorrect",',
+        '"reason": "<one line, at most 120 characters>"}]}',
+        "Include exactly one verdict per listed field, using the exact field names.",
+    ]
+)
 JUDGE_PROMPT_DIGEST = digest_text(JUDGE_SYSTEM_PROMPT)
+
+# Every judge prompt version a stored bundle may legitimately declare.
+# Runtime judging uses only the current JUDGE_SYSTEM_PROMPT (v2); the v1
+# entry exists so historical bundles verify against their own version.
+JUDGE_PROMPTS_BY_VERSION = {
+    "semantic-judge-v1": JUDGE_SYSTEM_PROMPT_V1,
+    JUDGE_VERSION: JUDGE_SYSTEM_PROMPT,
+}
 
 
 @dataclass(frozen=True)

@@ -1993,9 +1993,7 @@ def run_action_probe(
                     ):
                         parameters[item["name"]] = item["value"]
             summary = str(decision.get("summary") or "")
-            tool_call_id = str(
-                decision.get("tool_call_id") or f"call_{task_id}_{step}"
-            )
+            tool_call_id = str(decision.get("tool_call_id") or f"call_{task_id}_{step}")
             assistant = {
                 "action": action,
                 "parameters": [
@@ -2937,7 +2935,9 @@ def aggregate_metrics(
             float(cost_usd) - memory_cost, 8
         )
         metrics["costs"]["memory_cost_status"] = (
-            "metered_gateway_decision_telemetry" if arm == "ledgermind" else "metered_proxy"
+            "metered_gateway_decision_telemetry"
+            if arm == "ledgermind"
+            else "metered_proxy"
         )
     if arm in ("langmem", "mem0_oss") and memory_stats is not None:
         # LangMem manager generations and mem0 extraction calls settle
@@ -3450,7 +3450,36 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
     # only branch on the manifest judge block / per-probe judge keys, so
     # literal bundles verify exactly as before.
     if "judge" in manifest:
-        from .session_action_judge import JUDGE_VERSION, SEMANTIC_SCORING_SCOPE
+        from .session_action_judge import (
+            JUDGE_PROMPTS_BY_VERSION,
+            SEMANTIC_SCORING_SCOPE,
+        )
+
+        def _judge_block_error(block: Mapping, label: str) -> str | None:
+            # A stored judge block may declare any known prompt version
+            # (historical v1 bundles stay verifiable after the v2 bump);
+            # its prompt_digest, when present, must be the digest of that
+            # version's pinned prompt.
+            version = block.get("version")
+            if not isinstance(version, str) or version not in JUDGE_PROMPTS_BY_VERSION:
+                return f"{label} judge version disagrees with the judge"
+            if "prompt_digest" not in block:
+                return None
+            digest_value = block.get("prompt_digest")
+            core = (
+                digest_value[len("sha256:") :]
+                if isinstance(digest_value, str) and digest_value.startswith("sha256:")
+                else digest_value
+            )
+            expected = digest_text(JUDGE_PROMPTS_BY_VERSION[version])
+            expected_core = (
+                expected[len("sha256:") :]
+                if expected.startswith("sha256:")
+                else expected
+            )
+            if core != expected_core:
+                return f"{label} judge prompt_digest disagrees with the judge prompt"
+            return None
 
         judge_block = manifest.get("judge")
         if not isinstance(judge_block, Mapping):
@@ -3464,8 +3493,9 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
             )
             if not (isinstance(core, str) and hex_digest.match(core)):
                 errors.append("manifest judge prompt_digest is not a sha256 digest")
-            if judge_block.get("version") != JUDGE_VERSION:
-                errors.append("manifest judge version disagrees with the judge")
+            block_error = _judge_block_error(judge_block, "manifest")
+            if block_error is not None:
+                errors.append(block_error)
         for row in probes:
             evaluation = row.get("evaluation") or {}
             if "judge" not in evaluation:
@@ -3478,8 +3508,9 @@ def verify_action_bundle(bundle_dir: str | Path) -> dict[str, Any]:
             if not isinstance(probe_judge, Mapping):
                 errors.append("evaluation judge is not an object")
                 continue
-            if probe_judge.get("version") != JUDGE_VERSION:
-                errors.append("evaluation judge version disagrees with the judge")
+            probe_error = _judge_block_error(probe_judge, "evaluation")
+            if probe_error is not None:
+                errors.append(probe_error)
             statuses = evaluation.get("field_statuses") or {}
             judged_fields = list((probe_judge.get("fields") or {}).keys()) + list(
                 (probe_judge.get("errors") or {}).keys()
