@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Updated `mnemocore` arm pin `7.5.0` → `8.0.0` (protocol unchanged; published
+  `v9-season1` dataset not recomputed):** bumps the optional extra and pin to
+  `mnemocore==8.0.0` (tag `v8.0.0`, commit `c69b1b7`), picking up shipped
+  v8.0.0 MCP defaults (`tools="core"` listing 3 read-only tools,
+  `response_format="compact"`, `max_total_chars=6_000`, `memory_get` paging at
+  `12_000` chars, `later_related=2`). Zero LLM or embedding calls
+  (`memory_cost_status="not_applicable"`).
+
 ## 1.2.0 — 2026-12-18
 
 - **Added `kyb_journal` arm registration (protocol unchanged; published

@@ -160,9 +160,9 @@ and salt later can confirm them with
   whole) with read-only MCP tools over Streamable HTTP
   `?toolset=readonly&mode=memory` on a per-family viewer-token connection
   (every listed tool must carry `readOnlyHint`, capped at 8);
-  `mnemocore` uses MCP tools only (the 11 shipped read-only tools from
+  `mnemocore` uses MCP tools only (the 3 default core read-only tools listed by
   `V3StdioMCPServer(allow_write=False, allow_export=False)` in
-  `mnemocore==7.5.0`, zero LLM calls, capped at 8); and `kyb_journal` uses
+  `mnemocore==8.0.0`, compact/budgeted defaults, zero LLM calls, capped at 8); and `kyb_journal` uses
   MCP tools only (the five read-only tools of `kyb-server journal mcp` at
   KYB `v0.10.9`, zero LLM calls, capped at 8).
 - mem0 OSS `add()` takes no timestamp, so that arm stores messages at

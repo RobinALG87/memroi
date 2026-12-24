@@ -630,10 +630,10 @@ def test_verify_pinned_mnemocore_and_overlay_reset(
     assert "_mnemocore_config" not in stale_cfg
 
 
-def test_real_mnemocore_750_integration(
+def test_real_mnemocore_800_integration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Runs against real mnemocore==7.5.0 via default factories (zero network)."""
+    """Runs against real mnemocore==8.0.0 via default factories (zero network)."""
     mnemocore = pytest.importorskip("mnemocore")
     if getattr(mnemocore, "__version__", None) != MNEMOCORE_PIN:
         pytest.skip(
@@ -678,15 +678,16 @@ def test_real_mnemocore_750_integration(
             ]
         )
         tools = backend.probe_tools()
-        assert len(tools.names) == 11
-        assert "memory_search" in tools.names
-        assert "memory_history" in tools.names
+        assert tools.names == frozenset(
+            {"memory_search", "memory_get", "memory_history"}
+        )
         assert "memory_remember" not in tools.names
 
         raw, is_err = tools.call("memory_search", {"query": "Atlas port", "limit": 5})
         assert is_err is False
         data = json.loads(raw)
         assert data["count"] == 2
+        assert "observability" not in data
         mid = data["results"][0]["id"]
 
         hist_raw, hist_err = tools.call("memory_history", {"memory_id": mid})

@@ -6,38 +6,44 @@ single-file SQLite memory engine whose coding-agent integration is the
 read-only-by-default stdio MCP server ``mnemocore-mcp``
 (``mnemocore.mcp.v3_stdio:V3StdioMCPServer``).
 
-The optional dependency ``mnemocore==7.5.0`` is imported lazily, only inside
+The optional dependency ``mnemocore==8.0.0`` is imported lazily, only inside
 the production factories. Offline harness runs and unit tests without the
 ``mnemocore`` extra never import ``mnemocore``; unit tests inject fake
 ``store_factory`` / ``mcp_factory`` seams.
 
-Upstream evidence (pinned tag ``v7.5.0``, commit
-``3135ce04f3fbceca92b5c34380876608e3f0d084``):
+Upstream evidence (pinned tag ``v8.0.0``, commit
+``c69b1b772f144f42d6d229e7d5cbb6571087b5a4``):
 
 * **Zero runtime deps & packaging:** ``pyproject.toml:6,11,45``
   (``name = "mnemocore"``, ``requires-python = ">=3.10"``,
-  ``dependencies = []``); ``src/mnemocore/_version.py:3`` (``"7.5.0"``).
+  ``dependencies = []``); ``src/mnemocore/_version.py:3`` (``"8.0.0"``).
 * **Pure-append ``remember()``:** ``src/mnemocore/agent_memory/sqlite_writes.py:491-710``
   (``remember()`` never auto-supersedes or deduplicates content; only explicit
   ``idempotency_key`` replays return the existing row).
-* **Shipped MCP runtime:** ``src/mnemocore/mcp/v3_stdio.py:1298-1312`` wires
+* **Shipped MCP runtime:** ``src/mnemocore/mcp/v3_stdio.py:1753-1767`` wires
   ``AgentMemory.open(...)`` + ``ScopedProjectionStore.for_main_db(...,
   read_only=not allow_write)`` + ``HybridMemoryRuntime(...,
   decay=DecayConfig.kind_aware())``, with ``--admission off`` as default
-  (``v3_stdio.py:2219``), ``embedder=None``, ``semantic_weight=0.0``
-  (``src/mnemocore/hybrid/runtime.py:712-713``), and ``max_depth=16``
+  (``v3_stdio.py:2744``), ``embedder=None``, ``semantic_weight=0.0``
+  (``src/mnemocore/hybrid/runtime.py:719-720``), and
+  ``DEFAULT_MAX_LINEAGE_DEPTH = 16``
   (``src/mnemocore/agent_memory/sqlite_revision.py:60``).
-* **Shipped read-only MCP tools (11 tools):**
-  ``src/mnemocore/mcp/v3_stdio.py:151-165, 365-700``
-  (``memory_search``, ``memory_get``, ``memory_history``, ``memory_stats``,
-  ``memory_verify``, ``memory_manifest``, ``memory_blocks_list``,
-  ``memory_compile_cache_context``, ``memory_trace_downstream``,
-  ``memory_observe_inputs``, ``memory_relation_timeline``).
+* **Shipped v8.0.0 MCP defaults:**
+  ``DEFAULT_TOOL_SET = "core"`` (``v3_stdio.py:207, 210-217``) exposes the
+  3 core read-only tools when ``allow_write=False, allow_export=False``
+  (``memory_search``, ``memory_get``, ``memory_history``; all 11 read-only
+  tools remain defined in ``READ_ONLY_TOOL_NAMES`` at ``v3_stdio.py:174-188``);
+  ``DEFAULT_RESPONSE_FORMAT = "compact"`` (``v3_stdio.py:324``);
+  ``DEFAULT_MAX_TOTAL_CHARS = 6_000`` with match-centered excerpts
+  (``v3_stdio.py:329``, ``src/mnemocore/hybrid/snippets.py:1-10``) and
+  ``DEFAULT_GUARANTEE_TOP = 5`` (``v3_stdio.py:331``);
+  ``DEFAULT_GET_CHARS = 12_000`` paging on ``memory_get`` (``v3_stdio.py:335``);
+  and ``DEFAULT_LATER_RELATED = 2`` (``src/mnemocore/hybrid/later.py:30``).
 * **Content limit:** ``MAX_CONTENT_LENGTH = 100_000``
   (``src/mnemocore/agent_memory/models.py:20``).
-* **No lifecycle hook plugin:** ``integrations/README.md`` ships no
-  auto-capture or ``SessionStart`` injection hook for coding agents; agents
-  call ``memory_remember`` / ``memory_supersede`` / ``memory_search`` over MCP.
+* **No auto-capture plugin:** ``integrations/README.md`` ships an opt-in
+  ``mnemocore-v3 recall-hook`` template (not auto-capture or a bundled
+  plugin), so this arm remains tool-backed MCP-only mirroring ``graphiti``.
 """
 
 from __future__ import annotations
@@ -69,24 +75,26 @@ from harness.session_action_baselines import (
     token_count,
 )
 
-MNEMOCORE_PIN = "7.5.0"
-MNEMOCORE_TAG = "v7.5.0"
-MNEMOCORE_COMMIT = "3135ce04f3fbceca92b5c34380876608e3f0d084"
+MNEMOCORE_PIN = "8.0.0"
+MNEMOCORE_TAG = "v8.0.0"
+MNEMOCORE_COMMIT = "c69b1b772f144f42d6d229e7d5cbb6571087b5a4"
 # Shipped ``MAX_CONTENT_LENGTH`` in src/mnemocore/agent_memory/models.py:20.
 MNEMOCORE_MAX_CONTENT_CHARS = 100_000
 
 MNEMOCORE_RENDER_DEVIATION = (
-    "tool-backed MCP-only arm mirroring mnemocore-mcp v7.5.0 "
-    "(commit 3135ce04f3fbceca92b5c34380876608e3f0d084): "
-    "(1) MnemoCore ships no coding-agent auto-capture or SessionStart hook "
-    "plugin (integrations/README.md), so recall() returns an empty "
-    "MemoryContext and probes receive mnemocore-mcp's exact 11 shipped "
+    "tool-backed MCP-only arm mirroring mnemocore-mcp v8.0.0 "
+    "(commit c69b1b772f144f42d6d229e7d5cbb6571087b5a4): "
+    "(1) MnemoCore ships no auto-capture plugin (only an opt-in recall-hook "
+    "template in integrations/README.md), so recall() returns an empty "
+    "MemoryContext and probes receive mnemocore-mcp's exact 3 default core "
     "read-only tools verbatim from V3StdioMCPServer(allow_write=False, "
-    "allow_export=False) (v3_stdio.py:151-165, 1298-1312) via "
-    "CallableMemoryTools (max_calls=8); "
+    "allow_export=False) (v3_stdio.py:207-217, 1753-1767: memory_search, "
+    "memory_get, memory_history; compact format, max_total_chars=6000, "
+    "memory_get max_chars=12000, later_related=2) via CallableMemoryTools "
+    "(max_calls=8); "
     "(2) during harness ingest, each segment's dialogue and compact tool "
     "events are appended verbatim via SyncAgentMemory.remember(..., "
-    "kind='observation') with admission off (v3_stdio.py:2219), zero LLM "
+    "kind='observation') with admission off (v3_stdio.py:2744), zero LLM "
     "extraction, and zero synthetic supersede() calls -- overwritten facts "
     "remain active observations unless superseded by a caller "
     "(sqlite_writes.py:491-710); "
