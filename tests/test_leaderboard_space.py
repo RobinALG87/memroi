@@ -21,10 +21,10 @@ DATA = SPACE / "data"
 ASSETS = SPACE / "assets"
 
 EXPECTED_SHA256 = {
-    "leaderboard.json": "110090469a7d26d0f7b6507bc550acf7ee8344ab766de49cc432a36a87033214",
-    "leaderboard.csv": "7f40738ab1f4f3d6f5ccaa81f709c3c11bf82c62253fba9c9d94e3e5863c3bab",
-    "field-outcomes.json": "e5d89924e0e7fa636b315ff86c0fe87da702eb97023f1b01816802d7894bb5c5",
-    "cost-simulated.json": "d6261cbcaa46ec5b3546ffb2e71d186f344a4f7164bd6e466ddbd67ed770e1cf",
+    "leaderboard.json": "9d29429ca9ace12013247865f83b2f9791176af6a5a803099bb547460c181c61",
+    "leaderboard.csv": "a9be56183208fb67d5098d7143a2e1d878a21ccdbaacb60cfe9c49be5c0df04d",
+    "field-outcomes.json": "3f62dcc669a91bdcc8119f5143a8d8b8d56b0ef7fcf017b22b76e62e3d0cdfe2",
+    "cost-simulated.json": "80f500ad2a0fd24a6903ec00b81359456b4dab5c45ee8bcac5a984457499bea3",
 }
 F = 110
 
@@ -199,9 +199,9 @@ def test_required_space_texts_and_structure():
         "local build",
         "local build (no API charge)",
         "opencode/deepseek-v4.1-flash",
-        "754 judged field rows",
-        "537 judge upgrades",
-        "217 judge refusals",
+        "760 judged field rows",
+        "547 judge upgrades",
+        "213 judge refusals",
         "language model",
         "not a human judge audit",
         "tools/cost_snapshot.py",
@@ -491,7 +491,7 @@ def test_required_space_texts_and_structure():
     assert "View the ranking" not in index_html
     assert "Method &amp; calculations</a>" not in hero_html
     assert (
-        "15 memory arms · 754 judged rows · 5 repeats · simulated empty-cache prices"
+        "15 memory arms · 760 judged rows · 5 repeats · simulated empty-cache prices"
         in hero_html
     )
     assert (
@@ -1062,7 +1062,7 @@ def test_required_space_texts_and_structure():
         "cold-start prefix-cache simulation",
         "judge excluded",
         "not a human judge audit",
-        "754 judged field rows",
+        "760 judged field rows",
         "memroi/memroi-benchmark",
         "Apache-2.0",
         "CC BY 4.0",
@@ -1250,9 +1250,9 @@ def test_details_page_content_and_spec():
     for token in [
         "Raw data (simulated costs, 5 repeats)",
         "summary v4",
-        "754 judged field rows",
-        "537 judge upgrades",
-        "217 judge refusals",
+        "760 judged field rows",
+        "547 judge upgrades",
+        "213 judge refusals",
         "opencode/deepseek-v4.1-flash",
         "2026-12-15",
         "not a human judge audit",
@@ -2248,7 +2248,7 @@ def test_axis_sort_matches_independent_python():
 # spec §3 and expected_values.txt: MemROI index (6 dp) for every λ/k block
 EXPECTED_INDEX = {
     (10, 1): {
-        "ledgermind": 41.460473,
+        "ledgermind": 42.684859,
         "langmem": 40.145769,
         "claude_mem": 38.696874,
         "hindsight": 32.722170,
@@ -2268,7 +2268,7 @@ EXPECTED_INDEX = {
     },
     (10, 10): {
         "langmem": 57.696126,
-        "ledgermind": 54.061961,
+        "ledgermind": 54.395703,
         "claude_mem": 52.957014,
         "hindsight": 46.552852,
         "honcho": 31.257735,
@@ -2287,7 +2287,7 @@ EXPECTED_INDEX = {
     },
     (10, 40): {
         "langmem": 60.441709,
-        "ledgermind": 55.711926,
+        "ledgermind": 55.867611,
         "claude_mem": 54.994782,
         "hindsight": 48.675976,
         "honcho": 32.072133,
@@ -2305,7 +2305,7 @@ EXPECTED_INDEX = {
         "no_memory": 0.0,
     },
     (5, 1): {
-        "ledgermind": 46.726815,
+        "ledgermind": 50.173431,
         "langmem": 43.682841,
         "hindsight": 41.249120,
         "claude_mem": 39.830571,
@@ -2324,7 +2324,7 @@ EXPECTED_INDEX = {
         "no_memory": 0.0,
     },
     (2, 1): {
-        "ledgermind": 49.886620,
+        "ledgermind": 54.666574,
         "hindsight": 46.365290,
         "langmem": 45.805085,
         "sqlite_fts5": 43.467660,
@@ -2345,7 +2345,7 @@ EXPECTED_INDEX = {
     (20, 1): {
         "claude_mem": 36.429479,
         "langmem": 33.071625,
-        "ledgermind": 30.927789,
+        "ledgermind": 27.707715,
         "hindsight": 15.668270,
         "honcho": 8.460695,
         "mnemocore": 29.031643,
@@ -2433,7 +2433,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_k():
     assert by["raw_history"]["rank"] is None and by["no_memory"]["rank"] is None
     # per-repeat ranges (4 dp) and biggest levers (3 dp) at λ=10, k=1
     ranges = {
-        "ledgermind": (36.5472, 46.5667, "build", 56.296),
+        "ledgermind": (40.6979, 47.7660, "accuracy", 58.839),
         "langmem": (37.7355, 43.4023, "build", 61.448),
         "claude_mem": (36.4017, 41.2982, "build", 55.728),
         "hindsight": (27.6679, 39.8395, "accuracy", 58.623),
@@ -2461,9 +2461,9 @@ def test_memroi_index_control_points_per_repeat_and_lambda_k():
             assert r["lever"]["axis"] == axis, f"{arm} lever axis"
             _close(r["lever"]["index"], lever, 1e-3, f"{arm} lever index")
     led = by["ledgermind"]
-    _close(led["agentX"], 1.955640, 1e-6, "ledgermind agentX")
-    _close(led["buildX"], 1.649996, 1e-6, "ledgermind buildX")
-    _close(led["turnX"], 3.605636, 1e-6, "ledgermind turnX")
+    _close(led["agentX"], 1.655336, 1e-6, "ledgermind agentX")
+    _close(led["buildX"], 1.233166, 1e-6, "ledgermind buildX")
+    _close(led["turnX"], 2.888502, 1e-6, "ledgermind turnX")
     assert by["sqlite_fts5"]["localBuild"] is True and by["sqlite_fts5"]["buildX"] == 0.0
     _close(by["no_memory"]["agentX"], 1.0, 1e-12, "no_memory agentX")
     assert by["no_memory"]["index"] == 0.0 and by["no_memory"]["Q"] == 0.0
@@ -2560,8 +2560,8 @@ def test_accuracy_cost_data_contract():
         "kyb_journal",
         "claude_mem",
         "mnemocore",
-        "ledgermind",
         "langmem",
+        "ledgermind",
         "honcho",
         "hindsight",
         "reme",
@@ -2579,8 +2579,8 @@ def test_accuracy_cost_data_contract():
         "sqlite_fts5",
         "mem0_oss",
         "memobase",
-        "hindsight",
         "ledgermind",
+        "hindsight",
         "honcho",
         "reme",
         "langmem",
@@ -2594,8 +2594,8 @@ def test_accuracy_cost_data_contract():
         "hindsight",
         "memobase",
         "mem0_oss",
-        "langmem",
         "ledgermind",
+        "langmem",
         "sqlite_fts5",
         "reme",
         "letta",

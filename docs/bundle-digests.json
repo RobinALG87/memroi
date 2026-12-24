@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history. 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-22) were added 2026-12-22 as a simple addition to revision v9-season1 (no new revision). 5 entries for the kyb_journal arm (session-actions-all-kyb-journal-r1..r5-2026-12-23) were added 2026-12-23 as a simple addition to revision v9-season1 (no new revision). 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-24, mnemocore v8.0.0) were added 2026-12-24, replacing the 7.5.0 entries of 2026-12-22 in revision v9-season1 (no new revision; the earlier entries remain as append-only history).",
+  "note": "SHA-256 digests of arm bundles (raw bytes of manifest.json, metrics.json, probes.jsonl, calls.jsonl, plus an integral digest over the sorted '<file> <hex>' lines). Baseline entries computed post-hoc 2026-12-13 from the on-disk cycle1 bundles: a digest proves the files unchanged since publication, not since the run. Proxy ledgers are outside v1 scope. Verify with 'python3 tools/bundle_digest.py verify <bundle>' or 'python3 tools/audit_bundle.py --verify-digest <bundle>'. 75 entries for the public dataset memroi/memroi-benchmark (revision v9-season1: protocol v9, 15 arms x 5 repeats) were added 2026-12-15 from the published bundles; the post-hoc note above applies to the earlier cycle entries. 5 entries for the honcho re-run (session-actions-all-honcho-r1..r5-2026-12-17) were added 2026-12-17 after the adapter fix and 5-repeat re-run (benchmark 1.0.1); the earlier 5 honcho entries for r1..r5-2026-12-14 remain as append-only history. 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-22) were added 2026-12-22 as a simple addition to revision v9-season1 (no new revision). 5 entries for the kyb_journal arm (session-actions-all-kyb-journal-r1..r5-2026-12-23) were added 2026-12-23 as a simple addition to revision v9-season1 (no new revision). 5 entries for the mnemocore arm (session-actions-all-mnemocore-r1..r5-2026-12-24, mnemocore v8.0.0) were added 2026-12-24, replacing the 7.5.0 entries of 2026-12-22 in revision v9-season1 (no new revision; the earlier entries remain as append-only history). 5 entries for the ledgermind arm (session-actions-all-ledgermind-5.9.1-r1..r5-2026-12-24) were added 2026-12-24, replacing the 5.7.0 entries of 2026-12-15 in revision v9-season1 (no new revision; the earlier entries remain as append-only history).",
   "bundles": [
     {
       "bundle": "session-actions-all-baselines-cycle1/all-live-baselines/no_memory",
@@ -1489,6 +1489,66 @@
         "calls.jsonl": "3b735c54fcd7797d3ef15e4dfa8526a2e93f44ab2dce56e55cd77088e1b991c8"
       },
       "digest": "fb6581f285755f60f55fb281690efea0da65dd980f21906ea68f2200932f08b5"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-5.9.1-r1-2026-12-24/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "08e5530edb7dbac4f4135b8c14b263677fd88a920a74adaf178d3b5c4c77433f",
+        "metrics.json": "a63d0c4b85e44505c8aceb9d7b5374d862718a7ece391fd4dc88896d9d18d21e",
+        "probes.jsonl": "f55a69e454da586ea6b249cafe479d37a3a5ca5761cb48dc6e585fd1472b593a",
+        "calls.jsonl": "eaa6af0a58f3439c67bcc22207677fb9e469a7b45dc8c580f62bc13faa1a85db"
+      },
+      "digest": "b43f835112287d27540e6d46fe6b40dbd4638989e8da06a0779e4a7d99a6e2cc"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-5.9.1-r2-2026-12-24/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "81b996c2c0298cee072d6a09400aaa971a80c2d68ef3eb4319be0875d9c2d3bf",
+        "metrics.json": "86553bc57f54a2a71e175826caa62eb6e6b8bd55579fec114e8f0883a52a5940",
+        "probes.jsonl": "237ddb46eafc5ec3442433e4a1b90d8939858aceb3faaab910a23e54a12766f7",
+        "calls.jsonl": "975950622a857850db7cdf8e7e4d06ddeab76d8acf6cc7b70e6b450fdfdb1b8d"
+      },
+      "digest": "006c639f5fb2e4465f2a0383b982d2f898326374119eb8434f8bc1f659e478ed"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-5.9.1-r3-2026-12-24/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "09b80af181df50a608f7450f40e394e18445d3a5d98907ae951f4bc455cfb865",
+        "metrics.json": "db4642302d34e2cab3880a187dff94262bbcfe9ed30787b3d72c7c370f1a64cf",
+        "probes.jsonl": "b2fe71f749a506382a5a81ba3c412cb5c856a50d2ab633af4b021e3a8e4eb159",
+        "calls.jsonl": "3fa0c5cf1ec91d6acb67bb4003b9f1a7db6335a1f698fe03b4b5a9a761870307"
+      },
+      "digest": "27ea6bac5f87a737fabd9334c4378b13632b3c156d6649862006f49ac95824be"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-5.9.1-r4-2026-12-24/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "785376e37679b5030ddfa7872a59f33cf36c658bd65c446c62424c6b364db528",
+        "metrics.json": "3635606bd3e3125b3ba98f436c464d88b11d380f4a49c4bc01ec4e2c7278a570",
+        "probes.jsonl": "0bf894812d8655ebf76994f65db3914c42584e63449f63f51baeac7ec8123ff6",
+        "calls.jsonl": "417e179eef8559c2b6b695ac3bf52ca0405cf487f2cba67b560023f3139aab87"
+      },
+      "digest": "946c64b1a22495c57de20f1ad2c66096e77ab4df734412c43fafca6abf7f74fc"
+    },
+    {
+      "bundle": "session-actions-all-ledgermind-5.9.1-r5-2026-12-24/all-live-ledgermind/ledgermind",
+      "arm": "ledgermind",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "c56c658f7099887a3321ae22b147ea9a42e855d4e00cda723cc301f6682dab61",
+        "metrics.json": "ed897e45b4f199231448942e9c349180f91cdbe85fbb8a3aab64a7f0d650085b",
+        "probes.jsonl": "cc97c148f88254a6aed8cf6e40ce03db264a7f7238db83a5eefb5ad6278e2ef1",
+        "calls.jsonl": "20e774ff5ba6d2e262e8cec51cfc6d7fd6042c013062c082eb8c146e3d4e90d2"
+      },
+      "digest": "bfbf09cd8b4f1de20681d782ac103441c12ef739fe7d3b34a96f73b6c7b8ae37"
     }
   ]
 }

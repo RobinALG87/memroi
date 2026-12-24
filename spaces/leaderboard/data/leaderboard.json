@@ -15,19 +15,19 @@
   "headline_metric": "judged_fields_correct_mean (semantic judge upgrade-only over literal pre-filter)",
   "manual_audit": {
     "artifact": "analysis/manual_judge_audit_summary.json",
-    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3)",
-    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0)",
-    "scope": "all 85 bundles; 754 judged field rows (537 judge upgrades + 217 judge refusals), including raw_history parsed with strict=False",
+    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3); ledgermind 5.9.1 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2 and E3-P2 r4 down, E2-P1 failing_expr r1/r4/r5 up)",
+    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0); 2026-12-24 (ledgermind 5.9.1)",
+    "scope": "all 85 bundles; 760 judged field rows (547 judge upgrades + 213 judge refusals), including raw_history parsed with strict=False",
     "score": {
-      "labeled": 754,
-      "agreement": 0.9324,
-      "cohen_kappa": 0.8277,
-      "upgrade_precision": 0.9814,
+      "labeled": 760,
+      "agreement": 0.9316,
+      "cohen_kappa": 0.8238,
+      "upgrade_precision": 0.9762,
       "confusion": {
-        "human_correct__judge_correct": 527,
-        "human_correct__judge_incorrect": 41,
-        "human_incorrect__judge_correct": 10,
-        "human_incorrect__judge_incorrect": 176
+        "human_correct__judge_correct": 534,
+        "human_correct__judge_incorrect": 39,
+        "human_incorrect__judge_correct": 13,
+        "human_incorrect__judge_incorrect": 174
       }
     }
   },
@@ -37,12 +37,12 @@
       "71fd85387aeca959dd6e524da8a637931920a544f745c43558a02dc34d147256": 56,
       "a239e17853930d7393b5943b51d28a36eaabe5f0f2e81ca130378ca9f5f4b0d4": 5,
       "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
-      "e53c5aa80560f67ad07a42becbf7a3bb992f6617ada5fba262ce15f88e0bf4c8": 5,
       "e074c11c00b819ae8a062f5afb7d9ac76b603945efd1921fa2fc670e74480dcb": 5,
-      "5d09fb72f1901c6375ecedeb7ecc74a75a9016d9a4975f2ca822b18ff7034536": 5
+      "5d09fb72f1901c6375ecedeb7ecc74a75a9016d9a4975f2ca822b18ff7034536": 5,
+      "970d4c53b23ead292a3774af698076b1ff7f39b8f08b37f636742ada846077df": 5
     },
-    "manifest_git_dirty_bundles": 59,
-    "manifest_git_clean_bundles": 26
+    "manifest_git_dirty_bundles": 64,
+    "manifest_git_clean_bundles": 21
   },
   "arms": [
     {
@@ -246,45 +246,45 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 105.4,
-      "judged_field_accuracy": 0.9582,
-      "judged_fields_correct_min": 102,
-      "judged_fields_correct_max": 107,
+      "judged_fields_correct_mean": 105.0,
+      "judged_field_accuracy": 0.9545,
+      "judged_fields_correct_min": 104,
+      "judged_fields_correct_max": 106,
       "judged_fields_correct_per_repeat": [
         106,
-        107,
-        106,
-        102,
-        106
+        105,
+        105,
+        105,
+        104
       ],
-      "judged_probes_passed_mean": 19.8,
+      "judged_probes_passed_mean": 19.6,
       "judged_probes_passed_per_repeat": [
         20,
         21,
-        21,
-        17,
-        20
+        20,
+        19,
+        18
       ],
-      "manual_fields_correct_mean": 106.4,
-      "manual_field_accuracy": 0.9673,
+      "manual_fields_correct_mean": 105.0,
+      "manual_field_accuracy": 0.9545,
       "manual_fields_correct_per_repeat": [
-        107,
-        108,
         106,
         104,
-        107
+        105,
+        105,
+        105
       ],
-      "manual_probes_passed_mean": 20.6,
+      "manual_probes_passed_mean": 19.6,
       "manual_probes_passed_per_repeat": [
-        21,
-        22,
-        21,
-        18,
-        21
+        20,
+        20,
+        20,
+        19,
+        19
       ],
-      "manual_delta_fields_mean": 1.0,
-      "literal_fields_correct_mean": 98.2,
-      "judge_upgraded_mean": 7.2,
+      "manual_delta_fields_mean": 0.0,
+      "literal_fields_correct_mean": 95.8,
+      "judge_upgraded_mean": 9.2,
       "memory_cost_status": [
         "metered_gateway_decision_telemetry"
       ],

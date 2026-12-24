@@ -119,11 +119,11 @@
         0.03964286
       ],
       "source_runs": [
-        "session-actions-all-mnemocore8-r1/all-live-mnemocore8-r1/summary.json",
-        "session-actions-all-mnemocore8-r2/all-live-mnemocore8-r2/summary.json",
-        "session-actions-all-mnemocore8-r3/all-live-mnemocore8-r3/summary.json",
-        "session-actions-all-mnemocore8-r4/all-live-mnemocore8-r4/summary.json",
-        "session-actions-all-mnemocore8-r5/all-live-mnemocore8-r5/summary.json"
+        "session-actions-all-mnemocore-r1-2026-12-24/all-live-mnemocore8-r1/summary.json",
+        "session-actions-all-mnemocore-r2-2026-12-24/all-live-mnemocore8-r2/summary.json",
+        "session-actions-all-mnemocore-r3-2026-12-24/all-live-mnemocore8-r3/summary.json",
+        "session-actions-all-mnemocore-r4-2026-12-24/all-live-mnemocore8-r4/summary.json",
+        "session-actions-all-mnemocore-r5-2026-12-24/all-live-mnemocore8-r5/summary.json"
       ],
       "repeat_ids": [
         1,
@@ -178,36 +178,36 @@
     {
       "arm": "ledgermind",
       "repeats": 5,
-      "memory_usd_mean": 0.22811277,
-      "agent_usd_mean": 0.02008927,
-      "total_usd_mean": 0.24820204,
+      "memory_usd_mean": 0.17048575,
+      "agent_usd_mean": 0.01700441,
+      "total_usd_mean": 0.18749016,
       "memory_usd_per_repeat": [
-        0.23120038,
-        0.22775486,
-        0.22713035,
-        0.22727836,
-        0.22719989
+        0.17186113,
+        0.17032974,
+        0.17144028,
+        0.17180117,
+        0.16699644
       ],
       "agent_usd_per_repeat": [
-        0.01852552,
-        0.02144865,
-        0.01973197,
-        0.02079708,
-        0.01994313
+        0.01604505,
+        0.01638914,
+        0.01725849,
+        0.01655362,
+        0.01877576
       ],
       "total_usd_per_repeat": [
-        0.2497259,
-        0.24920351,
-        0.24686232,
-        0.24807544,
-        0.24714302
+        0.18790618,
+        0.18671888,
+        0.18869877,
+        0.18835479,
+        0.1857722
       ],
       "source_runs": [
-        "ledgermind/session-actions-all-ledgermind-5.7.0-r1-2026-12-15/all-live-ledgermind/summary.json",
-        "ledgermind/session-actions-all-ledgermind-5.7.0-r2-2026-12-15/all-live-ledgermind/summary.json",
-        "ledgermind/session-actions-all-ledgermind-5.7.0-r3-2026-12-15/all-live-ledgermind/summary.json",
-        "ledgermind/session-actions-all-ledgermind-5.7.0-r4-2026-12-15/all-live-ledgermind/summary.json",
-        "ledgermind/session-actions-all-ledgermind-5.7.0-r5-2026-12-15/all-live-ledgermind/summary.json"
+        "session-actions-all-ledgermind-5.9.1-r1-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.9.1-r2-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.9.1-r3-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.9.1-r4-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.9.1-r5-2026-12-24/all-live-ledgermind/summary.json"
       ],
       "repeat_ids": [
         1,

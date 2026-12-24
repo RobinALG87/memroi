@@ -349,7 +349,7 @@ def test_committed_snapshot_matches_leaderboard_and_plan_facts():
     )
     # Cross-check means against the reviewed four-decimal reference table (<= $0.0001).
     expected = {
-        "ledgermind": (0.2281, 0.0201),
+        "ledgermind": (0.1705, 0.0170),
         "langmem": (0.3350, 0.0185),
         "hindsight": (0.2261, 0.0131),
         "claude_mem": (0.4143, 0.0287),

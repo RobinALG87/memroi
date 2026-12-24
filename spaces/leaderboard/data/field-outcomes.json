@@ -121,29 +121,29 @@
     {
       "arm": "ledgermind",
       "repeats": 5,
-      "correct_mean": 106.4,
-      "incorrect_mean": 2.2,
-      "unknown_mean": 1.4,
+      "correct_mean": 105.0,
+      "incorrect_mean": 2.8,
+      "unknown_mean": 2.2,
       "correct_per_repeat": [
-        107,
-        108,
         106,
         104,
-        107
+        105,
+        105,
+        105
       ],
       "incorrect_per_repeat": [
         2,
-        1,
         3,
         3,
-        2
+        3,
+        3
       ],
       "unknown_per_repeat": [
-        1,
-        1,
-        1,
+        2,
         3,
-        1
+        2,
+        2,
+        2
       ]
     },
     {
