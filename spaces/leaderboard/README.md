@@ -40,8 +40,8 @@ Accuracy on this Space comes solely from the independent rubric review of
 recorded values (reviewer model: `opencode/deepseek-v4.1-flash`, 2026-12-15;
 honcho re-runs 2026-12-17), averaged over the 5 repeats. The judged rows were
 reviewed by a language model against the rubric's field definitions and
-accepted values (scope: all 85 bundles, 760 judged field rows — 547 judge
-upgrades and 213 judge refusals; mnemocore v8.0.0 repeats reviewed 2026-12-24, superseding the 2026-12-22 v7.5.0 review; kyb_journal repeats reviewed 2026-12-23; ledgermind 5.9.1 repeats reviewed 2026-12-24; unified strict re-audit of 13 arms on 2026-12-24 under judge-standard.md); this is not a human judge audit, and a
+accepted values (scope: all 85 bundles, 757 judged field rows — 542 judge
+upgrades and 215 judge refusals; mnemocore v8.0.0 repeats reviewed 2026-12-24, superseding the 2026-12-22 v7.5.0 review; kyb_journal repeats reviewed 2026-12-23; ledgermind 5.10.0 repeats reviewed 2026-12-24; unified strict re-audit of 13 arms on 2026-12-24 under judge-standard.md); this is not a human judge audit, and a
 separate human judge audit has not been conducted. Every field has three
 outcomes — correct, wrong or unknown — carried by the derived snapshot
 `data/field-outcomes.json` (means and per-repeat counts for all 17 arms ×

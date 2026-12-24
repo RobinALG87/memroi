@@ -17,7 +17,7 @@ canonical details that the entry point links to.
 | [`MNEMOCORE.md`](MNEMOCORE.md) | `mnemocore` arm details, `v8.0.0` pin, read-only MCP tools, deviations | Current |
 | [`KYB_JOURNAL.md`](KYB_JOURNAL.md) | `kyb_journal` arm details, `v0.10.9` source build, hooks, barrier, read-only MCP tools, deviations, defaults measured on this corpus | Current |
 | [`BENCHMARK_STANDARD_IDEAS.md`](BENCHMARK_STANDARD_IDEAS.md) | Deferred axes (forgetting, scale, black-box) | Ideas parking lot, not a roadmap |
-| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (119 entries, append-only; all 17 arms) | Registry data — do not edit by hand |
+| [`bundle-digests.json`](bundle-digests.json) | Published bundle digests (134 entries, append-only; all 17 arms) | Registry data — do not edit by hand |
 | [memroi/memroi-benchmark](https://huggingface.co/datasets/memroi/memroi-benchmark) (HF dataset, revision `v9-season1`) | Published runs, traces, leaderboard snapshot, manual judge audit | Published — see the root `README.md`, "Verifying and reproducing a run" |
 | [`memroi/memroi-leaderboard`](https://huggingface.co/spaces/memroi/memroi-leaderboard) (HF Space) | Interactive static display of the `v9-season1` snapshot (source: [`../spaces/leaderboard/`](../spaces/leaderboard/)) | Published/display — not a source of data |
 
@@ -28,7 +28,7 @@ The public runs dataset
 judge audit. Formal season artifacts (`RULES-<season>.md`,
 `AUDIT_LOG.md`, a submission registry file) are **not** published yet;
 where `GOVERNANCE.md` mentions them, they describe the intended model.
-The digest registry now holds 129 entries (29 from the earlier cycles, 75 v9-season1 entries added 2026-12-15, 5 honcho re-run entries added 2026-12-17, 5 mnemocore entries added 2026-12-22, 5 kyb_journal entries added 2026-12-23, 5 mnemocore v8.0.0 replacement entries added 2026-12-24 and 5 ledgermind 5.9.1 replacement entries added 2026-12-24) and covers all 17 arms.
+The digest registry now holds 134 entries (29 from the earlier cycles, 75 v9-season1 entries added 2026-12-15, 5 honcho re-run entries added 2026-12-17, 5 mnemocore entries added 2026-12-22, 5 kyb_journal entries added 2026-12-23, 5 mnemocore v8.0.0 replacement entries added 2026-12-24, 5 ledgermind 5.9.1 replacement entries added 2026-12-24 and 5 ledgermind 5.10.0 replacement entries added 2026-12-24) and covers all 17 arms.
 The Space is a display of that snapshot, not a source of data.
 
 ## Version terminology

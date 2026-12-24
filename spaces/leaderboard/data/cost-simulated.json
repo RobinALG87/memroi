@@ -134,6 +134,48 @@
       ]
     },
     {
+      "arm": "ledgermind",
+      "repeats": 5,
+      "memory_usd_mean": 0.17216599,
+      "agent_usd_mean": 0.01631117,
+      "total_usd_mean": 0.18847716,
+      "memory_usd_per_repeat": [
+        0.16927206,
+        0.17299236,
+        0.17111541,
+        0.17370777,
+        0.17374234
+      ],
+      "agent_usd_per_repeat": [
+        0.01703099,
+        0.01728546,
+        0.01464423,
+        0.01712088,
+        0.01547427
+      ],
+      "total_usd_per_repeat": [
+        0.18630305,
+        0.19027782,
+        0.18575964,
+        0.19082865,
+        0.18921661
+      ],
+      "source_runs": [
+        "session-actions-all-ledgermind-5.10.0-r1-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.10.0-r2-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.10.0-r3-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.10.0-r4-2026-12-24/all-live-ledgermind/summary.json",
+        "session-actions-all-ledgermind-5.10.0-r5-2026-12-24/all-live-ledgermind/summary.json"
+      ],
+      "repeat_ids": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
       "arm": "claude_mem",
       "repeats": 5,
       "memory_usd_mean": 0.41429965,
@@ -166,48 +208,6 @@
         "claude-mem/session-actions-all-claude-mem-r3-2026-12-14/all-live-claude-mem/summary.json",
         "claude-mem/session-actions-all-claude-mem-r4-2026-12-14/all-live-claude-mem/summary.json",
         "claude-mem/session-actions-all-claude-mem-r5-2026-12-14/all-live-claude-mem/summary.json"
-      ],
-      "repeat_ids": [
-        1,
-        2,
-        3,
-        4,
-        5
-      ]
-    },
-    {
-      "arm": "ledgermind",
-      "repeats": 5,
-      "memory_usd_mean": 0.17048575,
-      "agent_usd_mean": 0.01700441,
-      "total_usd_mean": 0.18749016,
-      "memory_usd_per_repeat": [
-        0.17186113,
-        0.17032974,
-        0.17144028,
-        0.17180117,
-        0.16699644
-      ],
-      "agent_usd_per_repeat": [
-        0.01604505,
-        0.01638914,
-        0.01725849,
-        0.01655362,
-        0.01877576
-      ],
-      "total_usd_per_repeat": [
-        0.18790618,
-        0.18671888,
-        0.18869877,
-        0.18835479,
-        0.1857722
-      ],
-      "source_runs": [
-        "session-actions-all-ledgermind-5.9.1-r1-2026-12-24/all-live-ledgermind/summary.json",
-        "session-actions-all-ledgermind-5.9.1-r2-2026-12-24/all-live-ledgermind/summary.json",
-        "session-actions-all-ledgermind-5.9.1-r3-2026-12-24/all-live-ledgermind/summary.json",
-        "session-actions-all-ledgermind-5.9.1-r4-2026-12-24/all-live-ledgermind/summary.json",
-        "session-actions-all-ledgermind-5.9.1-r5-2026-12-24/all-live-ledgermind/summary.json"
       ],
       "repeat_ids": [
         1,

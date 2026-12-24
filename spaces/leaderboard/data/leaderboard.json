@@ -12,22 +12,22 @@
   "bundles_total": 85,
   "fields_total": 110,
   "probes_total": 24,
-  "headline_metric": "judged_fields_correct_mean (semantic judge upgrade-only over literal pre-filter)",
+  "headline_metric": "manual_fields_correct_mean (independent rubric review of recorded values against rubric expected/accepted; judged_fields_correct_mean retained for reference)",
   "manual_audit": {
     "artifact": "analysis/manual_judge_audit_summary.json",
-    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3); ledgermind 5.9.1 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2 and E3-P2 r4 down, E2-P1 failing_expr r1/r4/r5 up); unified strict re-audit of 13 arms on 2026-12-24 under judge-standard.md (59 previously credited fields recorded incorrect; manual statuses in dataset sidecars updated)",
-    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0); 2026-12-24 (ledgermind 5.9.1); 2026-12-24 (unified strict re-audit)",
-    "scope": "all 85 bundles; 760 judged field rows (547 judge upgrades + 213 judge refusals), including raw_history parsed with strict=False",
+    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3); ledgermind 5.10.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; no flips — manual statuses equal judge-final statuses under judge-standard.md §3/§4); unified strict re-audit of 13 arms on 2026-12-24 under judge-standard.md (59 previously credited fields recorded incorrect; manual statuses in dataset sidecars updated)",
+    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0); 2026-12-24 (ledgermind 5.10.0); 2026-12-24 (unified strict re-audit)",
+    "scope": "all 85 bundles; 757 judged field rows (542 judge upgrades + 215 judge refusals), including raw_history parsed with strict=False",
     "score": {
-      "labeled": 760,
-      "agreement": 0.9382,
-      "cohen_kappa": 0.8536,
-      "upgrade_precision": 0.9269,
+      "labeled": 757,
+      "agreement": 0.9458,
+      "cohen_kappa": 0.8727,
+      "upgrade_precision": 0.9317,
       "confusion": {
-        "human_correct__judge_correct": 507,
-        "human_correct__judge_incorrect": 7,
-        "human_incorrect__judge_correct": 40,
-        "human_incorrect__judge_incorrect": 206
+        "human_correct__judge_correct": 505,
+        "human_correct__judge_incorrect": 4,
+        "human_incorrect__judge_correct": 37,
+        "human_incorrect__judge_incorrect": 211
       }
     }
   },
@@ -39,7 +39,7 @@
       "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
       "e074c11c00b819ae8a062f5afb7d9ac76b603945efd1921fa2fc670e74480dcb": 5,
       "5d09fb72f1901c6375ecedeb7ecc74a75a9016d9a4975f2ca822b18ff7034536": 5,
-      "970d4c53b23ead292a3774af698076b1ff7f39b8f08b37f636742ada846077df": 5
+      "c9cc72429a80920339bddd254f81dc32d48d89e37acf988385575f42f1138314": 5
     },
     "manifest_git_dirty_bundles": 64,
     "manifest_git_clean_bundles": 21
@@ -193,6 +193,55 @@
       "rank": 3
     },
     {
+      "arm": "ledgermind",
+      "repeats": 5,
+      "fields_total": 110,
+      "probes_total": 24,
+      "judged_fields_correct_mean": 107.0,
+      "judged_field_accuracy": 0.9727,
+      "judged_fields_correct_min": 106,
+      "judged_fields_correct_max": 108,
+      "judged_fields_correct_per_repeat": [
+        106,
+        107,
+        107,
+        108,
+        107
+      ],
+      "judged_probes_passed_mean": 21.0,
+      "judged_probes_passed_per_repeat": [
+        20,
+        21,
+        21,
+        22,
+        21
+      ],
+      "manual_fields_correct_mean": 107.0,
+      "manual_field_accuracy": 0.9727,
+      "manual_fields_correct_per_repeat": [
+        106,
+        107,
+        107,
+        108,
+        107
+      ],
+      "manual_probes_passed_mean": 21.0,
+      "manual_probes_passed_per_repeat": [
+        20,
+        21,
+        21,
+        22,
+        21
+      ],
+      "manual_delta_fields_mean": 0.0,
+      "literal_fields_correct_mean": 98.8,
+      "judge_upgraded_mean": 8.2,
+      "memory_cost_status": [
+        "metered_gateway_decision_telemetry"
+      ],
+      "rank": 4
+    },
+    {
       "arm": "claude_mem",
       "repeats": 5,
       "fields_total": 110,
@@ -238,55 +287,6 @@
       "judge_upgraded_mean": 11.6,
       "memory_cost_status": [
         "metered_proxy"
-      ],
-      "rank": 4
-    },
-    {
-      "arm": "ledgermind",
-      "repeats": 5,
-      "fields_total": 110,
-      "probes_total": 24,
-      "judged_fields_correct_mean": 105.0,
-      "judged_field_accuracy": 0.9545,
-      "judged_fields_correct_min": 104,
-      "judged_fields_correct_max": 106,
-      "judged_fields_correct_per_repeat": [
-        106,
-        105,
-        105,
-        105,
-        104
-      ],
-      "judged_probes_passed_mean": 19.6,
-      "judged_probes_passed_per_repeat": [
-        20,
-        21,
-        20,
-        19,
-        18
-      ],
-      "manual_fields_correct_mean": 105.0,
-      "manual_field_accuracy": 0.9545,
-      "manual_fields_correct_per_repeat": [
-        106,
-        104,
-        105,
-        105,
-        105
-      ],
-      "manual_probes_passed_mean": 19.6,
-      "manual_probes_passed_per_repeat": [
-        20,
-        20,
-        20,
-        19,
-        19
-      ],
-      "manual_delta_fields_mean": 0.0,
-      "literal_fields_correct_mean": 95.8,
-      "judge_upgraded_mean": 9.2,
-      "memory_cost_status": [
-        "metered_gateway_decision_telemetry"
       ],
       "rank": 5
     },

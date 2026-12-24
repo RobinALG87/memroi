@@ -2,8 +2,8 @@ rank,arm,repeats,judged_fields_correct_mean,judged_field_accuracy,judged_fields_
 1,raw_history,5,109.2,0.9927,109,110,23.2,109.2,0.9927,23.2,0.0,102.6,6.6,not_applicable
 2,kyb_journal,5,109.0,0.9909,108,110,23.0,107.8,0.9800,21.8,-1.2,98.2,10.8,not_applicable
 3,mnemocore,5,108.8,0.9891,108,109,22.8,107.6,0.9782,21.6,-1.2,100.8,8.0,not_applicable
-4,claude_mem,5,107.0,0.9727,105,108,21.0,106.8,0.9709,20.8,-0.2,95.4,11.6,metered_proxy
-5,ledgermind,5,105.0,0.9545,104,106,19.6,105.0,0.9545,19.6,0.0,95.8,9.2,metered_gateway_decision_telemetry
+4,ledgermind,5,107.0,0.9727,106,108,21.0,107.0,0.9727,21.0,0.0,98.8,8.2,metered_gateway_decision_telemetry
+5,claude_mem,5,107.0,0.9727,105,108,21.0,106.8,0.9709,20.8,-0.2,95.4,11.6,metered_proxy
 6,langmem,5,103.2,0.9382,102,105,18.0,103.2,0.9382,18.0,0.0,92.4,10.8,metered_generation_gate
 7,honcho,5,92.2,0.8382,91,93,14.4,91.4,0.8309,13.8,-0.8,86.0,6.2,metered_proxy
 8,hindsight,5,89.6,0.8145,88,91,12.2,89.6,0.8145,12.4,0.0,82.2,7.4,metered_proxy
