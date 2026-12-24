@@ -9,21 +9,21 @@
     {
       "arm": "raw_history",
       "repeats": 5,
-      "correct_mean": 110.0,
-      "incorrect_mean": 0.0,
+      "correct_mean": 109.2,
+      "incorrect_mean": 0.8,
       "unknown_mean": 0.0,
       "correct_per_repeat": [
-        110,
-        110,
-        110,
-        110,
+        109,
+        109,
+        109,
+        109,
         110
       ],
       "incorrect_per_repeat": [
-        0,
-        0,
-        0,
-        0,
+        1,
+        1,
+        1,
+        1,
         0
       ],
       "unknown_per_repeat": [
@@ -37,22 +37,22 @@
     {
       "arm": "kyb_journal",
       "repeats": 5,
-      "correct_mean": 108.4,
-      "incorrect_mean": 1.6,
+      "correct_mean": 107.8,
+      "incorrect_mean": 2.2,
       "unknown_mean": 0.0,
       "correct_per_repeat": [
-        108,
-        108,
+        107,
+        107,
         109,
         109,
-        108
+        107
       ],
       "incorrect_per_repeat": [
-        2,
-        2,
+        3,
+        3,
         1,
         1,
-        2
+        3
       ],
       "unknown_per_repeat": [
         0,
@@ -93,22 +93,22 @@
     {
       "arm": "claude_mem",
       "repeats": 5,
-      "correct_mean": 107.8,
-      "incorrect_mean": 0.6,
+      "correct_mean": 106.8,
+      "incorrect_mean": 1.6,
       "unknown_mean": 1.6,
       "correct_per_repeat": [
-        108,
-        108,
         107,
-        108,
-        108
+        107,
+        106,
+        107,
+        107
       ],
       "incorrect_per_repeat": [
+        2,
+        2,
+        2,
         1,
-        1,
-        1,
-        0,
-        0
+        1
       ],
       "unknown_per_repeat": [
         1,
@@ -149,22 +149,22 @@
     {
       "arm": "langmem",
       "repeats": 5,
-      "correct_mean": 105.2,
-      "incorrect_mean": 1.6,
+      "correct_mean": 103.2,
+      "incorrect_mean": 3.6,
       "unknown_mean": 3.2,
       "correct_per_repeat": [
-        105,
-        106,
-        107,
         104,
-        104
+        105,
+        103,
+        102,
+        102
       ],
       "incorrect_per_repeat": [
-        2,
-        2,
-        1,
-        2,
-        1
+        3,
+        3,
+        5,
+        4,
+        3
       ],
       "unknown_per_repeat": [
         3,
@@ -177,22 +177,22 @@
     {
       "arm": "honcho",
       "repeats": 5,
-      "correct_mean": 92.0,
-      "incorrect_mean": 3.8,
+      "correct_mean": 91.4,
+      "incorrect_mean": 4.4,
       "unknown_mean": 14.2,
       "correct_per_repeat": [
         91,
         92,
-        93,
         92,
-        92
+        91,
+        91
       ],
       "incorrect_per_repeat": [
         4,
         3,
-        3,
-        5,
-        4
+        4,
+        6,
+        5
       ],
       "unknown_per_repeat": [
         15,
@@ -205,22 +205,22 @@
     {
       "arm": "hindsight",
       "repeats": 5,
-      "correct_mean": 90.2,
-      "incorrect_mean": 3.2,
+      "correct_mean": 89.6,
+      "incorrect_mean": 3.8,
       "unknown_mean": 16.6,
       "correct_per_repeat": [
-        89,
-        91,
+        88,
+        90,
         91,
         88,
-        92
+        91
       ],
       "incorrect_per_repeat": [
+        5,
         4,
         3,
-        3,
         4,
-        2
+        3
       ],
       "unknown_per_repeat": [
         17,
@@ -233,20 +233,20 @@
     {
       "arm": "reme",
       "repeats": 5,
-      "correct_mean": 81.4,
-      "incorrect_mean": 6.4,
+      "correct_mean": 80.6,
+      "incorrect_mean": 7.2,
       "unknown_mean": 22.2,
       "correct_per_repeat": [
-        84,
-        78,
-        87,
+        82,
+        77,
+        86,
         75,
         83
       ],
       "incorrect_per_repeat": [
-        3,
-        9,
-        4,
+        5,
+        10,
+        5,
         8,
         8
       ],
@@ -261,22 +261,22 @@
     {
       "arm": "graphiti",
       "repeats": 5,
-      "correct_mean": 78.0,
-      "incorrect_mean": 5.4,
+      "correct_mean": 76.8,
+      "incorrect_mean": 6.6,
       "unknown_mean": 26.6,
       "correct_per_repeat": [
-        76,
-        83,
+        75,
+        82,
         79,
-        78,
-        74
+        77,
+        71
       ],
       "incorrect_per_repeat": [
-        8,
-        5,
+        9,
+        6,
         3,
-        3,
-        8
+        4,
+        11
       ],
       "unknown_per_repeat": [
         26,
@@ -317,22 +317,22 @@
     {
       "arm": "mem0_oss",
       "repeats": 5,
-      "correct_mean": 68.2,
-      "incorrect_mean": 6.0,
+      "correct_mean": 67.2,
+      "incorrect_mean": 7.0,
       "unknown_mean": 35.8,
       "correct_per_repeat": [
-        68,
-        68,
-        68,
-        68,
-        69
+        67,
+        67,
+        67,
+        67,
+        68
       ],
       "incorrect_per_repeat": [
-        6,
-        6,
-        6,
-        6,
-        6
+        7,
+        7,
+        7,
+        7,
+        7
       ],
       "unknown_per_repeat": [
         36,
@@ -345,19 +345,19 @@
     {
       "arm": "cognee",
       "repeats": 5,
-      "correct_mean": 65.6,
-      "incorrect_mean": 10.2,
+      "correct_mean": 65.2,
+      "incorrect_mean": 10.6,
       "unknown_mean": 34.2,
       "correct_per_repeat": [
-        67,
-        58,
+        66,
+        57,
         58,
         72,
         73
       ],
       "incorrect_per_repeat": [
-        12,
-        15,
+        13,
+        16,
         15,
         3,
         6
@@ -373,20 +373,20 @@
     {
       "arm": "letta",
       "repeats": 5,
-      "correct_mean": 57.4,
-      "incorrect_mean": 4.2,
+      "correct_mean": 57.0,
+      "incorrect_mean": 4.6,
       "unknown_mean": 48.4,
       "correct_per_repeat": [
-        60,
+        59,
         62,
-        49,
+        48,
         62,
         54
       ],
       "incorrect_per_repeat": [
+        5,
         4,
-        4,
-        6,
+        7,
         3,
         4
       ],
@@ -401,22 +401,22 @@
     {
       "arm": "supermemory",
       "repeats": 5,
-      "correct_mean": 57.6,
-      "incorrect_mean": 29.0,
+      "correct_mean": 55.4,
+      "incorrect_mean": 31.2,
       "unknown_mean": 23.4,
       "correct_per_repeat": [
-        63,
+        61,
+        54,
         57,
-        59,
-        57,
-        52
+        55,
+        50
       ],
       "incorrect_per_repeat": [
-        26,
-        24,
-        33,
-        32,
-        30
+        28,
+        27,
+        35,
+        34,
+        32
       ],
       "unknown_per_repeat": [
         21,
@@ -429,18 +429,18 @@
     {
       "arm": "memobase",
       "repeats": 5,
-      "correct_mean": 23.6,
-      "incorrect_mean": 2.8,
+      "correct_mean": 23.4,
+      "incorrect_mean": 3.0,
       "unknown_mean": 83.6,
       "correct_per_repeat": [
-        33,
+        32,
         13,
         25,
         21,
         26
       ],
       "incorrect_per_repeat": [
-        3,
+        4,
         0,
         6,
         2,

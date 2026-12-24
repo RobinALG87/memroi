@@ -15,19 +15,19 @@
   "headline_metric": "judged_fields_correct_mean (semantic judge upgrade-only over literal pre-filter)",
   "manual_audit": {
     "artifact": "analysis/manual_judge_audit_summary.json",
-    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3); ledgermind 5.9.1 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2 and E3-P2 r4 down, E2-P1 failing_expr r1/r4/r5 up)",
-    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0); 2026-12-24 (ledgermind 5.9.1)",
+    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3); ledgermind 5.9.1 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2 and E3-P2 r4 down, E2-P1 failing_expr r1/r4/r5 up); unified strict re-audit of 13 arms on 2026-12-24 under judge-standard.md (59 previously credited fields recorded incorrect; manual statuses in dataset sidecars updated)",
+    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0); 2026-12-24 (ledgermind 5.9.1); 2026-12-24 (unified strict re-audit)",
     "scope": "all 85 bundles; 760 judged field rows (547 judge upgrades + 213 judge refusals), including raw_history parsed with strict=False",
     "score": {
       "labeled": 760,
-      "agreement": 0.9316,
-      "cohen_kappa": 0.8238,
-      "upgrade_precision": 0.9762,
+      "agreement": 0.9382,
+      "cohen_kappa": 0.8536,
+      "upgrade_precision": 0.9269,
       "confusion": {
-        "human_correct__judge_correct": 534,
-        "human_correct__judge_incorrect": 39,
-        "human_incorrect__judge_correct": 13,
-        "human_incorrect__judge_incorrect": 174
+        "human_correct__judge_correct": 507,
+        "human_correct__judge_incorrect": 7,
+        "human_incorrect__judge_correct": 40,
+        "human_incorrect__judge_incorrect": 206
       }
     }
   },
@@ -69,24 +69,24 @@
         23,
         24
       ],
-      "manual_fields_correct_mean": 110.0,
-      "manual_field_accuracy": 1.0,
+      "manual_fields_correct_mean": 109.2,
+      "manual_field_accuracy": 0.9927,
       "manual_fields_correct_per_repeat": [
-        110,
-        110,
-        110,
-        110,
+        109,
+        109,
+        109,
+        109,
         110
       ],
-      "manual_probes_passed_mean": 24.0,
+      "manual_probes_passed_mean": 23.2,
       "manual_probes_passed_per_repeat": [
-        24,
-        24,
-        24,
-        24,
+        23,
+        23,
+        23,
+        23,
         24
       ],
-      "manual_delta_fields_mean": 0.8,
+      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 102.6,
       "judge_upgraded_mean": 6.6,
       "memory_cost_status": [
@@ -118,24 +118,24 @@
         23,
         23
       ],
-      "manual_fields_correct_mean": 108.4,
-      "manual_field_accuracy": 0.9855,
+      "manual_fields_correct_mean": 107.8,
+      "manual_field_accuracy": 0.98,
       "manual_fields_correct_per_repeat": [
-        108,
-        108,
+        107,
+        107,
         109,
         109,
-        108
+        107
       ],
-      "manual_probes_passed_mean": 22.4,
+      "manual_probes_passed_mean": 21.8,
       "manual_probes_passed_per_repeat": [
-        22,
-        22,
+        21,
+        21,
         23,
         23,
-        22
+        21
       ],
-      "manual_delta_fields_mean": -0.6,
+      "manual_delta_fields_mean": -1.2,
       "literal_fields_correct_mean": 98.2,
       "judge_upgraded_mean": 10.8,
       "memory_cost_status": [
@@ -216,24 +216,24 @@
         22,
         22
       ],
-      "manual_fields_correct_mean": 107.8,
-      "manual_field_accuracy": 0.98,
+      "manual_fields_correct_mean": 106.8,
+      "manual_field_accuracy": 0.9709,
       "manual_fields_correct_per_repeat": [
-        108,
-        108,
         107,
-        108,
-        108
+        107,
+        106,
+        107,
+        107
       ],
-      "manual_probes_passed_mean": 21.8,
+      "manual_probes_passed_mean": 20.8,
       "manual_probes_passed_per_repeat": [
-        22,
-        22,
         21,
-        22,
-        22
+        21,
+        20,
+        21,
+        21
       ],
-      "manual_delta_fields_mean": 0.8,
+      "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 95.4,
       "judge_upgraded_mean": 11.6,
       "memory_cost_status": [
@@ -314,24 +314,24 @@
         17,
         18
       ],
-      "manual_fields_correct_mean": 105.2,
-      "manual_field_accuracy": 0.9564,
+      "manual_fields_correct_mean": 103.2,
+      "manual_field_accuracy": 0.9382,
       "manual_fields_correct_per_repeat": [
-        105,
-        106,
-        107,
         104,
-        104
+        105,
+        103,
+        102,
+        102
       ],
-      "manual_probes_passed_mean": 19.6,
+      "manual_probes_passed_mean": 18.0,
       "manual_probes_passed_per_repeat": [
-        20,
-        20,
-        21,
-        18,
-        19
+        19,
+        19,
+        17,
+        17,
+        18
       ],
-      "manual_delta_fields_mean": 2.0,
+      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 92.4,
       "judge_upgraded_mean": 10.8,
       "memory_cost_status": [
@@ -363,24 +363,24 @@
         15,
         14
       ],
-      "manual_fields_correct_mean": 92.0,
-      "manual_field_accuracy": 0.8364,
+      "manual_fields_correct_mean": 91.4,
+      "manual_field_accuracy": 0.8309,
       "manual_fields_correct_per_repeat": [
         91,
         92,
-        93,
         92,
-        92
+        91,
+        91
       ],
-      "manual_probes_passed_mean": 14.4,
+      "manual_probes_passed_mean": 13.8,
       "manual_probes_passed_per_repeat": [
         13,
         15,
-        15,
-        15,
-        14
+        14,
+        14,
+        13
       ],
-      "manual_delta_fields_mean": -0.2,
+      "manual_delta_fields_mean": -0.8,
       "literal_fields_correct_mean": 86.0,
       "judge_upgraded_mean": 6.2,
       "memory_cost_status": [
@@ -412,24 +412,24 @@
         12,
         12
       ],
-      "manual_fields_correct_mean": 90.2,
-      "manual_field_accuracy": 0.82,
+      "manual_fields_correct_mean": 89.6,
+      "manual_field_accuracy": 0.8145,
       "manual_fields_correct_per_repeat": [
-        89,
-        91,
+        88,
+        90,
         91,
         88,
-        92
+        91
       ],
-      "manual_probes_passed_mean": 12.8,
+      "manual_probes_passed_mean": 12.4,
       "manual_probes_passed_per_repeat": [
         12,
-        13,
+        12,
         13,
         12,
-        14
+        13
       ],
-      "manual_delta_fields_mean": 0.6,
+      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 82.2,
       "judge_upgraded_mean": 7.4,
       "memory_cost_status": [
@@ -461,24 +461,24 @@
         10,
         10
       ],
-      "manual_fields_correct_mean": 81.4,
-      "manual_field_accuracy": 0.74,
+      "manual_fields_correct_mean": 80.6,
+      "manual_field_accuracy": 0.7327,
       "manual_fields_correct_per_repeat": [
-        84,
-        78,
-        87,
+        82,
+        77,
+        86,
         75,
         83
       ],
-      "manual_probes_passed_mean": 10.8,
+      "manual_probes_passed_mean": 10.2,
       "manual_probes_passed_per_repeat": [
-        12,
         10,
-        12,
+        10,
+        11,
         10,
         10
       ],
-      "manual_delta_fields_mean": 0.6,
+      "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 75.8,
       "judge_upgraded_mean": 5.0,
       "memory_cost_status": [
@@ -510,24 +510,24 @@
         7,
         6
       ],
-      "manual_fields_correct_mean": 78.0,
-      "manual_field_accuracy": 0.7091,
+      "manual_fields_correct_mean": 76.8,
+      "manual_field_accuracy": 0.6982,
       "manual_fields_correct_per_repeat": [
-        76,
-        83,
+        75,
+        82,
         79,
-        78,
-        74
+        77,
+        71
       ],
-      "manual_probes_passed_mean": 8.6,
+      "manual_probes_passed_mean": 7.8,
       "manual_probes_passed_per_repeat": [
-        8,
-        12,
+        7,
+        11,
         9,
         7,
-        7
+        5
       ],
-      "manual_delta_fields_mean": 0.4,
+      "manual_delta_fields_mean": -0.8,
       "literal_fields_correct_mean": 70.8,
       "judge_upgraded_mean": 6.8,
       "memory_cost_status": [
@@ -608,14 +608,14 @@
         5,
         6
       ],
-      "manual_fields_correct_mean": 68.2,
-      "manual_field_accuracy": 0.62,
+      "manual_fields_correct_mean": 67.2,
+      "manual_field_accuracy": 0.6109,
       "manual_fields_correct_per_repeat": [
-        68,
-        68,
-        68,
-        68,
-        69
+        67,
+        67,
+        67,
+        67,
+        68
       ],
       "manual_probes_passed_mean": 5.2,
       "manual_probes_passed_per_repeat": [
@@ -625,7 +625,7 @@
         5,
         6
       ],
-      "manual_delta_fields_mean": 0.0,
+      "manual_delta_fields_mean": -1.0,
       "literal_fields_correct_mean": 61.6,
       "judge_upgraded_mean": 6.6,
       "memory_cost_status": [
@@ -657,11 +657,11 @@
         9,
         9
       ],
-      "manual_fields_correct_mean": 65.6,
-      "manual_field_accuracy": 0.5964,
+      "manual_fields_correct_mean": 65.2,
+      "manual_field_accuracy": 0.5927,
       "manual_fields_correct_per_repeat": [
-        67,
-        58,
+        66,
+        57,
         58,
         72,
         73
@@ -674,7 +674,7 @@
         9,
         9
       ],
-      "manual_delta_fields_mean": 0.4,
+      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 59.6,
       "judge_upgraded_mean": 5.6,
       "memory_cost_status": [
@@ -706,24 +706,24 @@
         4,
         3
       ],
-      "manual_fields_correct_mean": 57.4,
-      "manual_field_accuracy": 0.5218,
+      "manual_fields_correct_mean": 57.0,
+      "manual_field_accuracy": 0.5182,
       "manual_fields_correct_per_repeat": [
-        60,
+        59,
         62,
-        49,
+        48,
         62,
         54
       ],
-      "manual_probes_passed_mean": 2.8,
+      "manual_probes_passed_mean": 2.6,
       "manual_probes_passed_per_repeat": [
         2,
         3,
-        2,
+        1,
         4,
         3
       ],
-      "manual_delta_fields_mean": 0.6,
+      "manual_delta_fields_mean": 0.2,
       "literal_fields_correct_mean": 52.4,
       "judge_upgraded_mean": 4.4,
       "memory_cost_status": [
@@ -755,14 +755,14 @@
         9,
         8
       ],
-      "manual_fields_correct_mean": 57.6,
-      "manual_field_accuracy": 0.5236,
+      "manual_fields_correct_mean": 55.4,
+      "manual_field_accuracy": 0.5036,
       "manual_fields_correct_per_repeat": [
-        63,
+        61,
+        54,
         57,
-        59,
-        57,
-        52
+        55,
+        50
       ],
       "manual_probes_passed_mean": 9.6,
       "manual_probes_passed_per_repeat": [
@@ -772,7 +772,7 @@
         9,
         8
       ],
-      "manual_delta_fields_mean": 1.0,
+      "manual_delta_fields_mean": -1.2,
       "literal_fields_correct_mean": 52.2,
       "judge_upgraded_mean": 4.4,
       "memory_cost_status": [
@@ -804,24 +804,24 @@
         0,
         0
       ],
-      "manual_fields_correct_mean": 23.6,
-      "manual_field_accuracy": 0.2145,
+      "manual_fields_correct_mean": 23.4,
+      "manual_field_accuracy": 0.2127,
       "manual_fields_correct_per_repeat": [
-        33,
+        32,
         13,
         25,
         21,
         26
       ],
-      "manual_probes_passed_mean": 0.6,
+      "manual_probes_passed_mean": 0.4,
       "manual_probes_passed_per_repeat": [
-        1,
+        0,
         1,
         1,
         0,
         0
       ],
-      "manual_delta_fields_mean": 0.0,
+      "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 20.8,
       "judge_upgraded_mean": 2.8,
       "memory_cost_status": [

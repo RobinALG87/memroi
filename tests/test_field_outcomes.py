@@ -154,7 +154,7 @@ def test_committed_snapshot_matches_leaderboard():
         arms["raw_history"]["correct_mean"],
         arms["raw_history"]["incorrect_mean"],
         arms["raw_history"]["unknown_mean"],
-    ) == (110.0, 0.0, 0.0)
+    ) == (109.2, 0.8, 0.0)
     assert (
         arms["no_memory"]["correct_mean"],
         arms["no_memory"]["incorrect_mean"],
