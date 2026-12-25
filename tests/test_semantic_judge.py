@@ -1036,35 +1036,27 @@ def _manifest_with_judge(version, prompt_digest):
     return manifest
 
 
-def test_judge_prompts_by_version_maps_both_versions_and_keeps_v2_runtime():
-    assert set(judge.JUDGE_PROMPTS_BY_VERSION) == {
-        "semantic-judge-v1",
-        "semantic-judge-v2",
-    }
-    # Runtime judging still uses only the current v2 prompt.
+def test_judge_prompts_by_version_only_accepts_v2():
+    assert set(judge.JUDGE_PROMPTS_BY_VERSION) == {"semantic-judge-v2"}
     assert judge.JUDGE_VERSION == "semantic-judge-v2"
     assert judge.JUDGE_PROMPTS_BY_VERSION["semantic-judge-v2"] is (
         judge.JUDGE_SYSTEM_PROMPT
     )
     assert judge.JUDGE_PROMPT_DIGEST == sab.digest_text(judge.JUDGE_SYSTEM_PROMPT)
-    # The preserved v1 prompt is byte-identical to the historical one: its
-    # digest is the one stamped into every published v1 bundle.
-    assert judge.JUDGE_PROMPTS_BY_VERSION["semantic-judge-v1"] is (
-        judge.JUDGE_SYSTEM_PROMPT_V1
-    )
-    assert judge.JUDGE_PROMPT_DIGEST_V1 == sab.digest_text(judge.JUDGE_SYSTEM_PROMPT_V1)
-    assert judge.JUDGE_PROMPT_DIGEST_V1 == (
+
+
+def test_verifier_rejects_retired_judge_v1_bundle(tmp_path):
+    old_v1_digest = (
         "sha256:08a7f06e6820cfd12b941f2678b39ffbca0ce809cbc7a05a103bd26eee204f5e"
     )
-
-
-def test_verifier_accepts_historical_judge_v1_bundle(tmp_path):
-    manifest = _manifest_with_judge("semantic-judge-v1", judge.JUDGE_PROMPT_DIGEST_V1)
+    manifest = _manifest_with_judge("semantic-judge-v1", old_v1_digest)
     evaluation = _semantic_evaluation(
-        _judge_probe_block("semantic-judge-v1", judge.JUDGE_PROMPT_DIGEST_V1)
+        _judge_probe_block("semantic-judge-v1", old_v1_digest)
     )
-    bundle = _judge_bundle(tmp_path, "v1-good", manifest, evaluation)
-    assert sab.verify_action_bundle(bundle)["ok"] is True
+    bundle = _judge_bundle(tmp_path, "v1-retired", manifest, evaluation)
+    verdict = sab.verify_action_bundle(bundle)
+    assert verdict["ok"] is False
+    assert any("manifest judge version disagrees" in e for e in verdict["errors"])
 
 
 def test_verifier_rejects_unknown_judge_version(tmp_path):
@@ -1084,8 +1076,11 @@ def test_verifier_rejects_unknown_judge_version(tmp_path):
 
 
 def test_verifier_rejects_forged_judge_prompt_digest(tmp_path):
-    # Manifest declares v2 but carries the v1 prompt digest.
-    manifest = _manifest_with_judge("semantic-judge-v2", judge.JUDGE_PROMPT_DIGEST_V1)
+    wrong_digest = (
+        "sha256:08a7f06e6820cfd12b941f2678b39ffbca0ce809cbc7a05a103bd26eee204f5e"
+    )
+    # Manifest declares v2 but carries a forged prompt digest.
+    manifest = _manifest_with_judge("semantic-judge-v2", wrong_digest)
     evaluation = _semantic_evaluation(
         _judge_probe_block("semantic-judge-v2", judge.JUDGE_PROMPT_DIGEST)
     )
@@ -1094,10 +1089,10 @@ def test_verifier_rejects_forged_judge_prompt_digest(tmp_path):
     assert verdict["ok"] is False
     assert any("manifest judge prompt_digest" in error for error in verdict["errors"])
 
-    # Per-probe block declares v1 but carries the v2 prompt digest.
+    # Per-probe block declares v2 but carries a forged prompt digest.
     manifest = _manifest_with_judge("semantic-judge-v2", judge.JUDGE_PROMPT_DIGEST)
     evaluation = _semantic_evaluation(
-        _judge_probe_block("semantic-judge-v1", judge.JUDGE_PROMPT_DIGEST)
+        _judge_probe_block("semantic-judge-v2", wrong_digest)
     )
     bundle = _judge_bundle(tmp_path, "forged-probe", manifest, evaluation)
     verdict = sab.verify_action_bundle(bundle)

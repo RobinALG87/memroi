@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Derive the three-outcome field snapshot for the leaderboard Space.
 
-Reads the published manual-review sidecars
-(``analysis/manual_judge_audit/**/manual_judge_audit.json`` in the dataset
-staging area or a local runs tree), counts ``correct`` / ``incorrect`` /
-``unknown`` per bundle from ``probes[].field_statuses``, and writes the
-deterministic snapshot ``spaces/leaderboard/data/field-outcomes.json``
-consumed by the Space. The leaderboard file used for the cross-check
-(by default the Space copy) is only read, never modified by this tool;
-the snapshot's correct means are cross-checked against its
-``manual_fields_correct_mean`` values.
+Reads the published arm bundles (``metrics.json`` under the dataset staging area
+or a local runs tree), counts ``correct`` / ``incorrect`` / ``unknown`` per
+bundle from ``field_statuses``, and writes the deterministic snapshot
+``spaces/leaderboard/data/field-outcomes.json`` consumed by the Space. The
+leaderboard file used for the cross-check (by default the Space copy) is only
+read, never modified by this tool; the snapshot's correct means are
+cross-checked against its ``judged_fields_correct_mean`` values.
 
 Usage::
 
@@ -21,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -33,7 +32,8 @@ FIELDS_TOTAL = 110
 REPEATS_PER_ARM = 5
 ARMS_TOTAL = 17
 MEAN_TOLERANCE = 1e-6
-SIDECAR_NAME = "manual_judge_audit.json"
+BUNDLE_METRICS_NAME = "metrics.json"
+REPEAT_RE = re.compile(r"(?:^|[-_/])r(\d+)(?:[-_/]|$)")
 
 
 def _status_values(field_statuses):
@@ -45,24 +45,46 @@ def _status_values(field_statuses):
     raise ValueError("field_statuses must be a dict or a list")
 
 
+def _repeat_from_path(path: Path) -> int | None:
+    """Extract 1-based repeat index from a bundle path (e.g. ``...-r3-...`` or ``r3``)."""
+    for part in reversed(path.parent.parts):
+        match = REPEAT_RE.search(part)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 def count_bundle(bundle):
-    """Count the three outcomes in one sidecar bundle dict.
+    """Count the three outcomes in one bundle ``metrics.json`` dict.
+
+    Accepts either ``metrics.json`` shape (``field_statuses: {probe_id: {field: status}}``)
+    or a ``probes`` list shape (``probes: [{"field_statuses": ...}]``).
 
     Returns ``{"correct": int, "incorrect": int, "unknown": int}``.
     Raises ``ValueError`` on an unexpected status or when the counts do
     not sum to ``FIELDS_TOTAL``.
     """
+    if not isinstance(bundle, dict):
+        raise ValueError("bundle must be a JSON object")
     counts = {status: 0 for status in STATUSES}
-    probes = bundle.get("probes") if isinstance(bundle, dict) else None
-    if not isinstance(probes, list):
-        raise ValueError("bundle has no 'probes' list")
-    for probe in probes:
-        if not isinstance(probe, dict) or "field_statuses" not in probe:
-            raise ValueError("probe without 'field_statuses'")
-        for status in _status_values(probe["field_statuses"]):
-            if status not in counts:
-                raise ValueError(f"unexpected field status: {status!r}")
-            counts[status] += 1
+    field_statuses = bundle.get("field_statuses")
+    probes = bundle.get("probes")
+    if isinstance(field_statuses, dict):
+        for probe_statuses in field_statuses.values():
+            for status in _status_values(probe_statuses):
+                if status not in counts:
+                    raise ValueError(f"unexpected field status: {status!r}")
+                counts[status] += 1
+    elif isinstance(probes, list):
+        for probe in probes:
+            if not isinstance(probe, dict) or "field_statuses" not in probe:
+                raise ValueError("probe without 'field_statuses'")
+            for status in _status_values(probe["field_statuses"]):
+                if status not in counts:
+                    raise ValueError(f"unexpected field status: {status!r}")
+                counts[status] += 1
+    else:
+        raise ValueError("bundle has neither 'field_statuses' nor 'probes'")
     total = sum(counts.values())
     if total != FIELDS_TOTAL:
         raise ValueError(f"bundle counts sum to {total}, expected {FIELDS_TOTAL}")
@@ -76,7 +98,7 @@ def load_leaderboard(path=None):
 
 
 def build_snapshot(source_dir, leaderboard=None):
-    """Aggregate every sidecar under ``source_dir`` into a snapshot dict.
+    """Aggregate every bundle ``metrics.json`` under ``source_dir`` into a snapshot dict.
 
     ``leaderboard`` is the parsed ``leaderboard.json`` (loaded from the
     default Space copy when omitted): it fixes the arm order and the
@@ -90,13 +112,17 @@ def build_snapshot(source_dir, leaderboard=None):
 
     expected_arms = [a["arm"] for a in leaderboard.get("arms", [])]
     grouped = {arm: {} for arm in expected_arms}
-    for path in sorted(source.rglob(SIDECAR_NAME)):
+    for path in sorted(source.rglob(BUNDLE_METRICS_NAME)):
         with open(path, encoding="utf-8") as handle:
             bundle = json.load(handle)
         arm = bundle.get("arm")
-        repeat = bundle.get("repeat")
         if arm not in grouped:
-            raise ValueError(f"{path}: unexpected arm {arm!r}")
+            continue
+        repeat = bundle.get("repeat")
+        if repeat is None:
+            repeat = _repeat_from_path(path)
+        if not isinstance(repeat, int):
+            raise ValueError(f"{path}: cannot determine repeat index for arm {arm!r}")
         if repeat in grouped[arm]:
             raise ValueError(f"{path}: duplicate bundle for {arm} repeat {repeat}")
         grouped[arm][repeat] = count_bundle(bundle)
@@ -113,14 +139,14 @@ def build_snapshot(source_dir, leaderboard=None):
             s: [repeats[r][s] for r in range(1, REPEATS_PER_ARM + 1)] for s in STATUSES
         }
         means = {s: sum(per_repeat[s]) / REPEATS_PER_ARM for s in STATUSES}
-        expected_correct = entry.get("manual_fields_correct_mean")
+        expected_correct = entry.get("judged_fields_correct_mean")
         if (
             expected_correct is None
             or abs(means["correct"] - float(expected_correct)) > MEAN_TOLERANCE
         ):
             raise ValueError(
                 f"{arm}: correct mean {means['correct']} does not match "
-                f"leaderboard manual_fields_correct_mean {expected_correct}"
+                f"leaderboard judged_fields_correct_mean {expected_correct}"
             )
         arms.append(
             {
@@ -143,7 +169,7 @@ def build_snapshot(source_dir, leaderboard=None):
         "fields_total": FIELDS_TOTAL,
         "dataset": leaderboard.get("dataset", "memroi/memroi-benchmark"),
         "dataset_revision": leaderboard.get("dataset_revision", "v9-season1"),
-        "derived_from": "published manual-review sidecars (dataset analysis/)",
+        "derived_from": "published semantic-judge-v2 bundle metrics.json (dataset runs/protocol-v9/)",
         "arms": arms,
     }
 
@@ -194,7 +220,7 @@ def check_snapshot(snapshot, leaderboard=None):
                 raise ValueError(
                     f"{arm}: {status}_mean does not match per-repeat values"
                 )
-        expected_correct = expected[arm].get("manual_fields_correct_mean")
+        expected_correct = expected[arm].get("judged_fields_correct_mean")
         if (
             expected_correct is None
             or abs(float(entry["correct_mean"]) - float(expected_correct))
@@ -216,7 +242,7 @@ def main(argv=None):
     group.add_argument(
         "--source",
         type=Path,
-        help="directory holding the manual-review sidecars (recursive)",
+        help="directory holding the rescored arm bundles (recursive metrics.json)",
     )
     group.add_argument(
         "--check",

@@ -21,9 +21,9 @@ DATA = SPACE / "data"
 ASSETS = SPACE / "assets"
 
 EXPECTED_SHA256 = {
-    "leaderboard.json": "a480dd1dc2e0d77645a4e83cf4531f277c13d5499d5beb758a34f167475b74dd",
-    "leaderboard.csv": "efaa36a2ac1e1674b7d069100c8133f8beb6551b7a6031270d7b9f0aa3b49883",
-    "field-outcomes.json": "c80e767ffbf6850f7b57210a9567724e41e669e5a07d2ca9ffe0c8cb33964ac2",
+    "leaderboard.json": "276a8811aaa641098f1c7825c0afda296edd0dc0c02dc1490c7953669a788db3",
+    "leaderboard.csv": "b37de5382d4a1385385daf4ac63484ff0160bfcc23848251f868a1aa0d9286f8",
+    "field-outcomes.json": "e3835466ecb96db694dc2d79f4366952c9a1a4395a63c9f8c31977a23b5f9013",
     "cost-simulated.json": "8b5d9e7222a73b9fd98add919773ecc90944442d75d4bc70d1ec308820027f3e",
 }
 F = 110
@@ -198,10 +198,11 @@ def test_required_space_texts_and_structure():
         "agent cost",
         "local build",
         "local build (no API charge)",
-        "opencode/deepseek-v4.1-flash",
+        "meta/muse-ember-1.1",
+        "semantic-judge-v2",
         "757 judged field rows",
-        "542 judge upgrades",
-        "215 judge refusals",
+        "509 judge upgrades",
+        "248 judge refusals",
         "language model",
         "not a human judge audit",
         "tools/cost_snapshot.py",
@@ -211,8 +212,8 @@ def test_required_space_texts_and_structure():
         "cold-start prefix-cache simulation",
         "judge excluded",
         "memroi/memroi-benchmark",
-        "2026-12-15",
-        "manual_fields_correct_mean",
+        "2026-12-24",
+        "judged_fields_correct_mean",
         "5 repeats",
         # one index with three axes (spec §4, §5)
         "100 = ideal memory",
@@ -1251,13 +1252,13 @@ def test_details_page_content_and_spec():
         "Raw data (simulated costs, 5 repeats)",
         "summary v4",
         "757 judged field rows",
-        "542 judge upgrades",
-        "215 judge refusals",
-        "opencode/deepseek-v4.1-flash",
-        "2026-12-15",
+        "509 judge upgrades",
+        "248 judge refusals",
+        "semantic-judge-v2",
+        "meta/muse-ember-1.1",
+        "2026-12-24",
         "not a human judge audit",
         "memroi/memroi-benchmark",
-        "memroi/memroi-runs",
         "sqlite_fts5",
         "local build (no API charge)",
         "$0",
@@ -1847,8 +1848,8 @@ def test_snapshot_dataset_canonical_and_source_paths_relative():
     fo = _load("field-outcomes.json")
     assert snap["dataset"] == "memroi/memroi-benchmark"
     assert snap["dataset_revision"] == lb["dataset_revision"] == fo["dataset_revision"]
-    assert lb["dataset"] == "memroi/memroi-runs"
-    assert fo["dataset"] == "memroi/memroi-runs"
+    assert lb["dataset"] == "memroi/memroi-benchmark"
+    assert fo["dataset"] == "memroi/memroi-benchmark"
     for entry in snap["arms"]:
         assert entry["repeat_ids"] == [1, 2, 3, 4, 5]
         assert all(
@@ -2249,7 +2250,7 @@ def test_axis_sort_matches_independent_python():
 EXPECTED_INDEX = {
     (10, 1): {
         "ledgermind": 44.179851,
-        "langmem": 31.303089,
+        "langmem": 30.418821,
         "claude_mem": 34.917882,
         "hindsight": 29.524564,
         "honcho": 22.134547,
@@ -2261,13 +2262,13 @@ EXPECTED_INDEX = {
         "letta": 6.128859,
         "memobase": -4.499751,
         "sqlite_fts5": -6.132801,
-        "cognee": -69.290795,
+        "cognee": -64.702001,
         "supermemory": -732.653855,
         "raw_history": 19.020909,
         "no_memory": 0.0,
     },
     (10, 10): {
-        "langmem": 44.987729,
+        "langmem": 43.716889,
         "ledgermind": 56.827708,
         "claude_mem": 47.785430,
         "hindsight": 42.003713,
@@ -2280,13 +2281,13 @@ EXPECTED_INDEX = {
         "mem0_oss": 2.986861,
         "memobase": -4.071823,
         "sqlite_fts5": -6.132801,
-        "cognee": -47.336854,
+        "cognee": -44.201963,
         "supermemory": -512.402885,
         "raw_history": 19.020909,
         "no_memory": 0.0,
     },
     (10, 40): {
-        "langmem": 47.128557,
+        "langmem": 45.797242,
         "ledgermind": 58.443916,
         "claude_mem": 49.624198,
         "hindsight": 43.919366,
@@ -2299,14 +2300,14 @@ EXPECTED_INDEX = {
         "mem0_oss": 2.998027,
         "memobase": -4.034114,
         "sqlite_fts5": -6.132801,
-        "cognee": -45.026748,
+        "cognee": -42.044845,
         "supermemory": -489.596402,
         "raw_history": 19.020909,
         "no_memory": 0.0,
     },
     (5, 1): {
         "ledgermind": 51.741195,
-        "langmem": 39.261501,
+        "langmem": 38.819367,
         "hindsight": 39.650317,
         "claude_mem": 37.941075,
         "honcho": 31.535320,
@@ -2317,7 +2318,7 @@ EXPECTED_INDEX = {
         "reme": 23.654811,
         "graphiti": 17.446650,
         "letta": 15.164997,
-        "cognee": 8.212604,
+        "cognee": 8.572806,
         "memobase": 7.537607,
         "supermemory": -225.581977,
         "raw_history": 19.766827,
@@ -2326,7 +2327,7 @@ EXPECTED_INDEX = {
     (2, 1): {
         "ledgermind": 56.278001,
         "hindsight": 45.725769,
-        "langmem": 44.036548,
+        "langmem": 43.859695,
         "sqlite_fts5": 43.467660,
         "mem0_oss": 41.020769,
         "claude_mem": 39.754991,
@@ -2336,7 +2337,7 @@ EXPECTED_INDEX = {
         "kyb_journal": 44.881126,
         "graphiti": 24.300691,
         "letta": 20.586679,
-        "cognee": 19.667025,
+        "cognee": 19.811106,
         "memobase": 13.488349,
         "supermemory": 6.152974,
         "raw_history": 20.214378,
@@ -2344,7 +2345,7 @@ EXPECTED_INDEX = {
     },
     (20, 1): {
         "claude_mem": 28.871496,
-        "langmem": 15.386264,
+        "langmem": 13.617728,
         "ledgermind": 29.057164,
         "hindsight": 9.273058,
         "honcho": 3.333001,
@@ -2356,7 +2357,7 @@ EXPECTED_INDEX = {
         "graphiti": -116.029760,
         "reme": -101.709433,
         "sqlite_fts5": -121.122822,
-        "cognee": -312.496899,
+        "cognee": -303.319310,
         "supermemory": -1746.797613,
         "raw_history": 17.529073,
         "no_memory": 0.0,
@@ -2446,7 +2447,7 @@ def test_memroi_index_control_points_per_repeat_and_lambda_k():
         "letta": (-31.5235, 13.5840, "accuracy", 43.216),
         "memobase": (-36.7509, 8.8207, "accuracy", 72.731),
         "sqlite_fts5": (-6.4300, -5.1405, "accuracy", 71.152),
-        "cognee": (-199.0041, 16.7132, "accuracy", 39.622),
+        "cognee": (-182.2256, 16.7132, "accuracy", 39.622),
         "supermemory": (-835.4818, -625.3065, "accuracy", 27.968),
         "raw_history": (18.6407, 20.5256, None, None),
         "no_memory": (0.0, 0.0, None, None),

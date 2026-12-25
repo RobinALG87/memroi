@@ -2,9 +2,9 @@
   "arms_total": 17,
   "repeats_per_arm": 5,
   "fields_total": 110,
-  "dataset": "memroi/memroi-runs",
+  "dataset": "memroi/memroi-benchmark",
   "dataset_revision": "v9-season1",
-  "derived_from": "published manual-review sidecars (dataset analysis/)",
+  "derived_from": "published semantic-judge-v2 bundle metrics.json (dataset runs/protocol-v9/)",
   "arms": [
     {
       "arm": "raw_history",
@@ -91,34 +91,6 @@
       ]
     },
     {
-      "arm": "claude_mem",
-      "repeats": 5,
-      "correct_mean": 106.8,
-      "incorrect_mean": 1.6,
-      "unknown_mean": 1.6,
-      "correct_per_repeat": [
-        107,
-        107,
-        106,
-        107,
-        107
-      ],
-      "incorrect_per_repeat": [
-        2,
-        2,
-        2,
-        1,
-        1
-      ],
-      "unknown_per_repeat": [
-        1,
-        1,
-        2,
-        2,
-        2
-      ]
-    },
-    {
       "arm": "ledgermind",
       "repeats": 5,
       "correct_mean": 107.0,
@@ -147,24 +119,52 @@
       ]
     },
     {
+      "arm": "claude_mem",
+      "repeats": 5,
+      "correct_mean": 106.8,
+      "incorrect_mean": 1.6,
+      "unknown_mean": 1.6,
+      "correct_per_repeat": [
+        107,
+        107,
+        106,
+        107,
+        107
+      ],
+      "incorrect_per_repeat": [
+        2,
+        2,
+        2,
+        1,
+        1
+      ],
+      "unknown_per_repeat": [
+        1,
+        1,
+        2,
+        2,
+        2
+      ]
+    },
+    {
       "arm": "langmem",
       "repeats": 5,
-      "correct_mean": 103.2,
-      "incorrect_mean": 3.6,
+      "correct_mean": 103.0,
+      "incorrect_mean": 3.8,
       "unknown_mean": 3.2,
       "correct_per_repeat": [
         104,
         105,
         103,
         102,
-        102
+        101
       ],
       "incorrect_per_repeat": [
         3,
         3,
         5,
         4,
-        3
+        4
       ],
       "unknown_per_repeat": [
         3,
@@ -345,19 +345,19 @@
     {
       "arm": "cognee",
       "repeats": 5,
-      "correct_mean": 65.2,
-      "incorrect_mean": 10.6,
+      "correct_mean": 65.4,
+      "incorrect_mean": 10.4,
       "unknown_mean": 34.2,
       "correct_per_repeat": [
         66,
-        57,
+        58,
         58,
         72,
         73
       ],
       "incorrect_per_repeat": [
         13,
-        16,
+        15,
         15,
         3,
         6

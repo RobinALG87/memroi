@@ -29,12 +29,11 @@ def _statuses(correct, incorrect, unknown):
     return {f"f{i}": status for i, status in enumerate(seq)}
 
 
-def _bundle(arm, repeat, correct, incorrect, unknown):
+def _bundle(arm, correct, incorrect):
     rest = FIELDS_TOTAL - correct - incorrect
     return {
         "arm": arm,
-        "repeat": repeat,
-        "probes": [{"field_statuses": _statuses(correct, incorrect, rest)}],
+        "field_statuses": {"P1": _statuses(correct, incorrect, rest)},
     }
 
 
@@ -42,11 +41,10 @@ def _write_tree(root: Path, per_arm):
     """per_arm: {arm: [(correct, incorrect), ...] over repeats 1..5}."""
     for arm, repeats in per_arm.items():
         for index, (correct, incorrect) in enumerate(repeats, start=1):
-            unknown = FIELDS_TOTAL - correct - incorrect
-            bundle = _bundle(arm, index, correct, incorrect, unknown)
+            bundle = _bundle(arm, correct, incorrect)
             folder = root / arm / f"r{index}"
             folder.mkdir(parents=True, exist_ok=True)
-            (folder / "manual_judge_audit.json").write_text(
+            (folder / "metrics.json").write_text(
                 json.dumps(bundle), encoding="utf-8"
             )
 
@@ -56,7 +54,7 @@ def _synthetic_leaderboard(arms_spec):
         "dataset": "memroi/memroi-benchmark",
         "dataset_revision": "v9-season1",
         "arms": [
-            {"arm": arm, "manual_fields_correct_mean": correct_mean}
+            {"arm": arm, "judged_fields_correct_mean": correct_mean}
             for arm, correct_mean in arms_spec
         ],
     }
@@ -83,11 +81,10 @@ def _full_synthetic(tmp_path):
 
 def test_count_bundle_splits_probes():
     bundle = {
-        "probes": [
-            {"field_statuses": _statuses(60, 10, 40) | {}},
-        ],
+        "field_statuses": {
+            "P1": _statuses(60, 10, 40),
+        },
     }
-    # 60/10/40 in a single probe of 110 fields.
     assert count_bundle(bundle) == {"correct": 60, "incorrect": 10, "unknown": 40}
 
 
@@ -98,13 +95,13 @@ def test_count_bundle_accepts_list_statuses():
 
 
 def test_count_bundle_rejects_bad_status():
-    bundle = {"probes": [{"field_statuses": {"f0": "maybe"}}]}
+    bundle = {"field_statuses": {"P1": {"f0": "maybe"}}}
     with pytest.raises(ValueError, match="unexpected field status"):
         count_bundle(bundle)
 
 
 def test_count_bundle_rejects_wrong_total():
-    bundle = {"probes": [{"field_statuses": {"f0": "correct", "f1": "unknown"}}]}
+    bundle = {"field_statuses": {"P1": {"f0": "correct", "f1": "unknown"}}}
     with pytest.raises(ValueError, match="sum to 2"):
         count_bundle(bundle)
 
@@ -127,7 +124,7 @@ def test_build_snapshot_means_and_order(tmp_path):
 
 def test_build_snapshot_rejects_correct_mean_mismatch(tmp_path):
     _, leaderboard = _full_synthetic(tmp_path)
-    leaderboard["arms"][2]["manual_fields_correct_mean"] += 1.0
+    leaderboard["arms"][2]["judged_fields_correct_mean"] += 1.0
     with pytest.raises(ValueError, match="correct mean"):
         build_snapshot(tmp_path, leaderboard)
 

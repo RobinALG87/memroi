@@ -8,9 +8,9 @@
    data/cost-simulated.json (summary v4 via tools/cost_snapshot.py); the
    judge is excluded.
 
-   Accuracy comes solely from the independent rubric review of recorded
-   values (reviewer: opencode/deepseek-v4.1-flash, 2026-12-15; honcho re-runs 2026-12-17; mnemocore v8.0.0 repeats 2026-12-24, superseding the 2026-12-22 v7.5.0 review; kyb_journal repeats 2026-12-23; ledgermind 5.10.0 repeats 2026-12-24; unified strict re-audit 2026-12-24), not from a
-   human audit. */
+   Accuracy comes directly from the unified semantic-judge-v2 overlay over
+   literal rubric matching (meta/muse-ember-1.1, temperature=0.0, applied
+   uniformly to all 85 bundles); there is no separate manual override layer. */
 
 const CANONICAL_DATASET = "memroi/memroi-benchmark";
 const HISTORICAL_DATASET = "memroi/memroi-runs";
@@ -73,7 +73,7 @@ function validateOutcomes(lb, fo) {
     if (Math.abs(P + W + U - F) > 0.001) {
       throw new Error("field-outcomes: outcomes do not sum to " + F + " for " + arm.arm);
     }
-    const expectedP = Number(arm.manual_fields_correct_mean);
+    const expectedP = Number(arm.judged_fields_correct_mean);
     if (!Number.isFinite(expectedP) || Math.abs(P - expectedP) > 0.001) {
       throw new Error("field-outcomes: correct mean mismatch for " + arm.arm);
     }

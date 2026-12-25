@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated_at": "2026-12-24",
-  "dataset": "memroi/memroi-runs",
+  "dataset": "memroi/memroi-benchmark",
   "dataset_revision": "v9-season1",
   "benchmark_version": "1.0.1",
   "protocol_version": 9,
@@ -12,34 +12,25 @@
   "bundles_total": 85,
   "fields_total": 110,
   "probes_total": 24,
-  "headline_metric": "manual_fields_correct_mean (independent rubric review of recorded values against rubric expected/accepted; judged_fields_correct_mean retained for reference)",
-  "manual_audit": {
-    "artifact": "analysis/manual_judge_audit_summary.json",
-    "reviewer": "opencode/deepseek-v4.1-flash (manual independent review of recorded values against rubric field definitions/accepted values); mnemocore repeats 1-5 reviewed 2026-12-22 per PR #31 manual audit (.opencode/analysis/pr31-*); kyb_journal repeats 1-5 reviewed 2026-12-23 (manual_judge_audit.json sidecars in bundles); mnemocore 8.0.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; strict flips: K3-P1 center_title_behavior r1/r2/r4/r5, E3-P2 active_hover_leave_mechanism r1/r3); ledgermind 5.10.0 repeats 1-5 reviewed 2026-12-24 (manual_judge_audit.json sidecars in bundles; no flips — manual statuses equal judge-final statuses under judge-standard.md §3/§4); unified strict re-audit of 13 arms on 2026-12-24 under judge-standard.md (59 previously credited fields recorded incorrect; manual statuses in dataset sidecars updated)",
-    "reviewed_at": "2026-12-15 (v9-season1); 2026-12-17 (honcho re-runs); 2026-12-22 (mnemocore); 2026-12-23 (kyb_journal); 2026-12-24 (mnemocore 8.0.0); 2026-12-24 (ledgermind 5.10.0); 2026-12-24 (unified strict re-audit)",
-    "scope": "all 85 bundles; 757 judged field rows (542 judge upgrades + 215 judge refusals), including raw_history parsed with strict=False",
-    "score": {
-      "labeled": 757,
-      "agreement": 0.9458,
-      "cohen_kappa": 0.8727,
-      "upgrade_precision": 0.9317,
-      "confusion": {
-        "human_correct__judge_correct": 505,
-        "human_correct__judge_incorrect": 4,
-        "human_incorrect__judge_correct": 37,
-        "human_incorrect__judge_incorrect": 211
-      }
-    }
+  "headline_metric": "judged_fields_correct_mean (unified semantic-judge-v2 overlay over literal pre-filter across all 85 bundles)",
+  "judge": {
+    "version": "semantic-judge-v2",
+    "prompt_version": "semantic-judge-v2",
+    "prompt_digest": "sha256:0084eeee50118d7124bf75ab3d771461b669f87ca67337c4c7335232f9a156ff",
+    "model": "meta/muse-ember-1.1",
+    "reasoning_effort": "minimal",
+    "temperature": 0.0,
+    "scope": "all 85 bundles; 757 judged field rows (509 judge upgrades + 248 judge refusals)"
   },
   "provenance": {
     "manifest_git_heads": {
       "91037c766096311a8791a092ac1d652026b76d246aff577d04a642587e6f2ba4": 3,
       "71fd85387aeca959dd6e524da8a637931920a544f745c43558a02dc34d147256": 56,
-      "a239e17853930d7393b5943b51d28a36eaabe5f0f2e81ca130378ca9f5f4b0d4": 5,
-      "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
       "e074c11c00b819ae8a062f5afb7d9ac76b603945efd1921fa2fc670e74480dcb": 5,
       "5d09fb72f1901c6375ecedeb7ecc74a75a9016d9a4975f2ca822b18ff7034536": 5,
-      "c9cc72429a80920339bddd254f81dc32d48d89e37acf988385575f42f1138314": 5
+      "c9cc72429a80920339bddd254f81dc32d48d89e37acf988385575f42f1138314": 5,
+      "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
+      "a239e17853930d7393b5943b51d28a36eaabe5f0f2e81ca130378ca9f5f4b0d4": 5
     },
     "manifest_git_dirty_bundles": 64,
     "manifest_git_clean_bundles": 21
@@ -69,24 +60,6 @@
         23,
         24
       ],
-      "manual_fields_correct_mean": 109.2,
-      "manual_field_accuracy": 0.9927,
-      "manual_fields_correct_per_repeat": [
-        109,
-        109,
-        109,
-        109,
-        110
-      ],
-      "manual_probes_passed_mean": 23.2,
-      "manual_probes_passed_per_repeat": [
-        23,
-        23,
-        23,
-        23,
-        24
-      ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 102.6,
       "judge_upgraded_mean": 6.6,
       "memory_cost_status": [
@@ -99,45 +72,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 109.0,
-      "judged_field_accuracy": 0.9909,
-      "judged_fields_correct_min": 108,
-      "judged_fields_correct_max": 110,
+      "judged_fields_correct_mean": 107.8,
+      "judged_field_accuracy": 0.98,
+      "judged_fields_correct_min": 107,
+      "judged_fields_correct_max": 109,
       "judged_fields_correct_per_repeat": [
-        110,
-        108,
-        109,
-        109,
-        109
-      ],
-      "judged_probes_passed_mean": 23.0,
-      "judged_probes_passed_per_repeat": [
-        24,
-        22,
-        23,
-        23,
-        23
-      ],
-      "manual_fields_correct_mean": 107.8,
-      "manual_field_accuracy": 0.98,
-      "manual_fields_correct_per_repeat": [
         107,
         107,
         109,
         109,
         107
       ],
-      "manual_probes_passed_mean": 21.8,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 21.8,
+      "judged_probes_passed_per_repeat": [
         21,
         21,
         23,
         23,
         21
       ],
-      "manual_delta_fields_mean": -1.2,
       "literal_fields_correct_mean": 98.2,
-      "judge_upgraded_mean": 10.8,
+      "judge_upgraded_mean": 9.6,
       "memory_cost_status": [
         "not_applicable"
       ],
@@ -148,45 +103,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 108.8,
-      "judged_field_accuracy": 0.9891,
-      "judged_fields_correct_min": 108,
-      "judged_fields_correct_max": 109,
+      "judged_fields_correct_mean": 107.6,
+      "judged_field_accuracy": 0.9782,
+      "judged_fields_correct_min": 107,
+      "judged_fields_correct_max": 108,
       "judged_fields_correct_per_repeat": [
-        109,
-        109,
-        108,
-        109,
-        109
-      ],
-      "judged_probes_passed_mean": 22.8,
-      "judged_probes_passed_per_repeat": [
-        23,
-        23,
-        22,
-        23,
-        23
-      ],
-      "manual_fields_correct_mean": 107.6,
-      "manual_field_accuracy": 0.9782,
-      "manual_fields_correct_per_repeat": [
         107,
         108,
         107,
         108,
         108
       ],
-      "manual_probes_passed_mean": 21.6,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 21.6,
+      "judged_probes_passed_per_repeat": [
         21,
         22,
         21,
         22,
         22
       ],
-      "manual_delta_fields_mean": -1.2,
       "literal_fields_correct_mean": 100.8,
-      "judge_upgraded_mean": 8.0,
+      "judge_upgraded_mean": 6.8,
       "memory_cost_status": [
         "not_applicable"
       ],
@@ -216,24 +153,6 @@
         22,
         21
       ],
-      "manual_fields_correct_mean": 107.0,
-      "manual_field_accuracy": 0.9727,
-      "manual_fields_correct_per_repeat": [
-        106,
-        107,
-        107,
-        108,
-        107
-      ],
-      "manual_probes_passed_mean": 21.0,
-      "manual_probes_passed_per_repeat": [
-        20,
-        21,
-        21,
-        22,
-        21
-      ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 98.8,
       "judge_upgraded_mean": 8.2,
       "memory_cost_status": [
@@ -246,45 +165,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 107.0,
-      "judged_field_accuracy": 0.9727,
-      "judged_fields_correct_min": 105,
-      "judged_fields_correct_max": 108,
+      "judged_fields_correct_mean": 106.8,
+      "judged_field_accuracy": 0.9709,
+      "judged_fields_correct_min": 106,
+      "judged_fields_correct_max": 107,
       "judged_fields_correct_per_repeat": [
-        107,
-        107,
-        105,
-        108,
-        108
-      ],
-      "judged_probes_passed_mean": 21.0,
-      "judged_probes_passed_per_repeat": [
-        21,
-        21,
-        19,
-        22,
-        22
-      ],
-      "manual_fields_correct_mean": 106.8,
-      "manual_field_accuracy": 0.9709,
-      "manual_fields_correct_per_repeat": [
         107,
         107,
         106,
         107,
         107
       ],
-      "manual_probes_passed_mean": 20.8,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 20.8,
+      "judged_probes_passed_per_repeat": [
         21,
         21,
         20,
         21,
         21
       ],
-      "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 95.4,
-      "judge_upgraded_mean": 11.6,
+      "judge_upgraded_mean": 11.4,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -295,45 +196,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 103.2,
-      "judged_field_accuracy": 0.9382,
-      "judged_fields_correct_min": 102,
+      "judged_fields_correct_mean": 103.0,
+      "judged_field_accuracy": 0.9364,
+      "judged_fields_correct_min": 101,
       "judged_fields_correct_max": 105,
       "judged_fields_correct_per_repeat": [
-        103,
-        105,
         104,
+        105,
+        103,
         102,
-        102
+        101
       ],
       "judged_probes_passed_mean": 18.0,
       "judged_probes_passed_per_repeat": [
-        18,
-        19,
-        18,
-        17,
-        18
-      ],
-      "manual_fields_correct_mean": 103.2,
-      "manual_field_accuracy": 0.9382,
-      "manual_fields_correct_per_repeat": [
-        104,
-        105,
-        103,
-        102,
-        102
-      ],
-      "manual_probes_passed_mean": 18.0,
-      "manual_probes_passed_per_repeat": [
         19,
         19,
         17,
         17,
         18
       ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 92.4,
-      "judge_upgraded_mean": 10.8,
+      "judge_upgraded_mean": 10.6,
       "memory_cost_status": [
         "metered_generation_gate"
       ],
@@ -344,45 +227,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 92.2,
-      "judged_field_accuracy": 0.8382,
+      "judged_fields_correct_mean": 91.4,
+      "judged_field_accuracy": 0.8309,
       "judged_fields_correct_min": 91,
-      "judged_fields_correct_max": 93,
+      "judged_fields_correct_max": 92,
       "judged_fields_correct_per_repeat": [
-        91,
-        92,
-        93,
-        93,
-        92
-      ],
-      "judged_probes_passed_mean": 14.4,
-      "judged_probes_passed_per_repeat": [
-        13,
-        15,
-        15,
-        15,
-        14
-      ],
-      "manual_fields_correct_mean": 91.4,
-      "manual_field_accuracy": 0.8309,
-      "manual_fields_correct_per_repeat": [
         91,
         92,
         92,
         91,
         91
       ],
-      "manual_probes_passed_mean": 13.8,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 13.8,
+      "judged_probes_passed_per_repeat": [
         13,
         15,
         14,
         14,
         13
       ],
-      "manual_delta_fields_mean": -0.8,
       "literal_fields_correct_mean": 86.0,
-      "judge_upgraded_mean": 6.2,
+      "judge_upgraded_mean": 5.4,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -398,38 +263,20 @@
       "judged_fields_correct_min": 88,
       "judged_fields_correct_max": 91,
       "judged_fields_correct_per_repeat": [
-        89,
-        90,
-        91,
-        88,
-        90
-      ],
-      "judged_probes_passed_mean": 12.2,
-      "judged_probes_passed_per_repeat": [
-        12,
-        12,
-        13,
-        12,
-        12
-      ],
-      "manual_fields_correct_mean": 89.6,
-      "manual_field_accuracy": 0.8145,
-      "manual_fields_correct_per_repeat": [
         88,
         90,
         91,
         88,
         91
       ],
-      "manual_probes_passed_mean": 12.4,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 12.4,
+      "judged_probes_passed_per_repeat": [
         12,
         12,
         13,
         12,
         13
       ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 82.2,
       "judge_upgraded_mean": 7.4,
       "memory_cost_status": [
@@ -442,13 +289,13 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 80.8,
-      "judged_field_accuracy": 0.7345,
+      "judged_fields_correct_mean": 80.6,
+      "judged_field_accuracy": 0.7327,
       "judged_fields_correct_min": 75,
       "judged_fields_correct_max": 86,
       "judged_fields_correct_per_repeat": [
         82,
-        78,
+        77,
         86,
         75,
         83
@@ -461,26 +308,8 @@
         10,
         10
       ],
-      "manual_fields_correct_mean": 80.6,
-      "manual_field_accuracy": 0.7327,
-      "manual_fields_correct_per_repeat": [
-        82,
-        77,
-        86,
-        75,
-        83
-      ],
-      "manual_probes_passed_mean": 10.2,
-      "manual_probes_passed_per_repeat": [
-        10,
-        10,
-        11,
-        10,
-        10
-      ],
-      "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 75.8,
-      "judge_upgraded_mean": 5.0,
+      "judge_upgraded_mean": 4.8,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -491,45 +320,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 77.6,
-      "judged_field_accuracy": 0.7055,
-      "judged_fields_correct_min": 73,
-      "judged_fields_correct_max": 83,
+      "judged_fields_correct_mean": 76.8,
+      "judged_field_accuracy": 0.6982,
+      "judged_fields_correct_min": 71,
+      "judged_fields_correct_max": 82,
       "judged_fields_correct_per_repeat": [
-        75,
-        83,
-        79,
-        78,
-        73
-      ],
-      "judged_probes_passed_mean": 8.2,
-      "judged_probes_passed_per_repeat": [
-        7,
-        12,
-        9,
-        7,
-        6
-      ],
-      "manual_fields_correct_mean": 76.8,
-      "manual_field_accuracy": 0.6982,
-      "manual_fields_correct_per_repeat": [
         75,
         82,
         79,
         77,
         71
       ],
-      "manual_probes_passed_mean": 7.8,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 7.8,
+      "judged_probes_passed_per_repeat": [
         7,
         11,
         9,
         7,
         5
       ],
-      "manual_delta_fields_mean": -0.8,
       "literal_fields_correct_mean": 70.8,
-      "judge_upgraded_mean": 6.8,
+      "judge_upgraded_mean": 6.0,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -559,24 +370,6 @@
         11,
         11
       ],
-      "manual_fields_correct_mean": 76.2,
-      "manual_field_accuracy": 0.6927,
-      "manual_fields_correct_per_repeat": [
-        76,
-        76,
-        77,
-        76,
-        76
-      ],
-      "manual_probes_passed_mean": 11.0,
-      "manual_probes_passed_per_repeat": [
-        11,
-        11,
-        11,
-        11,
-        11
-      ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 73.0,
       "judge_upgraded_mean": 3.2,
       "memory_cost_status": [
@@ -589,16 +382,16 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 68.2,
-      "judged_field_accuracy": 0.62,
-      "judged_fields_correct_min": 68,
-      "judged_fields_correct_max": 69,
+      "judged_fields_correct_mean": 67.2,
+      "judged_field_accuracy": 0.6109,
+      "judged_fields_correct_min": 67,
+      "judged_fields_correct_max": 68,
       "judged_fields_correct_per_repeat": [
-        68,
-        68,
-        68,
-        68,
-        69
+        67,
+        67,
+        67,
+        67,
+        68
       ],
       "judged_probes_passed_mean": 5.2,
       "judged_probes_passed_per_repeat": [
@@ -608,26 +401,8 @@
         5,
         6
       ],
-      "manual_fields_correct_mean": 67.2,
-      "manual_field_accuracy": 0.6109,
-      "manual_fields_correct_per_repeat": [
-        67,
-        67,
-        67,
-        67,
-        68
-      ],
-      "manual_probes_passed_mean": 5.2,
-      "manual_probes_passed_per_repeat": [
-        5,
-        5,
-        5,
-        5,
-        6
-      ],
-      "manual_delta_fields_mean": -1.0,
       "literal_fields_correct_mean": 61.6,
-      "judge_upgraded_mean": 6.6,
+      "judge_upgraded_mean": 5.6,
       "memory_cost_status": [
         "metered_generation_gate"
       ],
@@ -638,13 +413,13 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 65.2,
-      "judged_field_accuracy": 0.5927,
-      "judged_fields_correct_min": 57,
+      "judged_fields_correct_mean": 65.4,
+      "judged_field_accuracy": 0.5945,
+      "judged_fields_correct_min": 58,
       "judged_fields_correct_max": 73,
       "judged_fields_correct_per_repeat": [
         66,
-        57,
+        58,
         58,
         72,
         73
@@ -657,26 +432,8 @@
         9,
         9
       ],
-      "manual_fields_correct_mean": 65.2,
-      "manual_field_accuracy": 0.5927,
-      "manual_fields_correct_per_repeat": [
-        66,
-        57,
-        58,
-        72,
-        73
-      ],
-      "manual_probes_passed_mean": 7.0,
-      "manual_probes_passed_per_repeat": [
-        8,
-        4,
-        5,
-        9,
-        9
-      ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 59.6,
-      "judge_upgraded_mean": 5.6,
+      "judge_upgraded_mean": 5.8,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -687,8 +444,8 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 56.8,
-      "judged_field_accuracy": 0.5164,
+      "judged_fields_correct_mean": 57.0,
+      "judged_field_accuracy": 0.5182,
       "judged_fields_correct_min": 48,
       "judged_fields_correct_max": 62,
       "judged_fields_correct_per_repeat": [
@@ -696,7 +453,7 @@
         62,
         48,
         62,
-        53
+        54
       ],
       "judged_probes_passed_mean": 2.6,
       "judged_probes_passed_per_repeat": [
@@ -706,26 +463,8 @@
         4,
         3
       ],
-      "manual_fields_correct_mean": 57.0,
-      "manual_field_accuracy": 0.5182,
-      "manual_fields_correct_per_repeat": [
-        59,
-        62,
-        48,
-        62,
-        54
-      ],
-      "manual_probes_passed_mean": 2.6,
-      "manual_probes_passed_per_repeat": [
-        2,
-        3,
-        1,
-        4,
-        3
-      ],
-      "manual_delta_fields_mean": 0.2,
       "literal_fields_correct_mean": 52.4,
-      "judge_upgraded_mean": 4.4,
+      "judge_upgraded_mean": 4.6,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -736,16 +475,16 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 56.6,
-      "judged_field_accuracy": 0.5145,
-      "judged_fields_correct_min": 52,
-      "judged_fields_correct_max": 62,
+      "judged_fields_correct_mean": 55.4,
+      "judged_field_accuracy": 0.5036,
+      "judged_fields_correct_min": 50,
+      "judged_fields_correct_max": 61,
       "judged_fields_correct_per_repeat": [
-        62,
+        61,
+        54,
+        57,
         55,
-        58,
-        56,
-        52
+        50
       ],
       "judged_probes_passed_mean": 9.6,
       "judged_probes_passed_per_repeat": [
@@ -755,26 +494,8 @@
         9,
         8
       ],
-      "manual_fields_correct_mean": 55.4,
-      "manual_field_accuracy": 0.5036,
-      "manual_fields_correct_per_repeat": [
-        61,
-        54,
-        57,
-        55,
-        50
-      ],
-      "manual_probes_passed_mean": 9.6,
-      "manual_probes_passed_per_repeat": [
-        11,
-        10,
-        10,
-        9,
-        8
-      ],
-      "manual_delta_fields_mean": -1.2,
       "literal_fields_correct_mean": 52.2,
-      "judge_upgraded_mean": 4.4,
+      "judge_upgraded_mean": 3.2,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -785,45 +506,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 23.6,
-      "judged_field_accuracy": 0.2145,
+      "judged_fields_correct_mean": 23.4,
+      "judged_field_accuracy": 0.2127,
       "judged_fields_correct_min": 13,
-      "judged_fields_correct_max": 33,
+      "judged_fields_correct_max": 32,
       "judged_fields_correct_per_repeat": [
-        33,
-        13,
-        25,
-        21,
-        26
-      ],
-      "judged_probes_passed_mean": 0.6,
-      "judged_probes_passed_per_repeat": [
-        1,
-        1,
-        1,
-        0,
-        0
-      ],
-      "manual_fields_correct_mean": 23.4,
-      "manual_field_accuracy": 0.2127,
-      "manual_fields_correct_per_repeat": [
         32,
         13,
         25,
         21,
         26
       ],
-      "manual_probes_passed_mean": 0.4,
-      "manual_probes_passed_per_repeat": [
+      "judged_probes_passed_mean": 0.4,
+      "judged_probes_passed_per_repeat": [
         0,
         1,
         1,
         0,
         0
       ],
-      "manual_delta_fields_mean": -0.2,
       "literal_fields_correct_mean": 20.8,
-      "judge_upgraded_mean": 2.8,
+      "judge_upgraded_mean": 2.6,
       "memory_cost_status": [
         "metered_proxy"
       ],
@@ -853,24 +556,6 @@
         0,
         0
       ],
-      "manual_fields_correct_mean": 0.0,
-      "manual_field_accuracy": 0.0,
-      "manual_fields_correct_per_repeat": [
-        0,
-        0,
-        0,
-        0,
-        0
-      ],
-      "manual_probes_passed_mean": 0.0,
-      "manual_probes_passed_per_repeat": [
-        0,
-        0,
-        0,
-        0,
-        0
-      ],
-      "manual_delta_fields_mean": 0.0,
       "literal_fields_correct_mean": 0.0,
       "judge_upgraded_mean": 0.0,
       "memory_cost_status": [

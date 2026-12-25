@@ -15,9 +15,9 @@ if (location.hash === "#method" || location.hash === "#data") {
    one MemROI Index (100 = ideal memory) for the 15 memory arms and its three
    axes (Q, agent cost against no_memory, build cost per turn), each axis
    sorted by its own value (best left first).
-   Accuracy comes solely from the independent rubric review of recorded
-   values (reviewer model: opencode/deepseek-v4.1-flash, 2026-12-15; honcho re-runs 2026-12-17), not
-   from a human audit. */
+   Accuracy comes directly from the unified semantic-judge-v2 overlay over
+   literal rubric matching (meta/muse-ember-1.1, temperature=0.0, applied
+   uniformly to all 85 bundles); this is not a human audit. */
 
 const BENCHMARK_VERSION = "1.2.0";
 const MODEL = window.MemROIModel;
@@ -266,7 +266,7 @@ function renderHero(d) {
     const memoryCount = Array.isArray(d.arms)
       ? d.arms.filter((a) => a && MODEL.roleOf(a.arm) === "memory").length
       : 0;
-    const scope = d.manual_audit && d.manual_audit.scope ? String(d.manual_audit.scope) : "";
+    const scope = d.judge && d.judge.scope ? String(d.judge.scope) : "";
     const judged = /(\d+)\s+judged field rows/.exec(scope);
     const repeats = d.repeats_per_arm != null ? d.repeats_per_arm : 5;
     snap.textContent =

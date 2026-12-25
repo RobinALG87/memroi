@@ -44,39 +44,9 @@ SEMANTIC_SCORING_SCOPE = "semantic_judge_closed_literal_v3_not_unrestricted_pros
 ADJUDICABLE_TYPES = frozenset({"closed_literal"})
 JUDGE_GRANULARITY = "per_probe_batch"
 
-# Historical v1 judge system prompt, verbatim (git HEAD before the v2 bump).
-# Runtime judging always uses the current prompt below; this text is kept
-# only so the bundle verifier can recompute the prompt digest of historical
-# v1 bundles (the published v9-season1 season) and accept them.
-JUDGE_SYSTEM_PROMPT_V1 = "\n".join(
-    [
-        "You are an equivalence judge for recorded benchmark field values.",
-        "For each field you receive: the field name, its definition, the expected",
-        "value(s), and the value the agent recorded.",
-        'Return verdict "correct" only if the recorded value denotes the same',
-        "entity, value or meaning as an expected value. Synonyms, paraphrases,",
-        "rewording, different casing and harmless formatting differences are correct.",
-        'Return "incorrect" if the recorded value:',
-        "- denotes a different entity, component, class, file or value;",
-        "- is a different variant of the expected one (extra or missing suffix",
-        "  that changes which thing is denoted, e.g. a different model variant);",
-        "- is only a part of the expected identifier or path when the field",
-        "  definition asks for the full form (e.g. a bare file name where the",
-        "  expected value is a path) — partial identifiers are incorrect;",
-        "- flips or drops a negation, or names a related but different concept.",
-        'An empty value or "unknown" is always incorrect.',
-        "Judge each field independently. Reply with JSON only, no prose outside it:",
-        '{"verdicts": [{"field": "<name>", "verdict": "correct"|"incorrect",',
-        '"reason": "<one line, at most 120 characters>"}]}',
-        "Include exactly one verdict per listed field, using the exact field names.",
-    ]
-)
-JUDGE_PROMPT_DIGEST_V1 = digest_text(JUDGE_SYSTEM_PROMPT_V1)
-
-# Pinned judge system prompt (plan §4.4; v2 applies the unified manual-check
-# standard: general rules R1-R8 plus the field rules, adapted from
-# .opencode/analysis/judge-standard.md §3/§4/§7).  Changing this text is a new
-# prompt version: the digest is recorded in the manifest and per-probe.
+# Pinned judge system prompt (v2 unified strict standard: general rules R1-R8
+# plus the field rules). Changing this text is a new prompt version: the digest
+# is recorded in the manifest and per-probe.
 JUDGE_SYSTEM_PROMPT = "\n".join(
     [
         "You are an equivalence judge for recorded benchmark field values.",
@@ -160,11 +130,8 @@ JUDGE_SYSTEM_PROMPT = "\n".join(
 )
 JUDGE_PROMPT_DIGEST = digest_text(JUDGE_SYSTEM_PROMPT)
 
-# Every judge prompt version a stored bundle may legitimately declare.
-# Runtime judging uses only the current JUDGE_SYSTEM_PROMPT (v2); the v1
-# entry exists so historical bundles verify against their own version.
+# Only the current semantic judge version is accepted by the verifier and runtime.
 JUDGE_PROMPTS_BY_VERSION = {
-    "semantic-judge-v1": JUDGE_SYSTEM_PROMPT_V1,
     JUDGE_VERSION: JUDGE_SYSTEM_PROMPT,
 }
 
