@@ -7,8 +7,8 @@ engine using its shipped read-only stdio MCP server (`mnemocore-mcp`).
 
 ## Pin & setup
 
-- **Package pin:** `mnemocore==8.1.0` (git tag `v8.1.0`, commit
-  `0a9727dc36e406cfd2d74c0a1b3f76d1928b25d7`)
+- **Package pin:** `mnemocore==8.4.0` (git tag `v8.4.0`, commit
+  `c6189d872a0a6da39d497a547aacb10e94cbe41c`)
 - **Optional extra:** `pip install '.[mnemocore]'`
 - **No external services:** runs completely locally with zero Docker
   containers, zero daemon processes, zero LLM calls, and zero paid embedding
@@ -16,30 +16,34 @@ engine using its shipped read-only stdio MCP server (`mnemocore-mcp`).
 - **Config template:** `configs/mnemocore.json`
 - **Scenario config:** `configs/scenarios/all-mnemocore.json`
 
-## Shipped wiring (`v8.1.0`)
+## Shipped wiring (`v8.4.0`)
 
 - **MCP surface:** `V3StdioMCPServer.open(db_path, scope=scope, allow_write=False, allow_export=False)`
-  (`src/mnemocore/mcp/v3_stdio.py:1830-1844`), which wraps `AgentMemory` +
+  (`src/mnemocore/mcp/v3_stdio.py:1841-1865`), which wraps `AgentMemory` +
   `ScopedProjectionStore.for_main_db(..., read_only=True)` +
   `HybridMemoryRuntime(..., decay=DecayConfig.kind_aware())` (`min_factor=0.9`,
-  `src/mnemocore/hybrid/retrieval.py:710,715`; `enable_ppr=False`,
-  `src/mnemocore/hybrid/runtime.py:762`; empty date-period fallback via
-  `_recall_all_dates`, `runtime.py:452-460,1092-1105`).
+  `src/mnemocore/hybrid/retrieval.py:719,736`; `enable_ppr=False`,
+  `src/mnemocore/hybrid/runtime.py:935,1043`; empty date-period fallback via
+  `_recall_all_dates`, `runtime.py:1409`).
 - **Exposed read-only probe tools (3 default core tools, verbatim from `server.list_tools()`):**
   `memory_search`, `memory_get`, `memory_history` (`DEFAULT_TOOL_SET = "core"`,
-  `v3_stdio.py:211, 214-221`; all 11 read-only tools remain in
-  `READ_ONLY_TOOL_NAMES` at `v3_stdio.py:178-192`). Write tools are
-  hard-blocked inside `V3StdioMCPServer` itself (`allow_write=False`).
-- **Default v8.1.0 response settings:** `response_format="compact"`
-  (`v3_stdio.py:328`), `max_total_chars=6_000` with match-centered excerpts,
+  `v3_stdio.py:222`; all 11 read-only tools remain in `READ_ONLY_TOOL_NAMES` at
+  `v3_stdio.py:189`). Write tools are hard-blocked inside `V3StdioMCPServer`
+  itself (`allow_write=False`).
+- **Default v8.4.0 response settings:** `response_format="compact"`
+  (`v3_stdio.py:340`), `max_total_chars=6_000` with match-centered distinct
+  excerpts (`v3_stdio.py:345`, `src/mnemocore/hybrid/snippets.py`),
   `MAX_CALLER_TOTAL_CHARS = 12_000` clamping caller overrides above `12_000` or
-  `0` (`v3_stdio.py:333, 337, 1976-1994`), and `DEFAULT_GUARANTEE_TOP = 5`
-  (`v3_stdio.py:339`, `src/mnemocore/hybrid/snippets.py:1-10`), `memory_get`
-  paging at `DEFAULT_GET_CHARS = 12_000` (`v3_stdio.py:343`), and
-  `later_related=2` (`src/mnemocore/hybrid/later.py:30`). In `v8.1.0`,
-  `structuredContent` is omitted on compact `memory_search` stdio replies
-  (`v3_stdio.py:2777`); this adapter calls `call_tool()` directly, which is
-  unchanged.
+  `0` (`v3_stdio.py:349, 2063-2069`), and `DEFAULT_GUARANTEE_TOP = 5`
+  (`v3_stdio.py:351`), `memory_get` paging at `DEFAULT_GET_CHARS = 12_000`
+  (`v3_stdio.py:355, 2198`), and `later_related=2`
+  (`src/mnemocore/hybrid/later.py:39`, `_MAX_ACTIVE_QUERIES = 16` at `:55`).
+  For compact `memory_search` calls, the in-process adapter now calls
+  `await server.render_compact_search(payload)` (`v3_stdio.py:1947`) — the exact
+  same framed plain-text renderer invoked by stdio `handle_message()`
+  (`v3_stdio.py:2880-2899`), removing the previous in-process JSON serialization
+  deviation (`response_format="full"` and all other tools remain JSON, matching
+  stdio).
 - **Tool cap:** `DEFAULT_MEMORY_TOOL_MAX_CALLS = 8` per probe via
   `CallableMemoryTools`.
 
