@@ -95,8 +95,8 @@
       "arm": "mnemocore",
       "repeats": 5,
       "memory_usd_mean": 0.0,
-      "agent_usd_mean": 0.03500765,
-      "total_usd_mean": 0.03500765,
+      "agent_usd_mean": 0.02822509,
+      "total_usd_mean": 0.02822509,
       "memory_usd_per_repeat": [
         0.0,
         0.0,
@@ -105,25 +105,25 @@
         0.0
       ],
       "agent_usd_per_repeat": [
-        0.0346999,
-        0.03780404,
-        0.03472334,
-        0.03358289,
-        0.0342281
+        0.02853357,
+        0.02765861,
+        0.02843239,
+        0.02947397,
+        0.02702693
       ],
       "total_usd_per_repeat": [
-        0.0346999,
-        0.03780404,
-        0.03472334,
-        0.03358289,
-        0.0342281
+        0.02853357,
+        0.02765861,
+        0.02843239,
+        0.02947397,
+        0.02702693
       ],
       "source_runs": [
-        "session-actions-all-mnemocore-8.1.0-r1-2026-12-26/all-live-mnemocore810-r1/summary.json",
-        "session-actions-all-mnemocore-8.1.0-r2-2026-12-26/all-live-mnemocore810-r2/summary.json",
-        "session-actions-all-mnemocore-8.1.0-r3-2026-12-26/all-live-mnemocore810-r3/summary.json",
-        "session-actions-all-mnemocore-8.1.0-r4-2026-12-26/all-live-mnemocore810-r4/summary.json",
-        "session-actions-all-mnemocore-8.1.0-r5-2026-12-26/all-live-mnemocore810-r5/summary.json"
+        "session-actions-all-mnemocore-8.4.0-r1-2026-12-31/all-live-mnemocore840-r1/summary.json",
+        "session-actions-all-mnemocore-8.4.0-r2-2026-12-31/all-live-mnemocore840-r2/summary.json",
+        "session-actions-all-mnemocore-8.4.0-r3-2026-12-31/all-live-mnemocore840-r3/summary.json",
+        "session-actions-all-mnemocore-8.4.0-r4-2026-12-31/all-live-mnemocore840-r4/summary.json",
+        "session-actions-all-mnemocore-8.4.0-r5-2026-12-31/all-live-mnemocore840-r5/summary.json"
       ],
       "repeat_ids": [
         1,

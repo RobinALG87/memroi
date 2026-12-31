@@ -1669,6 +1669,66 @@
         "calls.jsonl": "2056abf91ee72d3b8a8d71eccfcb9c09a5d973ac14f23d90720235739aa8573f"
       },
       "digest": "63c2e4efe2f5bd098344a760579fecbe0f6b8a7e6479a7e7b69f6c7738180a72"
+    },
+    {
+      "bundle": "/home/stanislav/Проекты/memroi-runs/session-actions-all-mnemocore-8.4.0-r1-2026-12-31/all-live-mnemocore840-r1/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "9a60f021a06bbb9780dc370f995c3be52b6d3ab3efda5c9f32c41bc56025ff86",
+        "metrics.json": "53ca0547e038a9739ea5111a45e961dea452f3ec9b7d8ca8c9d6cc6de70025e9",
+        "probes.jsonl": "369ddf148fd02ede13d3d85f33bf6638ac8ae041e757360ea7121fa453f48eb9",
+        "calls.jsonl": "fd1018e2185e6824ad13b2dd82454c2f073b63f014f50a5bbfa59e7ae33c599c"
+      },
+      "digest": "edd2e928c249bf82dd65d8260c360f2780ed6d9ac75312c81b450e9b73cededa"
+    },
+    {
+      "bundle": "/home/stanislav/Проекты/memroi-runs/session-actions-all-mnemocore-8.4.0-r2-2026-12-31/all-live-mnemocore840-r2/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "975656ec5227965132f4bce90c139ffda03deeab34cddbb5d5d943ce9b8273eb",
+        "metrics.json": "7ecfa9d6b078ef4001a7472af8c5dd6f6bd2a63bb1d86ef5c7a8f8c53e2265d0",
+        "probes.jsonl": "d8ccdeae2bd85d13944785a269e0702f8fd360810a57866fe8e8a81ab37c03da",
+        "calls.jsonl": "c5715b1bae0779d67bfb0ca74c4ffdf847146c24ee405cdffe703d0e387719d3"
+      },
+      "digest": "4f8d251d1cc2a975aa0eea6c7b7878b84d5fc40eb9c66b9847754c5226b432c5"
+    },
+    {
+      "bundle": "/home/stanislav/Проекты/memroi-runs/session-actions-all-mnemocore-8.4.0-r3-2026-12-31/all-live-mnemocore840-r3/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "54d976e769c3adc0a76003c348a0b5bc10b5c763fa2949607b3a2aaf49a8f210",
+        "metrics.json": "740664ed81b2686545addd58bca3770bb657050b02ee1f5e62cf990a31f1c9e4",
+        "probes.jsonl": "bcf69b8cdbe9da09bde573c5f68a31f9bbc15b261be0fd3c94d5ec04f5cb005a",
+        "calls.jsonl": "6c2883bf66cded1a401a7e04ab5c5d4b9cfd2e318d5f764ef265aa448aeed6ba"
+      },
+      "digest": "8c3036fc2e772f018b210f07a5c89f98090c0877f519139b473c9964f576cfbe"
+    },
+    {
+      "bundle": "/home/stanislav/Проекты/memroi-runs/session-actions-all-mnemocore-8.4.0-r4-2026-12-31/all-live-mnemocore840-r4/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "25a11f6290fe4f6f3bb1b24c5d4374fe90966ef01d381331c4881aed0c64e0b8",
+        "metrics.json": "fa2a953d053d82afa42c3290841741add0259c4a8709b5d34bbf0cf0381d4a4e",
+        "probes.jsonl": "612120b6dc056716f4ec029b3c0b94514382e57ec5f82cb402ada7bd7a9e6281",
+        "calls.jsonl": "b77614f98436eb83d766b82c44cc92f6a705534ffbd01f3a77e6c62aa1397897"
+      },
+      "digest": "d1a7f2d535b7b9ef3229c9cde8f2aa5cbc7d543284e302794d94c58e083bc6c2"
+    },
+    {
+      "bundle": "/home/stanislav/Проекты/memroi-runs/session-actions-all-mnemocore-8.4.0-r5-2026-12-31/all-live-mnemocore840-r5/mnemocore",
+      "arm": "mnemocore",
+      "protocol_version": 9,
+      "files": {
+        "manifest.json": "9c7dcfb29f69612b0f0608b5dddc31dbf59125abea50bef7e292c93e32807dbe",
+        "metrics.json": "e412073113290f85394b2f7d14f5b00412d7057388ae3fd6cd7998dff2784707",
+        "probes.jsonl": "21d3ccc7dfadb5d649c59f9417bb5ef6ff8a2cf0c8d14564bd915082836c9a3d",
+        "calls.jsonl": "722f405c6444d7a69621537c52bf79ff31aa2e23616153e9afd4dc4fdbdd53e2"
+      },
+      "digest": "e871e3fca472a19d704a192382f373abfce72c38c6683c26023ac44f166256e1"
     }
   ]
 }

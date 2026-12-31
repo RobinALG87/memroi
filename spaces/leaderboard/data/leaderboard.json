@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26",
+  "generated_at": "2026-12-31",
   "dataset": "memroi/memroi-benchmark",
   "dataset_revision": "v9-season1",
   "benchmark_version": "1.0.1",
@@ -20,11 +20,11 @@
     "model": "meta/muse-ember-1.1",
     "reasoning_effort": "minimal",
     "temperature": 0.0,
-    "scope": "all 85 bundles; 755 judged field rows (509 judge upgrades + 246 judge refusals)"
+    "scope": "all 85 bundles; 754 judged field rows (510 judge upgrades + 244 judge refusals)"
   },
   "provenance": {
     "manifest_git_heads": {
-      "a8ab8f3bd75be73b1b82b3e36525897c6c80170007606e604080f7808ca4ff19": 5,
+      "53d2bac98b0695bb02624f64e150689ce63ef3a44ba61abba96c7149df6ce4fd": 5,
       "3039e2acf794cbd7672623de066b2f57061b6a6add0db20cef4f7b1aa901c5d5": 6,
       "71fd85387aeca959dd6e524da8a637931920a544f745c43558a02dc34d147256": 56,
       "c9cc72429a80920339bddd254f81dc32d48d89e37acf988385575f42f1138314": 5,
@@ -103,27 +103,27 @@
       "repeats": 5,
       "fields_total": 110,
       "probes_total": 24,
-      "judged_fields_correct_mean": 108.2,
-      "judged_field_accuracy": 0.9836,
-      "judged_fields_correct_min": 107,
+      "judged_fields_correct_mean": 108.6,
+      "judged_field_accuracy": 0.9873,
+      "judged_fields_correct_min": 108,
       "judged_fields_correct_max": 109,
       "judged_fields_correct_per_repeat": [
+        109,
         108,
         109,
-        107,
         108,
         109
       ],
-      "judged_probes_passed_mean": 22.2,
+      "judged_probes_passed_mean": 22.6,
       "judged_probes_passed_per_repeat": [
+        23,
         22,
         23,
-        21,
         22,
         23
       ],
-      "literal_fields_correct_mean": 101.4,
-      "judge_upgraded_mean": 6.8,
+      "literal_fields_correct_mean": 101.6,
+      "judge_upgraded_mean": 7.0,
       "memory_cost_status": [
         "not_applicable"
       ],
