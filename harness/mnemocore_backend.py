@@ -6,47 +6,48 @@ single-file SQLite memory engine whose coding-agent integration is the
 read-only-by-default stdio MCP server ``mnemocore-mcp``
 (``mnemocore.mcp.v3_stdio:V3StdioMCPServer``).
 
-The optional dependency ``mnemocore==8.1.0`` is imported lazily, only inside
+The optional dependency ``mnemocore==8.4.0`` is imported lazily, only inside
 the production factories. Offline harness runs and unit tests without the
 ``mnemocore`` extra never import ``mnemocore``; unit tests inject fake
 ``store_factory`` / ``mcp_factory`` seams.
 
-Upstream evidence (pinned tag ``v8.1.0``, commit
-``0a9727dc36e406cfd2d74c0a1b3f76d1928b25d7``):
+Upstream evidence (pinned tag ``v8.4.0``, commit
+``c6189d872a0a6da39d497a547aacb10e94cbe41c``):
 
 * **Zero runtime deps & packaging:** ``pyproject.toml:6,11,45``
   (``name = "mnemocore"``, ``requires-python = ">=3.10"``,
-  ``dependencies = []``); ``src/mnemocore/_version.py:3`` (``"8.1.0"``).
-* **Pure-append ``remember()``:** ``src/mnemocore/agent_memory/sqlite_writes.py:491-709``
+  ``dependencies = []``); ``src/mnemocore/_version.py:3`` (``"8.4.0"``).
+* **Pure-append ``remember()``:** ``src/mnemocore/agent_memory/sqlite_writes.py``
   (``remember()`` never auto-supersedes or deduplicates content; only explicit
   ``idempotency_key`` replays return the existing row).
-* **Shipped MCP runtime:** ``src/mnemocore/mcp/v3_stdio.py:1830-1844`` wires
+* **Shipped MCP runtime:** ``src/mnemocore/mcp/v3_stdio.py:1841-1865`` wires
   ``AgentMemory.open(...)`` + ``ScopedProjectionStore.for_main_db(...,
   read_only=not allow_write)`` + ``HybridMemoryRuntime(...,
   decay=DecayConfig.kind_aware())``, with ``--admission off`` as default
-  (``v3_stdio.py:2900-2903``), ``enable_ppr=False``, ``embedder=None``,
-  ``semantic_weight=0.0`` (``src/mnemocore/hybrid/runtime.py:762,765-766``),
+  (``v3_stdio.py:3042``), ``enable_ppr=False``, ``embedder=None``,
+  ``semantic_weight=0.0`` (``src/mnemocore/hybrid/runtime.py:935-939``),
   ``DecayConfig.kind_aware(min_factor=0.9)``
-  (``src/mnemocore/hybrid/retrieval.py:710,715``), date-filter empty-result
-  fallback (``_recall_all_dates``, ``runtime.py:452-460,1092-1105``), and
+  (``src/mnemocore/hybrid/retrieval.py:719,736``), date-filter empty-result
+  fallback (``_recall_all_dates``, ``runtime.py:1409``), and
   ``DEFAULT_MAX_LINEAGE_DEPTH = 16``
   (``src/mnemocore/agent_memory/sqlite_revision.py:60``).
-* **Shipped v8.1.0 MCP defaults:**
-  ``DEFAULT_TOOL_SET = "core"`` (``v3_stdio.py:211, 214-221``) exposes the
-  3 core read-only tools when ``allow_write=False, allow_export=False``
+* **Shipped v8.4.0 MCP defaults:**
+  ``DEFAULT_TOOL_SET = "core"`` (``v3_stdio.py:222``) exposes the 3 core
+  read-only tools when ``allow_write=False, allow_export=False``
   (``memory_search``, ``memory_get``, ``memory_history``; all 11 read-only
-  tools remain defined in ``READ_ONLY_TOOL_NAMES`` at ``v3_stdio.py:178-192``);
-  ``DEFAULT_RESPONSE_FORMAT = "compact"`` (``v3_stdio.py:328``);
-  ``DEFAULT_MAX_TOTAL_CHARS = 6_000`` with match-centered excerpts
-  (``v3_stdio.py:333``, ``src/mnemocore/hybrid/snippets.py:1-10``),
+  tools remain defined in ``READ_ONLY_TOOL_NAMES`` at ``v3_stdio.py:189``);
+  ``DEFAULT_RESPONSE_FORMAT = "compact"`` (``v3_stdio.py:340``);
+  ``DEFAULT_MAX_TOTAL_CHARS = 6_000`` with match-centered distinct excerpts
+  (``v3_stdio.py:345``, ``src/mnemocore/hybrid/snippets.py``),
   ``MAX_CALLER_TOTAL_CHARS = 12_000`` clamping caller overrides above
-  ``12_000`` or ``0`` (``v3_stdio.py:337, 1976-1994``), and
-  ``DEFAULT_GUARANTEE_TOP = 5`` (``v3_stdio.py:339``);
-  ``DEFAULT_GET_CHARS = 12_000`` paging on ``memory_get`` (``v3_stdio.py:343``);
-  and ``DEFAULT_LATER_RELATED = 2`` (``src/mnemocore/hybrid/later.py:30``).
-  Note: ``v8.1.0`` omits ``structuredContent`` on compact ``memory_search``
-  stdio responses (``v3_stdio.py:2777``); direct ``call_tool()`` returns the
-  compact dict unchanged.
+  ``12_000`` or ``0`` (``v3_stdio.py:349, 2063-2069``), and
+  ``DEFAULT_GUARANTEE_TOP = 5`` (``v3_stdio.py:351``);
+  ``DEFAULT_GET_CHARS = 12_000`` paging on ``memory_get`` (``v3_stdio.py:355``);
+  and ``DEFAULT_LATER_RELATED = 2`` (``src/mnemocore/hybrid/later.py:39``).
+  For compact ``memory_search`` calls, this in-process adapter calls
+  ``await server.render_compact_search(payload)`` (``v3_stdio.py:1947``) —
+  matching stdio ``handle_message()`` (``v3_stdio.py:2880-2899``) rather than
+  re-serializing compact search results as JSON.
 * **Content limit:** ``MAX_CONTENT_LENGTH = 100_000``
   (``src/mnemocore/agent_memory/models.py:20``).
 * **No auto-capture plugin:** ``integrations/README.md`` ships an opt-in
@@ -83,30 +84,31 @@ from harness.session_action_baselines import (
     token_count,
 )
 
-MNEMOCORE_PIN = "8.1.0"
-MNEMOCORE_TAG = "v8.1.0"
-MNEMOCORE_COMMIT = "0a9727dc36e406cfd2d74c0a1b3f76d1928b25d7"
+MNEMOCORE_PIN = "8.4.0"
+MNEMOCORE_TAG = "v8.4.0"
+MNEMOCORE_COMMIT = "c6189d872a0a6da39d497a547aacb10e94cbe41c"
 # Shipped ``MAX_CONTENT_LENGTH`` in src/mnemocore/agent_memory/models.py:20.
 MNEMOCORE_MAX_CONTENT_CHARS = 100_000
 
 MNEMOCORE_RENDER_DEVIATION = (
-    "tool-backed MCP-only arm mirroring mnemocore-mcp v8.1.0 "
-    "(commit 0a9727dc36e406cfd2d74c0a1b3f76d1928b25d7): "
+    "tool-backed MCP-only arm mirroring mnemocore-mcp v8.4.0 "
+    "(commit c6189d872a0a6da39d497a547aacb10e94cbe41c): "
     "(1) MnemoCore ships no auto-capture plugin (only an opt-in recall-hook "
     "template in integrations/README.md), so recall() returns an empty "
     "MemoryContext and probes receive mnemocore-mcp's exact 3 default core "
     "read-only tools verbatim from V3StdioMCPServer(allow_write=False, "
-    "allow_export=False) (v3_stdio.py:211-221, 1830-1844: memory_search, "
-    "memory_get, memory_history; compact format, max_total_chars=6000, "
-    "caller cap 12000, memory_get max_chars=12000, later_related=2, "
-    "enable_ppr=False, decay min_factor=0.9) via CallableMemoryTools "
-    "(max_calls=8); "
+    "allow_export=False) (v3_stdio.py:222, 1841-1865: memory_search, "
+    "memory_get, memory_history; compact framed plain-text search via "
+    "render_compact_search() matching stdio handle_message() at "
+    "v3_stdio.py:1947, 2880-2899, max_total_chars=6000, caller cap 12000, "
+    "memory_get max_chars=12000, later_related=2, enable_ppr=False, decay "
+    "min_factor=0.9) via CallableMemoryTools (max_calls=8); "
     "(2) during harness ingest, each segment's dialogue and compact tool "
     "events are appended verbatim via SyncAgentMemory.remember(..., "
-    "kind='observation') with admission off (v3_stdio.py:2900-2903), zero LLM "
+    "kind='observation') with admission off (v3_stdio.py:3042), zero LLM "
     "extraction, and zero synthetic supersede() calls -- overwritten facts "
     "remain active observations unless superseded by a caller "
-    "(sqlite_writes.py:491-709); "
+    "(sqlite_writes.py); "
     "(3) real message epoch timestamps (when present) are passed as ISO-8601 "
     "UTC observed_at and valid_from, and omitted on logical-clock families; "
     "(4) embedder=None and semantic_weight=0.0 (shipped defaults, zero LLM "
@@ -395,6 +397,9 @@ class _AsyncMCPBridge:
 
     def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         return self._submit(self._server.call_tool(name, dict(arguments)))
+
+    def render_compact_search(self, payload: Mapping[str, Any]) -> str:
+        return self._submit(self._server.render_compact_search(payload))
 
     def close(self) -> None:
         if self._closed:
@@ -741,7 +746,14 @@ class MnemoCoreBackend:
                 with self._lock:
                     active_mcp = self._ensure_mcp_locked()
                 payload = active_mcp.call_tool(name, dict(arguments))
-                text = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+                if (
+                    name == "memory_search"
+                    and arguments.get("response_format", "compact") == "compact"
+                    and hasattr(active_mcp, "render_compact_search")
+                ):
+                    text = active_mcp.render_compact_search(payload)
+                else:
+                    text = json.dumps(payload, ensure_ascii=False, sort_keys=True)
                 with self._lock:
                     self._stats["tool_calls"] += 1
                     self._stats["tool_result_tokens"] += token_count(text)

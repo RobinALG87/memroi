@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Updated `mnemocore` arm pin `8.1.0` → `8.4.0` and matched stdio compact
+  search rendering (protocol unchanged; published `v9-season1` dataset not
+  recomputed):** bumps the optional extra and pin to `mnemocore==8.4.0`
+  (tag `v8.4.0`, commit `c6189d8`), picking up shipped `v8.2.0`–`v8.4.0`
+  retrieval/reliability upgrades (plural/singular recall, faster dated search,
+  distinct passage packing, deterministic tie-breaking, exact short-ID
+  resolution, `weak_match`, structural `later_related` ranking, and
+  `V3StdioMCPServer.render_compact_search()`). For compact `memory_search`
+  calls, `harness/mnemocore_backend.py` now calls
+  `server.render_compact_search(payload)` — matching `mnemocore-mcp`'s shipped
+  stdio text framing instead of re-serializing compact search payloads as JSON
+  (`response_format="full"` and other tools remain JSON). Zero LLM or embedding
+  calls (`memory_cost_status="not_applicable"`).
+
 - **Updated `mnemocore` arm pin `8.0.0` → `8.1.0` (protocol unchanged; published
   `v9-season1` dataset not recomputed):** bumps the optional extra and pin to
   `mnemocore==8.1.0` (tag `v8.1.0`, commit `0a9727d`), picking up shipped

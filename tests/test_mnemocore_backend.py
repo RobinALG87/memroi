@@ -630,10 +630,66 @@ def test_verify_pinned_mnemocore_and_overlay_reset(
     assert "_mnemocore_config" not in stale_cfg
 
 
-def test_real_mnemocore_810_integration(
+def test_probe_tools_uses_render_compact_search_when_available(tmp_path: Path) -> None:
+    """In-process adapter mirrors stdio compact text rendering for memory_search."""
+
+    class _CompactMCP(_FakeMCP):
+        def __init__(self, store: _FakeStore) -> None:
+            super().__init__(store)
+            self.rendered = 0
+
+        def render_compact_search(self, payload: dict[str, Any]) -> str:
+            self.rendered += 1
+            return (
+                "<<<UNTRUSTED_STORED_CONTENT:SEARCH>>>\n"
+                f"[1] mem-1 {payload['results'][0]['content']}\n"
+                "<<<END_UNTRUSTED_STORED_CONTENT>>>"
+            )
+
+    cfg = validate_mnemocore_config(_raw_config(tmp_path))
+    st = _FakeStore()
+    mcp = _CompactMCP(st)
+    backend = MnemoCoreBackend(
+        cfg,
+        scenario_id="compact-render",
+        run_token="t1",
+        store_factory=lambda *_: st,
+        mcp_factory=lambda *_: mcp,
+    )
+    try:
+        backend.prepare()
+        backend.ingest_rounds(
+            [{"round_id": "r1", "messages": [{"role": "user", "content": "port 8443"}]}]
+        )
+        tools = backend.probe_tools()
+
+        # Default compact search uses render_compact_search().
+        compact_text, is_err = tools.call("memory_search", {"query": "port"})
+        assert is_err is False
+        assert compact_text.startswith("<<<UNTRUSTED_STORED_CONTENT:SEARCH>>>")
+        assert mcp.rendered == 1
+
+        # Explicit response_format="full" stays JSON (matching stdio handle_message).
+        full_text, full_err = tools.call(
+            "memory_search", {"query": "port", "response_format": "full"}
+        )
+        assert full_err is False
+        assert json.loads(full_text)["count"] == 1
+        assert mcp.rendered == 1
+
+        # Non-search tools stay JSON.
+        hist_text, hist_err = tools.call("memory_history", {"memory_id": "mem-1"})
+        assert hist_err is False
+        assert json.loads(hist_text)["tool"] == "memory_history"
+        assert mcp.rendered == 1
+    finally:
+        backend.close()
+
+
+def test_real_mnemocore_840_integration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Runs against real mnemocore==8.1.0 via default factories (zero network)."""
+    """Runs against real mnemocore==8.4.0 via default factories (zero network)."""
     mnemocore = pytest.importorskip("mnemocore")
     if getattr(mnemocore, "__version__", None) != MNEMOCORE_PIN:
         pytest.skip(
@@ -683,20 +739,32 @@ def test_real_mnemocore_810_integration(
         )
         assert "memory_remember" not in tools.names
 
+        # Default compact memory_search mirrors stdio framed plain-text rendering.
         raw, is_err = tools.call("memory_search", {"query": "Atlas port", "limit": 5})
         assert is_err is False
-        data = json.loads(raw)
-        assert data["count"] == 2
-        assert "observability" not in data
-        mid = data["results"][0]["id"]
+        assert raw.startswith("<<<UNTRUSTED_STORED_CONTENT:SEARCH>>>")
+        assert raw.rstrip().endswith("<<<END_UNTRUSTED_STORED_CONTENT>>>")
+        assert "9443" in raw
 
-        hist_raw, hist_err = tools.call("memory_history", {"memory_id": mid})
+        # Short 8-char hex handle rendered in compact text resolves in memory_history & memory_get.
+        first_line = next(line for line in raw.splitlines() if line.startswith("[1] "))
+        short_id = first_line.split()[1].strip('"')
+        hist_raw, hist_err = tools.call("memory_history", {"memory_id": short_id})
         assert hist_err is False
         assert json.loads(hist_raw)["count"] >= 1
+        get_raw, get_err = tools.call("memory_get", {"memory_id": short_id})
+        assert get_err is False
+        get_data = json.loads(get_raw)
+        assert "Atlas" in (get_data.get("content") or get_data.get("memory", {}).get("content", ""))
 
-        # v8.1.0 clamps caller max_total_chars above 12,000 (or 0) to 12,000.
+        # response_format="full" returns JSON and still enforces the 12,000-char caller cap.
         clamped_raw, clamped_err = tools.call(
-            "memory_search", {"query": "Atlas port", "max_total_chars": 100_000}
+            "memory_search",
+            {
+                "query": "Atlas port",
+                "response_format": "full",
+                "max_total_chars": 100_000,
+            },
         )
         assert clamped_err is False
         clamped = json.loads(clamped_raw)
